@@ -1,0 +1,186 @@
+# Platform Tech Decisions (v1)
+
+2026-12-14 · Naveen Gupta · Companion to `agent-working-principles.md`
+
+## Foundations
+
+- Built from scratch.
+- Apache-2.0 open-source core, plus a paid hosted cloud. The self-hosted cloud matches the hosted cloud.
+- Local and cloud ship together, on one engine.
+- TypeScript for the engine, plugins, SDK and web UI. No Rust.
+- **Stack** (decided 2026-12-14):
+  - **APIs:** NestJS with the Fastify adapter, for the engine, the cloud platform and the relay.
+  - **Web UI:** Nuxt and Vue 3, in SPA mode with a static build.
+- Thin native Swift shells for macOS and iOS, embedding the shared web UI.
+
+## Components
+
+1. **Agent engine:** one codebase. Runs locally (SQLite) or multi-tenant in the cloud (Postgres). Serves the web UI.
+2. **Cloud platform:** accounts, API gateway, sandbox fleet, storage, switchover. Self-hostable.
+3. **Sandbox runtime:** base images plus a guest agent in every sandbox.
+4. **Web UI:** one Nuxt/Vue codebase. Its static build is served by the engine and bundled into iOS. No Nuxt server at runtime.
+5. **macOS app** and **iOS app:** thin Swift shells.
+6. **Relay service (our servers):** one small service for:
+   - device registration
+   - push (content-free, encrypted pings)
+   - the Composio connector proxy
+
+   Users can opt out of each.
+
+## Engine
+
+- Node LTS, shipped as a single binary on the desktop.
+- Ready in under 1 s locally, under 2 s on a server. NestJS boot time is measured in CI against this.
+- Strict TypeScript, schema validation at boundaries, few pinned dependencies.
+- **API layer:** NestJS handles transport and wiring only. The task loop, journal, queue, sandbox, memory and policies are plain TypeScript with no Nest imports. Validation uses Zod schemas from the shared protocol package.
+- **Outer loop (ours):** tasks, the four stages, Waiting, scheduling, budgets, approvals, delegation, tenancy.
+- **Inner loop (Vercel AI SDK `ToolLoopAgent`):** model calls, tools, streaming, retries, fallback.
+- **Our inner-loop policies:** compaction, offloading large outputs, prompt caching, loading tools per task, evals per role.
+- **Durability:** an append-only journal per task. Each model turn and tool call is committed before acting, so a crash resumes from the last step. Side effects record intent and result, using idempotency keys.
+- **Queue and scheduler:** the database is the queue, through our own thin layer. No Redis. See `queue-design.md`.
+  - Shared logic: wake times, cron, priorities, retries with backoff, leases with heartbeats, deduplication, rate limits.
+  - Two small adapters handle claiming and wake-ups:
+    - Postgres: `SKIP LOCKED` and LISTEN/NOTIFY.
+    - SQLite: one writer and in-process events.
+  - Timestamps are stored as epoch milliseconds.
+  - One contract test suite runs against both backends.
+- **CLI agents:** Claude Code, Codex and Antigravity run as ACP workers for coding and specialised tasks.
+- **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
+- **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills, roles and playbooks are files.
+
+## Data
+
+| Data | Cloud | Local |
+| --- | --- | --- |
+| Tasks, journals, queue, memory | Postgres (pgvector) | SQLite (sqlite-vec), same schema |
+| Workspace files | Object storage | Local folder |
+
+- One data layer (Drizzle or Kysely) serves both.
+- Memory lives in the engine database, never in sandboxes.
+- **Memory search:** hybrid, combining full-text search with vectors.
+  - The vectors come from a bundled local embedding model, the same model locally and in the cloud, so vectors move unchanged.
+  - Text is the source of truth. Vectors are tagged with their model and can be rebuilt.
+
+## Sandboxes
+
+- One sandbox per workspace, shared by all its agents and sessions.
+- Each session works in its own folder. `shared/` and `artifacts/` sit at workspace level.
+- A sandbox starts when first needed (shell, browser, CLI agent or subprocess plugin) and pauses when idle.
+- **Pluggable providers, chosen per host by a host agent:**
+
+  | Provider | Where |
+  | --- | --- |
+  | Apple Containerization | Mac |
+  | Firecracker | KVM hosts |
+  | gVisor | Any Linux VPS |
+  | Docker | Development only |
+
+  Every provider uses the same root filesystem and guest agent. Self-hosters can bring any VPS.
+- **Our cloud:** Firecracker on dedicated hosting. Naveen owns the provider choice.
+- **Environment:** a spec plus lockfiles plus install folders in the workspace. No per-user images, only 1–3 versioned base images.
+- **Package cache:** content-addressed and shared across users in the cloud.
+- Long-running scripts are registered as services. Schedules live in the engine.
+- Risky operations share the sandbox for now.
+- No secrets inside sandboxes. Tools call out through the engine.
+
+## Cloud
+
+- A multi-tenant engine, sharded into cells.
+- Agents are stateless. Postgres is the source of truth.
+- Agents keep working when the apps disconnect.
+- Tokens stream to the apps over WebSocket, not through the queue.
+- **Isolation:**
+  - The engine runs only trusted code.
+  - The engine sets tenant context, never the model.
+  - Queries are tenant-scoped, with Postgres row-level security as a backstop.
+  - Credentials are encrypted with per-tenant keys.
+  - Untrusted code (shell, browser, CLI agents, third-party subprocess plugins) runs only in sandboxes.
+  - Sandboxes never hold database credentials.
+- **Hosted vs self-hosted:** same code. Only these are ours:
+  - billing
+  - OAuth apps and Composio keys
+  - fleet provider credentials
+  - email sending domain
+  - telemetry
+  - the account service
+  - the plugin registry
+  - the relay service
+  - operations
+
+## Apps
+
+- **macOS:** requires **macOS 26 or later on Apple silicon** (decided 2026-12-14; older versions may come later). Thin Swift shell with WKWebView. Native parts:
+  - menu bar
+  - background engine service
+  - Apple Containerization
+  - computer use
+  - notifications
+
+  Its only dependency on our servers is the relay (push and Composio), which can be swapped out.
+  - **UI is served by the connected engine:** the local engine on `127.0.0.1` (random port, per-launch token, origin check), or the cloud. The UI always matches the engine's version.
+  - The local UI is also usable in any browser.
+- **iOS:** thin Swift shell, client only (chat, approvals, notifications, task views).
+  - **UI is bundled in the app.** Signed over-the-air UI updates may come later.
+  - Reaches the Mac over WebRTC (public STUN, optional relay run by the user) and the cloud directly.
+- **One transport layer in the UI** covers HTTP/WebSocket and the WebRTC data channel.
+- **Versioned API:** the cloud supports the current and previous version, for iOS builds awaiting update.
+
+## Local ↔ cloud
+
+- Users start locally, without a paid account. The relay registers each install anonymously.
+- Moving to the cloud is a one-time switchover. **Cloud → local is also supported**, and so is moving to a self-hosted server.
+- **What moves:** database rows, memory, workspace files, environment spec and lockfiles, the services list, and connector links.
+- The destination rebuilds environments from lockfiles. Only flagged files that can't be reproduced are copied.
+- **Flow:**
+  1. Preflight check.
+  2. Background upload.
+  3. Pause at a checkpoint.
+  4. Upload the final changes.
+  5. Hand over ownership.
+  6. Resume and verify.
+
+  The source copy stays read-only as a rollback.
+- **Rules from day one:**
+  - Base images are versioned and kept forever.
+  - Sandbox paths are fixed.
+  - IDs are global (ULIDs).
+  - Models are referenced by alias.
+  - The journal format is versioned.
+  - Installs are tracked.
+
+## Connectors
+
+- **v1: Composio through our relay** (default). Local and cloud engines call our relay, which holds our Composio key and maps each install or account to its Composio user.
+  - Connector data passes through our servers. Nothing is stored, and this is disclosed in the app.
+- **Option:** users bring their own Composio key, and the engine calls Composio directly.
+- Any MCP server can be added as a plugin.
+- **Later:** our own verified OAuth apps for Google (Gmail, Calendar, Drive), Microsoft 365, Slack, GitHub, Notion and Linear. They use PKCE, so no server is needed. Gmail's restricted scopes will then need Google's annual security assessment.
+
+## v1 scope
+
+- **In:**
+  - single user
+  - 30+ role templates
+  - plain-English playbooks
+  - the app as the only channel
+  - multi-agent requests
+  - desktop computer use
+  - proactive watching
+- **On hold:** task records.
+- **Out:**
+  - taste ledger and learning
+  - managed credits
+  - teams
+  - other channels
+  - Windows, Linux and Android apps
+  - macOS before 26, and Intel Macs
+
+## Open
+
+- **Tooling defaults:** pnpm workspaces, Biome, Vitest and Zod are proposed in `AGENTS.md`. Confirm them.
+- **UI component library** for the web UI.
+- **Relay abuse limits:** free-tier rate limits on the Composio proxy, and who pays for heavy local users' Composio usage.
+- **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
+- **Switchover unit:** account, agent or workspace.
+- **Task records:** on hold. Conflicts with the principles doc.
+- **Product name:** pending. Dotkin is shortlisted; see `name-shortlist.md`.

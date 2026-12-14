@@ -1,0 +1,90 @@
+# Queue & Scheduler Design (Postgres)
+
+2026-12-14 · Naveen Gupta · Companion to `platform-tech-decisions.md`
+
+The database is the queue. This doc covers the Postgres adapter. The SQLite adapter shares the same logic and differs only in how it claims jobs and wakes workers.
+
+## Principles
+
+- **At-least-once delivery.** Exactly-once effects come from the task journal (a step that's already committed is skipped) and from intent and result records on side effects.
+- **Transactional enqueue.** A task's state change and its next job commit in the same transaction.
+- **Hot table, cold history.** The `jobs` table holds only pending and running work. Finished jobs are deleted, and their outcome lives in the task journal.
+
+## Tables
+
+**`jobs`** (small and hot)
+
+| Field | Purpose |
+| --- | --- |
+| id | ULID |
+| tenant_id, agent_id, task_id | Ownership and fairness |
+| lane | `llm`, `sandbox`, `connector` or `system` |
+| kind | `step`, `wake`, `cron`, `retry` or `maintenance` |
+| priority | Higher runs first |
+| run_at | When it becomes eligible (epoch ms) |
+| attempts, max_attempts | Retry control |
+| lease_owner, lease_until | Who holds it, and until when |
+| dedupe_key | Unique while active, so duplicate wakes collapse |
+| payload | Small reference data only, never content |
+
+Index: a partial index on (lane, priority, run_at) for jobs without a lease. A unique dedupe_key among active jobs.
+
+**`schedules`:** cron expression, time zone, next_run_at, what to create, and the missed-run policy.
+
+**`dead_jobs`:** jobs that used up their retries. Partitioned by month.
+
+**`rate_buckets`:** shared token buckets, keyed by tenant, LLM provider or connector.
+
+## Lifecycle
+
+1. **Enqueue:** insert in the same transaction as the task change, then NOTIFY the lane.
+2. **Claim:** select a batch of eligible jobs in the lane with `FOR UPDATE SKIP LOCKED`, ordered by priority and then run_at. Set the lease, increment attempts.
+3. **Heartbeat:** extend the lease every third of its length while running.
+4. **Complete:** delete the job and write the outcome to the task journal, in one transaction.
+5. **Fail:**
+   - Retryable errors (429, 5xx, timeouts): set the new run_at with exponential backoff plus jitter, honouring any Retry-After header, and release the lease.
+   - Non-retryable errors, or attempts exhausted: move the job to `dead_jobs` and escalate the task to its owner.
+6. **Stall:** an expired lease makes the job claimable again, so crashed workers recover automatically.
+
+## Wake-ups
+
+- Workers LISTEN per lane, and inserts NOTIFY the lane. Each engine node keeps one direct listener connection, because LISTEN doesn't work through PgBouncer in transaction mode.
+- For future jobs, the scheduler sleeps until the earliest run_at, capped at about 1 s, as a polling fallback.
+- **Waiting tasks:** a deadline becomes a `wake` job at that time. A signal such as an approval inserts an immediate `wake` with dedupe_key `wake:<task_id>`, so duplicate wakes collapse into one.
+
+## Cron
+
+- A scheduler loop on any node claims due schedules with `SKIP LOCKED`. It inserts the job and advances next_run_at in the same transaction, so each run fires exactly once.
+- **Missed runs:** run once on catch-up, never once per missed tick.
+
+## Fairness and limits
+
+- **Lanes:** each lane has its own worker pool and concurrency, so slow sandbox boots never block LLM steps.
+- **Per-tenant caps:** a limit on concurrent leases per tenant. Claiming happens in two steps (choose eligible tenants, then claim their oldest jobs), so one noisy tenant can't starve the rest.
+- **Shared rate limits:** token buckets in `rate_buckets` for LLM providers and connectors, shared across nodes.
+
+## Operations
+
+- **Vacuum:** aggressive autovacuum settings on `jobs`. Because finished jobs are deleted, the table stays small.
+- **Metrics:**
+  - queue depth by lane and tenant
+  - age of the oldest ready job
+  - time from enqueue to claim
+  - retry rate
+  - dead-job count
+
+  These are exposed as SQL views and on a page in the admin UI.
+- **Connections:** claims and completions go through the pooler. Listeners connect directly.
+
+## Scale path
+
+1. One Postgres instance (v1).
+2. Partition `jobs` by lane.
+3. Move the queue to its own Postgres instance.
+4. Swap the adapter for a dedicated queue only if measurements demand it.
+
+## Open
+
+- **Default max attempts** per lane.
+- **Lease length** per lane, for example 60 s for `llm` and 5 min for `sandbox`.
+- **Whether `system` jobs** (cleanup, switchover, snapshots) need their own priority tiers.

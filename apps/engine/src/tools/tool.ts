@@ -26,6 +26,8 @@ export interface EngineTool<Input = unknown> {
   group: string;
   description: string;
   input: z.ZodType<Input>;
+  /** JSON Schema the model sees instead of `input`'s, for tools defined elsewhere (connectors). */
+  inputSchema?: { type: 'object'; [key: string]: unknown };
   /** One line for the chat's activity view (CHAT-2). */
   label(input: Input): string;
   /** Action type for tools with an external effect; they go through the release gate. */

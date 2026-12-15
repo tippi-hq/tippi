@@ -26,6 +26,7 @@ const appItems = computed<NavigationMenuItem[]>(() => [
   },
   { label: 'Tasks', icon: 'i-lucide-list-checks', to: '/tasks' },
   { label: 'Memory', icon: 'i-lucide-brain', to: '/memory' },
+  { label: 'Connectors', icon: 'i-lucide-plug', to: '/connectors' },
   { label: 'Models', icon: 'i-lucide-cpu', to: '/setup' },
 ]);
 

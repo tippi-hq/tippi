@@ -1,0 +1,83 @@
+import {
+  AddMcpServer,
+  type ComposioSetup,
+  type Connector,
+  type ConnectStarted,
+  ConnectToolkit,
+  Id,
+  SetComposioKey,
+  type Toolkit,
+} from '@dotkin/protocol';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import { z } from 'zod';
+import type { Engine } from '../engine.js';
+import { ENGINE } from './engine.token.js';
+import { parseInput } from './validation.js';
+
+const ToolkitSearch = z.object({ search: z.string().trim().max(100).optional() });
+
+/** Connectors (J8): Composio with the user's own key, and MCP servers. Secrets never come back. */
+@Controller('v1/connectors')
+export class ConnectorsController {
+  constructor(@Inject(ENGINE) private readonly engine: Engine) {}
+
+  @Get()
+  list(): Promise<Connector[]> {
+    return this.engine.connectors.list(this.engine.tenantId);
+  }
+
+  /** Checks sign-ins in progress; the page polls this while one is open. */
+  @Post('refresh')
+  refresh(): Promise<Connector[]> {
+    return this.engine.connectors.refresh(this.engine.tenantId);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Param('id') id: string): Promise<void> {
+    await this.engine.connectors.remove(this.engine.tenantId, parseInput(Id, id));
+  }
+
+  @Get('composio')
+  composio(): Promise<ComposioSetup> {
+    return this.engine.connectors.composioSetup(this.engine.tenantId);
+  }
+
+  @Put('composio/key')
+  @HttpCode(204)
+  async setComposioKey(@Body() body: unknown): Promise<void> {
+    const { apiKey } = parseInput(SetComposioKey, body);
+    await this.engine.connectors.setComposioKey(this.engine.tenantId, apiKey);
+  }
+
+  @Get('composio/toolkits')
+  toolkits(@Query() query: unknown): Promise<Toolkit[]> {
+    const { search } = parseInput(ToolkitSearch, query);
+    return this.engine.connectors.toolkits(this.engine.tenantId, search || undefined);
+  }
+
+  @Post('composio/connect')
+  connect(@Body() body: unknown): Promise<ConnectStarted> {
+    const { toolkit } = parseInput(ConnectToolkit, body);
+    return this.engine.connectors.connect(this.engine.tenantId, toolkit);
+  }
+
+  @Post('mcp')
+  addMcpServer(@Body() body: unknown): Promise<Connector> {
+    return this.engine.connectors.addMcpServer(
+      this.engine.tenantId,
+      parseInput(AddMcpServer, body),
+    );
+  }
+}

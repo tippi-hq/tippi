@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { COMPOSIO_URL } from './connectors/composio.js';
 
 /** The published base image (apps/guest); versions are kept forever. */
 const BASE_IMAGE = 'ghcr.io/sparq-ai/dotkin-base:1.0.0';
@@ -19,6 +20,7 @@ const Env = z.object({
   DOTKIN_SANDBOX_URL: z.url().optional(),
   DOTKIN_SANDBOX_TOKEN: z.string().min(16).optional(),
   DOTKIN_SANDBOX_IMAGE: z.string().min(1).default(BASE_IMAGE),
+  DOTKIN_COMPOSIO_URL: z.url().default(COMPOSIO_URL),
 });
 
 export interface EngineConfig {
@@ -37,6 +39,8 @@ export interface EngineConfig {
   parentPid: number | undefined;
   /** The Mac shell's sandbox host; without it the engine uses Docker if present. */
   sandbox: { url: string | undefined; token: string | undefined; image: string };
+  /** Composio's API; the relay will take its place by default (CON-1). */
+  composioUrl: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
@@ -61,5 +65,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
       token: vars.DOTKIN_SANDBOX_TOKEN,
       image: vars.DOTKIN_SANDBOX_IMAGE,
     },
+    composioUrl: vars.DOTKIN_COMPOSIO_URL,
   };
 }

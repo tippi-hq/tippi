@@ -3,6 +3,7 @@ import { APP_FILTER } from '@nestjs/core';
 import type { Engine } from '../engine.js';
 import { AgentsController } from './agents.controller.js';
 import { ChatController } from './chat.controller.js';
+import { ConnectorsController } from './connectors.controller.js';
 import { DomainErrorsFilter } from './domain-errors.filter.js';
 import { ENGINE } from './engine.token.js';
 import { FilesController } from './files.controller.js';
@@ -30,6 +31,7 @@ export function appModule(engine: Engine): DynamicModule {
       SandboxController,
       MemoryController,
       InboxController,
+      ConnectorsController,
     ],
     providers: [
       { provide: ENGINE, useValue: engine },

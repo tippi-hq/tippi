@@ -39,6 +39,33 @@ describe('DotkinClient', () => {
     expect(seen).toBe('http://x/v1/memories?q=early+calls+%26+more');
   });
 
+  it('starts a connector sign-in and validates the link it returns', async () => {
+    let seen: { url: string; body: unknown } | undefined;
+    const connector = {
+      id: '01J00000000000000000000000',
+      key: 'gmail',
+      kind: 'composio',
+      name: 'Gmail',
+      status: 'pending',
+      detail: 'Composio · gmail',
+      permissions: { tools: [], scopes: [] },
+      createdAt: 1,
+    };
+    const client = new DotkinClient({
+      baseUrl: 'http://x',
+      fetch: async (url, init) => {
+        seen = { url: String(url), body: JSON.parse(String(init?.body)) };
+        return new Response(JSON.stringify({ connector, redirectUrl: 'https://link.test/a' }));
+      },
+    });
+    const started = await client.connectors.connect({ toolkit: 'gmail' });
+    expect(started.redirectUrl).toBe('https://link.test/a');
+    expect(seen).toEqual({
+      url: 'http://x/v1/connectors/composio/connect',
+      body: { toolkit: 'gmail' },
+    });
+  });
+
   it('surfaces engine errors with their status', async () => {
     const client = new DotkinClient({
       baseUrl: 'http://x',

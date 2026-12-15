@@ -1,10 +1,15 @@
 import {
+  type AddMcpServer,
   type AddModelSource,
   Agent,
   AgentUsage,
   ArtifactVersion,
   Attachment,
   AvailableModel,
+  ComposioSetup,
+  Connector,
+  ConnectStarted,
+  type ConnectToolkit,
   type DecideInboxItem,
   DetectedSource,
   Health,
@@ -22,8 +27,10 @@ import {
   SandboxStatus,
   type SendMessage,
   Session,
+  type SetComposioKey,
   Task,
   type TaskState,
+  Toolkit,
   type UpdateAgent,
   type UpdateMemory,
   Workspace,
@@ -168,6 +175,27 @@ export class DotkinClient {
       this.#request(z.array(InboxItem), 'GET', `/v1/inbox${query(filter)}`),
     decide: (id: string, decision: DecideInboxItem) =>
       this.#request(InboxItem, 'POST', `/v1/inbox/${id}/decide`, decision),
+  };
+
+  connectors = {
+    list: () => this.#request(z.array(Connector), 'GET', '/v1/connectors'),
+    /** Check sign-ins in progress; poll this while the user signs in. */
+    refresh: () => this.#request(z.array(Connector), 'POST', '/v1/connectors/refresh'),
+    remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/connectors/${id}`),
+    composio: () => this.#request(ComposioSetup, 'GET', '/v1/connectors/composio'),
+    setComposioKey: (input: SetComposioKey) =>
+      this.#request(NoContent, 'PUT', '/v1/connectors/composio/key', input),
+    toolkits: (search?: string) =>
+      this.#request(
+        z.array(Toolkit),
+        'GET',
+        `/v1/connectors/composio/toolkits${query({ search })}`,
+      ),
+    /** Start signing in: open the returned `redirectUrl` in the browser. */
+    connect: (input: ConnectToolkit) =>
+      this.#request(ConnectStarted, 'POST', '/v1/connectors/composio/connect', input),
+    addMcpServer: (input: AddMcpServer) =>
+      this.#request(Connector, 'POST', '/v1/connectors/mcp', input),
   };
 
   async #request<T extends z.ZodType>(

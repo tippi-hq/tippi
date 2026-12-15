@@ -24,6 +24,7 @@ export interface Database {
   inbox_items: InboxItemRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
+  connectors: ConnectorRow;
 }
 
 export interface ArtifactVersionRow {
@@ -297,4 +298,22 @@ export interface InboxItemRow {
   note: string | null;
   created_at: number;
   decided_at: number | null;
+}
+
+export interface ConnectorRow {
+  id: string;
+  tenant_id: string;
+  kind: string;
+  /** What agents' `access.connectors` lists: the toolkit slug, or `mcp:<id>`. */
+  key: string;
+  name: string;
+  status: string;
+  /** JSON: the Composio account, or how to reach the MCP server. Never secret values. */
+  config: string;
+  /** Vault entry with the MCP server's header or environment values. */
+  secret_id: string | null;
+  /** JSON: the tools it declares, as the user granted them (CON-4). */
+  permissions: string;
+  created_at: number;
+  updated_at: number;
 }

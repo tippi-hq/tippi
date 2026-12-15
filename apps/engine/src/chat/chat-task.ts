@@ -22,8 +22,8 @@ import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
+import type { ToolCatalog } from '../tools/catalog.js';
 import { toolContextOf } from '../tools/run-tool.js';
-import type { EngineTool } from '../tools/tool.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
 import type { ChatStore } from './chat-store.js';
@@ -54,7 +54,7 @@ export interface ChatDeps {
   chat: ChatStore;
   agents: AgentStore;
   models: Pick<ModelStore, 'resolve' | 'target'>;
-  tools: readonly EngineTool[];
+  tools: ToolCatalog;
   grants: ToolGrants;
   files: WorkspaceFiles;
   inbox: InboxStore;
@@ -192,7 +192,7 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
   await transaction(deps.db, (tx) =>
     deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'complete' }),
   );
-  const tools = deps.tools.filter((tool) => task.scope.tools.includes(tool.group));
+  const tools = await deps.tools(task);
   const approvals = await releaseApproved(deps, context, tools, toolContextOf(context));
   if ('waitFor' in approvals) {
     return {
@@ -237,7 +237,7 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   const activities = new Map<string, ToolActivity>();
   const publish = (event: Parameters<EngineEvents['emit']>[0]['event']) =>
     deps.events.emit({ tenantId: task.tenantId, event });
-  const tools = deps.tools.filter((tool) => task.scope.tools.includes(tool.group));
+  const tools = await deps.tools(task);
   const instructions = instructionsFor(agent, deps.clock.now());
   const release = releaseGate(deps, context, agent, () => deps.clock.now());
   const messages = await conversation(deps, task.tenantId, message);

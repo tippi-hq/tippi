@@ -1,0 +1,26 @@
+import { type ArgumentsHost, Catch, HttpException } from '@nestjs/common';
+import { BaseExceptionFilter } from '@nestjs/core';
+import { HireError } from '../agents/agent-store.js';
+import { ChatError } from '../chat/chat-task.js';
+import { SourceAuthError } from '../models/discovery.js';
+import { UnknownAliasError } from '../models/model-store.js';
+
+/** Maps domain errors to HTTP statuses, so domain code never imports Nest. */
+@Catch()
+export class DomainErrorsFilter extends BaseExceptionFilter {
+  override catch(error: unknown, host: ArgumentsHost): void {
+    const status = statusFor(error);
+    if (status && error instanceof Error) {
+      super.catch(new HttpException({ error: error.message }, status), host);
+      return;
+    }
+    super.catch(error, host);
+  }
+}
+
+function statusFor(error: unknown): number | undefined {
+  if (error instanceof ChatError) return error.code === 'not-found' ? 404 : 409;
+  if (error instanceof HireError || error instanceof UnknownAliasError) return 400;
+  if (error instanceof SourceAuthError) return 400;
+  return undefined;
+}

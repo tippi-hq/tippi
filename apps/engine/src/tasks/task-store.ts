@@ -76,6 +76,11 @@ export function taskFromRow(row: TaskRow): Task & { tenantId: string; bounces: B
 
 export type StoredTask = ReturnType<typeof taskFromRow>;
 
+/** Public shape: internal bookkeeping (tenant, bounce counts) stays inside the engine. */
+export function toTaskDto({ tenantId: _tenant, bounces: _bounces, ...task }: StoredTask): Task {
+  return task;
+}
+
 export type TaskChange = Partial<
   Pick<
     StoredTask,

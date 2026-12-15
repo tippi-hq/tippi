@@ -255,4 +255,30 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
     expect((await settled(task.id)).state).toBe('done');
     expect(work).toBe(2);
   });
+  it('stops a running stage at once when the task is killed', async () => {
+    let stageStarted = () => {};
+    const started = new Promise<void>((resolve) => {
+      stageStarted = resolve;
+    });
+    let sawAbort = false;
+    handlers.set('endless', {
+      ...simple,
+      work: (context) =>
+        new Promise((_resolve, reject) => {
+          context.signal.addEventListener('abort', () => {
+            sawAbort = true;
+            reject(context.signal.reason);
+          });
+          stageStarted();
+        }),
+    });
+    const task = await create({ kind: 'endless' });
+    await started;
+    await harness.runner.kill('tenant', task.id);
+    expect(sawAbort).toBe(true);
+    expect((await settled(task.id, ['discarded'])).state).toBe('discarded');
+    const jobs = await harness.db.kysely.selectFrom('jobs').select('id').execute();
+    const dead = await harness.db.kysely.selectFrom('dead_jobs').select('id').execute();
+    expect([jobs.length, dead.length]).toEqual([0, 0]);
+  });
 });

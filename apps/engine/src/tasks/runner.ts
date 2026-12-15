@@ -16,7 +16,7 @@ import { appendEntry, readJournal } from './journal.js';
 import { addUsage, exceededLimit } from './limits.js';
 import { createStageContext, EscalationError, type StageContext } from './stage-context.js';
 import { type StageOutcome, stageAfterWake, transition } from './stage-machine.js';
-import { isFinal, type StoredTask, type TaskStore } from './task-store.js';
+import { isFinal, type StoredTask, type TaskStore, toTaskDto } from './task-store.js';
 
 export type StageHandlers = Record<Stage, (context: StageContext) => Promise<StageOutcome>>;
 
@@ -41,6 +41,8 @@ const StageEnter = z.object({ pass: z.number().int().positive() });
 /** Runs one stage of a task per job, then commits the outcome, the journal and the next job together. */
 export class TaskRunner {
   readonly #waitChecks: Partial<Record<WaitReason['kind'], WaitCheck>>;
+  /** Stages running in this process, so a kill stops them at once rather than at their end. */
+  readonly #running = new Map<string, AbortController>();
 
   constructor(private readonly deps: TaskRunnerDeps) {
     this.#waitChecks = {
@@ -105,28 +107,28 @@ export class TaskRunner {
     const tracker = {
       add: (partial: Partial<Usage>) => (usage = addUsage(usage, { ...EMPTY_USAGE, ...partial })),
     };
-    const context = createStageContext(
-      this.deps,
-      task,
-      stage,
-      pass,
-      journal,
-      jobContext.signal,
-      tracker,
-    );
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([jobContext.signal, cancel.signal]);
+    const context = createStageContext(this.deps, task, stage, pass, journal, signal, tracker);
 
     const started = clock.now();
     let outcome: StageOutcome;
+    this.#running.set(taskId, cancel);
     try {
       outcome = await handlers[stage](context);
     } catch (error) {
+      // Killed mid-stage: the kill already finished the task and removed this job.
+      if (cancel.signal.aborted) return;
       if (!(error instanceof EscalationError)) throw error;
       outcome = {
         kind: 'wait',
         reason: { kind: 'user', question: error.message },
         note: 'escalated',
       };
+    } finally {
+      this.#running.delete(taskId);
     }
+    if (cancel.signal.aborted) return;
     tracker.add({ timeMs: clock.now() - started });
     await jobContext.complete((tx) => this.#apply(tx, job.tenantId, taskId, stage, outcome, usage));
   };
@@ -175,7 +177,10 @@ export class TaskRunner {
 
   /** Discard a task and everything under it. */
   async kill(tenantId: string, taskId: string): Promise<void> {
-    await transaction(this.deps.db, (tx) => this.#finish(tx, tenantId, taskId, 'discarded'));
+    const killed = await transaction(this.deps.db, (tx) =>
+      this.#finish(tx, tenantId, taskId, 'discarded'),
+    );
+    for (const id of killed) this.#running.get(id)?.abort();
   }
 
   async isPausedGlobally(tenantId: string): Promise<boolean> {
@@ -313,17 +318,28 @@ export class TaskRunner {
     this.#publish(tx, updated);
   }
 
-  async #finish(tx: Tx, tenantId: string, taskId: string, state: 'expired' | 'discarded') {
+  /**
+   * End a task and its live children. Their jobs go too, even leased ones: a stage still
+   * running elsewhere then loses its lease and can't commit. Returns the IDs it ended.
+   */
+  async #finish(
+    tx: Tx,
+    tenantId: string,
+    taskId: string,
+    state: 'expired' | 'discarded',
+  ): Promise<string[]> {
     const task = await this.deps.tasks.lock(tx, tenantId, taskId);
-    if (!task || isFinal(task)) return;
-    await this.#deletePendingRun(tx, taskId);
+    if (!task || isFinal(task)) return [];
+    await tx.db.deleteFrom('jobs').where('dedupe_key', '=', `task:${taskId}`).execute();
     await this.#journal(tx, task, task.stage, `task.${state}`, {});
     const updated = await this.deps.tasks.update(tx, task, { state, waitingFor: null });
+    const ended = [taskId];
     for (const child of await this.deps.tasks.children(tenantId, taskId, tx)) {
-      if (!isFinal(child)) await this.#finish(tx, tenantId, child.id, 'discarded');
+      if (!isFinal(child)) ended.push(...(await this.#finish(tx, tenantId, child.id, 'discarded')));
     }
     await this.#wakeParent(tx, updated);
     this.#publish(tx, updated);
+    return ended;
   }
 
   async #wakeParent(tx: Tx, task: StoredTask): Promise<void> {
@@ -342,10 +358,20 @@ export class TaskRunner {
 
   async #journal(tx: Tx, task: StoredTask, stage: Stage, kind: string, data: unknown) {
     await appendEntry(tx, task.tenantId, task.id, { kind, stage, data }, this.deps.clock.now());
-    tx.afterCommit(() => this.deps.events.emit({ type: 'journal', taskId: task.id }));
+    tx.afterCommit(() =>
+      this.deps.events.emit({
+        tenantId: task.tenantId,
+        event: { type: 'journal', taskId: task.id },
+      }),
+    );
   }
 
   #publish(tx: Tx, task: StoredTask): void {
-    tx.afterCommit(() => this.deps.events.emit({ type: 'task', task }));
+    tx.afterCommit(() =>
+      this.deps.events.emit({
+        tenantId: task.tenantId,
+        event: { type: 'task', task: toTaskDto(task) },
+      }),
+    );
   }
 }

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 const Env = z.object({
@@ -10,6 +11,7 @@ const Env = z.object({
   DOTKIN_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
   DOTKIN_TOKEN: z.string().min(32).optional(),
   DOTKIN_WEB_DIR: z.string().min(1).optional(),
+  DOTKIN_ROLES_DIR: z.string().min(1).optional(),
 });
 
 export interface EngineConfig {
@@ -22,6 +24,8 @@ export interface EngineConfig {
   token: string;
   /** Static web UI build to serve, if any. */
   webDir: string | undefined;
+  /** Role templates (`<id>/role.md`). Defaults to the repo's `roles/`; the app bundle sets it. */
+  rolesDir: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
@@ -38,5 +42,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
     port: vars.DOTKIN_PORT,
     token: vars.DOTKIN_TOKEN ?? randomBytes(32).toString('base64url'),
     webDir: vars.DOTKIN_WEB_DIR,
+    rolesDir: vars.DOTKIN_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
   };
 }

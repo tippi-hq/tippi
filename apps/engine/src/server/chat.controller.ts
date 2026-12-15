@@ -1,0 +1,76 @@
+import { Id, type Message, NewSession, SendMessage, type Session } from '@dotkin/protocol';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { z } from 'zod';
+import { transaction } from '../db/transaction.js';
+import type { Engine } from '../engine.js';
+import { ENGINE } from './engine.token.js';
+import { parseInput } from './validation.js';
+
+const ListSessions = z.object({ agentId: Id.optional() });
+
+/** Sessions and messages (CHAT-1, CHAT-2). Replies stream over `/v1/events`. */
+@Controller('v1')
+export class ChatController {
+  constructor(@Inject(ENGINE) private readonly engine: Engine) {}
+
+  @Get('sessions')
+  sessions(@Query() query: unknown): Promise<Session[]> {
+    const { agentId } = parseInput(ListSessions, query);
+    return this.engine.chat.listSessions(this.engine.tenantId, agentId);
+  }
+
+  @Post('sessions')
+  async createSession(@Body() body: unknown): Promise<Session> {
+    const input = parseInput(NewSession, body);
+    const agent = await this.engine.agents.get(this.engine.tenantId, input.agentId);
+    if (!agent || agent.status === 'fired') throw new NotFoundException();
+    return transaction(this.engine.db, (tx) =>
+      this.engine.chat.createSession(tx, {
+        tenantId: this.engine.tenantId,
+        workspaceId: agent.workspaceId,
+        agentId: agent.id,
+        title: input.title ?? 'New chat',
+      }),
+    );
+  }
+
+  @Get('sessions/:id/messages')
+  async messages(@Param('id') id: string): Promise<Message[]> {
+    const session = await this.engine.chat.getSession(this.engine.tenantId, parseInput(Id, id));
+    if (!session) throw new NotFoundException();
+    return this.engine.chat.listMessages(this.engine.tenantId, session.id);
+  }
+
+  @Post('sessions/:id/messages')
+  send(
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ message: Message; reply: Message }> {
+    return this.engine.chatService.send(
+      this.engine.tenantId,
+      parseInput(Id, id),
+      parseInput(SendMessage, body),
+    );
+  }
+
+  @Post('messages/:id/stop')
+  @HttpCode(204)
+  async stop(@Param('id') id: string): Promise<void> {
+    await this.engine.chatService.stop(this.engine.tenantId, parseInput(Id, id));
+  }
+
+  @Post('messages/:id/retry')
+  retry(@Param('id') id: string): Promise<Message> {
+    return this.engine.chatService.retry(this.engine.tenantId, parseInput(Id, id));
+  }
+}

@@ -13,7 +13,7 @@ import { z } from 'zod';
 import type { Engine } from '../engine.js';
 import { readJournal } from '../tasks/journal.js';
 import type { StoredTask } from '../tasks/task-store.js';
-import { taskFromRow } from '../tasks/task-store.js';
+import { taskFromRow, toTaskDto } from '../tasks/task-store.js';
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
 
@@ -22,11 +22,6 @@ const ListQuery = z.object({
   sessionId: Id.optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
-
-/** Public shape: internal bookkeeping (tenant, bounce counts) stays inside the engine. */
-export function toTaskDto({ tenantId: _tenant, bounces: _bounces, ...task }: StoredTask): Task {
-  return task;
-}
 
 @Controller('v1')
 export class TasksController {

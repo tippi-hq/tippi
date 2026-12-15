@@ -12,6 +12,117 @@ export interface Database {
   schedules: ScheduleRow;
   rate_buckets: RateBucketRow;
   settings: SettingRow;
+  workspaces: WorkspaceRow;
+  agents: AgentRow;
+  sessions: SessionRow;
+  messages: MessageRow;
+  secrets: SecretRow;
+  model_sources: ModelSourceRow;
+  model_aliases: ModelAliasRow;
+  usage_records: UsageRecordRow;
+}
+
+export interface WorkspaceRow {
+  id: string;
+  tenant_id: string;
+  name: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AgentRow {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  role_id: string | null;
+  role_version: string | null;
+  name: string;
+  job_description: string;
+  /** JSON: connectors and tools the agent may use. */
+  access: string;
+  /** JSON: proactivity ladder level per action type. */
+  authority: string;
+  manager: string;
+  /** JSON budget applied to each of the agent's root tasks. */
+  budget: string;
+  /** Model alias, never a provider model ID. */
+  model: string;
+  fallback_model: string | null;
+  status: string;
+  /** End of shadow mode (PRO-2): until then nothing external executes. */
+  shadow_until: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SessionRow {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  agent_id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MessageRow {
+  id: string;
+  tenant_id: string;
+  session_id: string;
+  author: string;
+  agent_id: string | null;
+  task_id: string | null;
+  /** For agent replies: the user message being answered. */
+  reply_to: string | null;
+  content: string;
+  /** JSON: tool activity shown alongside the text. */
+  parts: string;
+  /** JSON: attached files, by workspace path. */
+  attachments: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SecretRow {
+  id: string;
+  tenant_id: string;
+  /** AES-256-GCM, keyed by a master key held in the OS keychain. */
+  ciphertext: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ModelSourceRow {
+  id: string;
+  tenant_id: string;
+  kind: string;
+  name: string;
+  base_url: string | null;
+  secret_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ModelAliasRow {
+  tenant_id: string;
+  alias: string;
+  source_id: string;
+  model_id: string;
+  updated_at: number;
+}
+
+export interface UsageRecordRow {
+  id: string;
+  tenant_id: string;
+  agent_id: string | null;
+  task_id: string | null;
+  alias: string;
+  model_id: string;
+  input_tokens: number;
+  output_tokens: number;
+  cost_micros: number;
+  created_at: number;
 }
 
 export interface SettingRow {

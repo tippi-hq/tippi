@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
 import { loadConfig } from '../src/config.js';
 import { transaction } from '../src/db/transaction.js';
 import { Engine } from '../src/engine.js';
+import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
 
 const PORT = 4999;
@@ -18,10 +20,9 @@ describe('engine API v1', () => {
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'dotkin-server-'));
-    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }));
+    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }), { keychain: memoryKeychain() });
     app = await createServer(engine, PORT);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
+    await app.listen(PORT, '127.0.0.1');
     auth = { host, authorization: `Bearer ${engine.config.token}` };
   });
 
@@ -30,8 +31,12 @@ describe('engine API v1', () => {
     await engine.stop();
   });
 
-  const inject = (method: 'GET' | 'POST', url: string, headers: Record<string, string> = auth) =>
-    app.inject({ method, url, headers });
+  const inject = (
+    method: 'GET' | 'POST',
+    url: string,
+    headers: Record<string, string> = auth,
+    payload?: object,
+  ) => app.inject({ method, url, headers, payload });
 
   it('reports health with the API version', async () => {
     const response = await inject('GET', '/v1/health');
@@ -74,5 +79,37 @@ describe('engine API v1', () => {
   it('validates IDs at the boundary', async () => {
     expect((await inject('GET', '/v1/tasks/not-an-id')).statusCode).toBe(400);
     expect((await inject('GET', '/v1/tasks?limit=5000')).statusCode).toBe(400);
+  });
+  it('lists the lead roles and hires an agent into a greeting', async () => {
+    const roles = await inject('GET', '/v1/roles');
+    expect(roles.json().filter((role: { lead: boolean }) => role.lead)).toHaveLength(4);
+    const hired = await inject('POST', '/v1/agents', auth, { roleId: 'writer' });
+    expect(hired.statusCode).toBe(201);
+    const { agent, session } = hired.json();
+    expect(agent).toMatchObject({ roleId: 'writer', status: 'active' });
+    const messages = await inject('GET', `/v1/sessions/${session.id}/messages`);
+    expect(messages.json()).toEqual([expect.objectContaining({ author: 'agent' })]);
+    expect((await inject('POST', '/v1/agents', auth, { roleId: 'nope' })).statusCode).toBe(400);
+  });
+
+  it('streams events over the socket only with the token', async () => {
+    const url = `ws://${host}/v1/events`;
+    const refused = new WebSocket(url);
+    const status = await new Promise((resolve) =>
+      refused.on('unexpected-response', (_request, response) => resolve(response.statusCode)),
+    );
+    expect(status).toBe(401);
+
+    const socket = new WebSocket(url, { headers: { authorization: auth.authorization ?? '' } });
+    await new Promise((resolve, reject) => {
+      socket.on('open', resolve);
+      socket.on('error', reject);
+    });
+    const received = new Promise((resolve) =>
+      socket.on('message', (data) => resolve(JSON.parse(String(data)))),
+    );
+    await inject('POST', '/v1/agents', auth, { roleId: 'writer' });
+    expect(await received).toMatchObject({ type: 'message', message: { author: 'agent' } });
+    socket.close();
   });
 });

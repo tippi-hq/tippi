@@ -4,22 +4,15 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import type { Engine } from '../engine.js';
 import { appModule } from './app.module.js';
 import { decide, SESSION_COOKIE } from './auth.js';
+import { attachEventsSocket, requestFacts } from './events-socket.js';
 
 /** Build the HTTP server. `port` is the port it will listen on, needed for the Host check. */
 export async function createServer(engine: Engine, port: number): Promise<NestFastifyApplication> {
   const adapter = new FastifyAdapter({ trustProxy: false, bodyLimit: 1024 * 1024 });
-  adapter.getInstance().addHook('onRequest', async (request, reply) => {
-    const url = new URL(request.url, 'http://local');
+  const fastify = adapter.getInstance();
+  fastify.addHook('onRequest', async (request, reply) => {
     const decision = decide(
-      {
-        method: request.method,
-        path: url.pathname,
-        host: request.headers.host,
-        origin: request.headers.origin,
-        authorization: request.headers.authorization,
-        cookie: request.headers.cookie,
-        queryToken: url.searchParams.get('token') ?? undefined,
-      },
+      requestFacts(request.method, request.url, request.headers),
       engine.config.token,
       port,
     );
@@ -41,6 +34,8 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
     logger: ['error', 'warn'],
     abortOnError: false,
   });
+  const detach = attachEventsSocket(fastify.server, engine, port);
+  fastify.addHook('onClose', async () => detach());
   app.enableShutdownHooks();
   return app;
 }

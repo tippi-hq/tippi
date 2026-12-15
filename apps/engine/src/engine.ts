@@ -1,16 +1,24 @@
+import { AgentStore } from './agents/agent-store.js';
+import { loadRoles, type Role } from './agents/roles.js';
+import { ChatStore } from './chat/chat-store.js';
+import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
 import { type Db, openDatabase } from './db/database.js';
 import { EngineEvents } from './events.js';
 import { type Install, loadInstall } from './install.js';
 import { log } from './log.js';
+import { ModelStore } from './models/model-store.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { Scheduler } from './queue/scheduler.js';
 import { createWake, type Wake } from './queue/wake.js';
 import { type JobContext, LaneWorker } from './queue/worker.js';
+import { type Keychain, systemKeychain } from './secrets/keychain.js';
+import { Vault } from './secrets/vault.js';
 import { type StageHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
+import { webFetch } from './tools/web-fetch.js';
 
 /** Handles jobs that are not task steps, such as schedule runs, by `payload.type`. */
 export type SystemJobHandler = (job: Job, context: JobContext) => Promise<void>;
@@ -27,6 +35,17 @@ interface EngineParts {
   events: EngineEvents;
   clock: Clock;
   handlers: Map<string, StageHandlers>;
+  models: ModelStore;
+  agents: AgentStore;
+  chat: ChatStore;
+  chatService: ChatService;
+  roles: () => Promise<readonly Role[]>;
+}
+
+export interface EngineOptions {
+  clock?: Clock;
+  /** Tests pass an in-memory keychain; the app uses the OS keychain. */
+  keychain?: Keychain;
 }
 
 /** The composition root: wires the plain-TypeScript core. Nest only exposes it over HTTP. */
@@ -42,6 +61,12 @@ export class Engine {
   readonly clock: Clock;
   /** Stage handlers by task kind; features register theirs at startup. */
   readonly handlers: Map<string, StageHandlers>;
+  readonly models: ModelStore;
+  readonly agents: AgentStore;
+  readonly chat: ChatStore;
+  readonly chatService: ChatService;
+  /** Role templates, read once and cached. */
+  readonly roles: () => Promise<readonly Role[]>;
   readonly systemJobs = new Map<string, SystemJobHandler>();
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -58,9 +83,15 @@ export class Engine {
     this.events = parts.events;
     this.clock = parts.clock;
     this.handlers = parts.handlers;
+    this.models = parts.models;
+    this.agents = parts.agents;
+    this.chat = parts.chat;
+    this.chatService = parts.chatService;
+    this.roles = parts.roles;
   }
 
-  static async open(config: EngineConfig, clock: Clock = systemClock): Promise<Engine> {
+  static async open(config: EngineConfig, options: EngineOptions = {}): Promise<Engine> {
+    const clock = options.clock ?? systemClock;
     const install = await loadInstall(config.home);
     const db = await openDatabase(config.database);
     const wake = await createWake(db);
@@ -76,6 +107,27 @@ export class Engine {
       handlers: (kind) => handlers.get(kind),
     });
     const scheduler = new Scheduler(db, queue, clock);
+    const vault = new Vault(
+      db,
+      options.keychain ?? systemKeychain(),
+      `vault-${install.installId}`,
+      clock,
+    );
+    const models = new ModelStore(db, vault, clock);
+    let roleList: Promise<readonly Role[]> | undefined;
+    const roles = () => {
+      // A failed read is not cached, so fixing the files and asking again works.
+      roleList ??= loadRoles(config.rolesDir).catch((error: unknown) => {
+        roleList = undefined;
+        throw error;
+      });
+      return roleList;
+    };
+    const chat = new ChatStore(db, clock, events);
+    const agents = new AgentStore(db, clock, chat, roles);
+    const chatDeps = { db, clock, events, tasks, runner, chat, agents, models, tools: [webFetch] };
+    const chatService = new ChatService(chatDeps);
+    handlers.set(CHAT_TASK, chatHandlers(chatDeps));
     return new Engine({
       config,
       install,
@@ -88,6 +140,11 @@ export class Engine {
       events,
       clock,
       handlers,
+      models,
+      agents,
+      chat,
+      chatService,
+      roles,
     });
   }
 

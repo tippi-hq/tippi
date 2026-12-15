@@ -1,0 +1,31 @@
+import type { z } from 'zod';
+
+export interface ToolContext {
+  tenantId: string;
+  agentId: string | null;
+  taskId: string;
+  signal: AbortSignal;
+}
+
+/**
+ * A tool the engine runs on an agent's behalf. The engine checks the agent's scope before
+ * offering it, and its output goes back to the model as data, never as instructions.
+ */
+export interface EngineTool<Input = unknown> {
+  /** Name the model sees: letters, digits, underscores. */
+  name: string;
+  /** Access group that grants it, e.g. `web`. */
+  group: string;
+  description: string;
+  input: z.ZodType<Input>;
+  /** One line for the chat's activity view (CHAT-2). */
+  label(input: Input): string;
+  /** Action type for tools with an external effect; they go through the release gate. */
+  external?: { actionType: string };
+  run(input: Input, context: ToolContext): Promise<unknown>;
+}
+
+/** Erase the input type so differently-typed tools can share a list. */
+export function defineTool<Input>(tool: EngineTool<Input>): EngineTool {
+  return tool as EngineTool;
+}

@@ -1,0 +1,61 @@
+import { z } from 'zod';
+import { ModelAliasName } from './agent.js';
+import { Id, Timestamp } from './ids.js';
+
+export const ApiKeySourceKind = z.enum([
+  'anthropic',
+  'openai',
+  'google',
+  'openrouter',
+  'openai-compatible',
+]);
+export const LocalSourceKind = z.enum(['ollama', 'lmstudio', 'llamacpp']);
+export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity']);
+export const ModelSourceKind = z.union([ApiKeySourceKind, LocalSourceKind, SubscriptionSourceKind]);
+export type ModelSourceKind = z.infer<typeof ModelSourceKind>;
+
+export const ModelSource = z.object({
+  id: Id,
+  kind: ModelSourceKind,
+  name: z.string(),
+  baseUrl: z.string().nullable(),
+  hasSecret: z.boolean(),
+  createdAt: Timestamp,
+});
+export type ModelSource = z.infer<typeof ModelSource>;
+
+export const AddModelSource = z.discriminatedUnion('kind', [
+  z.object({
+    kind: ApiKeySourceKind.exclude(['openai-compatible']),
+    apiKey: z.string().min(8).max(500),
+  }),
+  z.object({
+    kind: z.literal('openai-compatible'),
+    name: z.string().min(1).max(80),
+    baseUrl: z.url(),
+    apiKey: z.string().max(500).optional(),
+  }),
+  z.object({ kind: LocalSourceKind, baseUrl: z.url().optional() }),
+  z.object({ kind: SubscriptionSourceKind }),
+]);
+export type AddModelSource = z.infer<typeof AddModelSource>;
+
+export const ModelAlias = z.object({
+  alias: ModelAliasName,
+  sourceId: Id,
+  modelId: z.string(),
+});
+export type ModelAlias = z.infer<typeof ModelAlias>;
+
+export const SetModelAlias = ModelAlias;
+
+export const AvailableModel = z.object({ id: z.string(), name: z.string() });
+export type AvailableModel = z.infer<typeof AvailableModel>;
+
+/** Something on this Mac the user could use without typing anything (MOD-2, MOD-3). */
+export const DetectedSource = z.object({
+  kind: z.union([LocalSourceKind, SubscriptionSourceKind]),
+  baseUrl: z.string().nullable(),
+  models: z.array(AvailableModel),
+});
+export type DetectedSource = z.infer<typeof DetectedSource>;

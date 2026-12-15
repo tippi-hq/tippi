@@ -1,8 +1,11 @@
 import { EventEmitter } from 'node:events';
-import type { Task } from '@dotkin/protocol';
+import type { ServerEvent } from '@dotkin/protocol';
 
 /** Live updates for connected apps. Emitted after commit; never a source of truth. */
-export type EngineEvent = { type: 'task'; task: Task } | { type: 'journal'; taskId: string };
+export interface EngineEvent {
+  tenantId: string;
+  event: ServerEvent;
+}
 
 export class EngineEvents {
   readonly #emitter = new EventEmitter();

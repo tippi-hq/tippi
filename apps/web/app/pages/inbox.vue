@@ -76,6 +76,26 @@ function editedInput(item: InboxItem): Record<string, unknown> | undefined | nul
   }
 }
 
+/** Approve, and from now on let the agent do this kind of action itself and report it (PRO-5). */
+async function approveAndTrust(item: InboxItem) {
+  const agent = agents.value.find((each) => each.id === item.agentId);
+  if (!agent || !item.action) return;
+  await decide(item, 'approve');
+  try {
+    await dotkin.agents.update(agent.id, {
+      authority: { ...agent.authority, [item.action.actionType]: 'do-then-tell' },
+    });
+    await refreshAgents();
+    toast.add({
+      title: `${agent.name} will do “${item.action.actionType}” itself from now on`,
+      description: 'Change this on the agent’s page.',
+      color: 'success',
+    });
+  } catch (error) {
+    toast.add({ title: 'Could not change its ladder', description: errorMessage(error), color: 'error' });
+  }
+}
+
 async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss') {
   const input = decision === 'approve' ? editedInput(item) : undefined;
   if (input === null) {
@@ -161,6 +181,14 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
                       :label="edits[item.id] !== undefined ? 'Approve with changes' : 'Approve'"
                       icon="i-lucide-check"
                       @click="decide(item, 'approve')"
+                    />
+                    <UButton
+                      v-if="edits[item.id] === undefined && item.agentId"
+                      label="Approve and always allow"
+                      icon="i-lucide-shield-check"
+                      color="neutral"
+                      variant="outline"
+                      @click="approveAndTrust(item)"
                     />
                     <UButton
                       v-if="edits[item.id] === undefined"

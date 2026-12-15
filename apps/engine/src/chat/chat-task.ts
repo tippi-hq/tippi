@@ -281,6 +281,11 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   };
   let content: string;
   try {
+    if (await deps.agents.monthlyLimitReached(task.tenantId, agent)) {
+      throw new EscalationError(
+        `${agent.name} has used this month's budget. Raise it on the agent's page to keep going.`,
+      );
+    }
     const target = await askIfMissing(agent.model, (alias) =>
       deps.models.target(task.tenantId, alias),
     );

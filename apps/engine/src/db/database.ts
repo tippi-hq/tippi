@@ -6,6 +6,7 @@ import * as agentsChatModels from './migrations/0002-agents-chat-models.js';
 import * as workspaceFiles from './migrations/0003-workspace-files.js';
 import * as inbox from './migrations/0004-inbox.js';
 import * as memory from './migrations/0005-memory.js';
+import * as agentLimits from './migrations/0008-agent-limits.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -27,6 +28,7 @@ const migrations: Record<string, Migration> = {
   '0003-workspace-files': workspaceFiles,
   '0004-inbox': inbox,
   '0005-memory': memory,
+  '0008-agent-limits': agentLimits,
 };
 
 const INT8_OID = 20;
@@ -61,6 +63,9 @@ async function migrate(kysely: Kysely<Database>): Promise<void> {
   const migrator = new Migrator({
     db: kysely,
     provider: { getMigrations: async () => migrations },
+    // Features land on parallel branches, each with its own numbered migration; none depends on
+    // another's tables, so a database that ran a later number first still takes an earlier one.
+    allowUnorderedMigrations: true,
   });
   const { error } = await migrator.migrateToLatest();
   if (error) throw new Error('Database migration failed', { cause: error });

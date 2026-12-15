@@ -16,6 +16,13 @@ export type Access = z.infer<typeof Access>;
 export const Authority = z.record(z.string(), LadderLevel);
 export type Authority = z.infer<typeof Authority>;
 
+/** A cap on what one agent spends per calendar month, across all its tasks (SAFE-3). */
+export const MonthlyLimit = z.object({
+  tokens: z.number().int().positive().optional(),
+  costMicros: z.number().int().positive().optional(),
+});
+export type MonthlyLimit = z.infer<typeof MonthlyLimit>;
+
 /** A model alias such as `smart`; agents never name provider model IDs directly (AGT-3). */
 export const ModelAliasName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
@@ -31,7 +38,9 @@ export const Agent = z.object({
   access: Access,
   authority: Authority,
   manager: z.string(),
+  /** Limits for each of the agent's tasks. */
   budget: Budget,
+  monthlyLimit: MonthlyLimit,
   model: ModelAliasName,
   fallbackModel: ModelAliasName.nullable(),
   status: AgentStatus,
@@ -49,6 +58,7 @@ export const HireAgent = z.object({
   access: Access.optional(),
   authority: Authority.optional(),
   budget: Budget.optional(),
+  monthlyLimit: MonthlyLimit.optional(),
   model: ModelAliasName.optional(),
   fallbackModel: ModelAliasName.nullable().optional(),
   /** Skip the first-week shadow mode. Defaults to false. */
@@ -58,6 +68,8 @@ export type HireAgent = z.infer<typeof HireAgent>;
 
 export const UpdateAgent = HireAgent.omit({ roleId: true, skipShadow: true }).extend({
   status: z.enum(['active', 'paused']).optional(),
+  /** End the shadow week now (false), or start a new one (true). */
+  shadow: z.boolean().optional(),
 });
 export type UpdateAgent = z.infer<typeof UpdateAgent>;
 
@@ -77,5 +89,7 @@ export const AgentUsage = z.object({
   costMicros: z.number().int(),
   tasks: z.number().int(),
   timeMs: z.number().int(),
+  /** Spent since the start of this calendar month, against the monthly limit. */
+  thisMonth: z.object({ tokens: z.number().int(), costMicros: z.number().int() }),
 });
 export type AgentUsage = z.infer<typeof AgentUsage>;

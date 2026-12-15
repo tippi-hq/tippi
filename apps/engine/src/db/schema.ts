@@ -62,6 +62,8 @@ export interface AgentRow {
   manager: string;
   /** JSON budget applied to each of the agent's root tasks. */
   budget: string;
+  /** JSON cap per calendar month across all the agent's tasks. */
+  monthly_limit: string;
   /** Model alias, never a provider model ID. */
   model: string;
   fallback_model: string | null;

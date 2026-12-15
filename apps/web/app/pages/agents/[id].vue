@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import type { Agent, AgentUsage, ModelAlias, Session } from '@dotkin/protocol';
+import type {
+  Agent,
+  AgentUsage,
+  Authority,
+  Budget,
+  ModelAlias,
+  MonthlyLimit,
+  Session,
+} from '@dotkin/protocol';
 
 const route = useRoute();
 const agentId = computed(() => String(route.params.id));
@@ -57,6 +65,11 @@ const setStatus = (status: 'active' | 'paused') =>
     () => dotkin.agents.update(agentId.value, { status }),
     status === 'paused' ? 'Paused' : 'Resumed',
   );
+
+const saveLadder = (authority: Authority, shadow?: boolean) =>
+  act(() => dotkin.agents.update(agentId.value, { authority, shadow }), 'Ladder saved');
+const saveLimits = (budget: Budget, monthlyLimit: MonthlyLimit) =>
+  act(() => dotkin.agents.update(agentId.value, { budget, monthlyLimit }), 'Budgets saved');
 
 async function fire() {
   await act(() => dotkin.agents.fire(agentId.value), 'Agent let go');
@@ -140,6 +153,9 @@ onMounted(load);
             class="justify-start"
           />
         </section>
+
+        <AgentLadder :agent="agent" @change="saveLadder" />
+        <AgentLimits :agent="agent" :usage="usage" @change="saveLimits" />
 
         <section class="flex flex-col gap-4">
           <h2 class="font-medium">Job</h2>

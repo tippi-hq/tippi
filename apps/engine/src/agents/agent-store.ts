@@ -4,11 +4,13 @@ import {
   AgentStatus,
   type AgentUsage,
   type HireAgent,
+  ModelChoice,
   type Session,
   type UpdateAgent,
   Usage,
 } from '@dotkin/protocol';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import type { ChatStore } from '../chat/chat-store.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -19,6 +21,7 @@ import { newId } from '../ids.js';
 import type { Role } from './roles.js';
 
 const DEFAULT_WORKSPACE = 'Home';
+const Models = z.array(ModelChoice);
 
 /** A hire request that can't be filled: an unknown role, or missing fields with no role. */
 export class HireError extends Error {
@@ -38,8 +41,7 @@ export function agentFromRow(row: AgentRow): Agent {
     jobDescription: row.job_description,
     access: parseJson(Access, row.access, 'agents.access'),
     manager: row.manager,
-    model: row.model,
-    fallbackModel: row.fallback_model,
+    models: parseJson(Models, row.models, 'agents.models'),
     status: AgentStatus.parse(row.status),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -53,6 +55,8 @@ export class AgentStore {
     private readonly clock: Clock,
     private readonly chat: ChatStore,
     private readonly roles: () => Promise<readonly Role[]>,
+    /** Models for a hire that names none. */
+    private readonly defaultModels: (tenantId: string) => Promise<ModelChoice[]>,
   ) {}
 
   /**
@@ -66,6 +70,7 @@ export class AgentStore {
     if (!name || !jobDescription) {
       throw new HireError('An agent hired without a role needs a name and a job description');
     }
+    const models = input.models ?? (await this.defaultModels(tenantId));
     const now = this.clock.now();
     return transaction(this.db, async (tx) => {
       const workspaceId = await this.#defaultWorkspace(tx, tenantId);
@@ -79,9 +84,7 @@ export class AgentStore {
         job_description: jobDescription,
         access: JSON.stringify(input.access ?? role?.access ?? { connectors: [], tools: [] }),
         manager: 'user',
-        model: input.model ?? role?.model.preferred ?? 'smart',
-        fallback_model:
-          input.fallbackModel === undefined ? (role?.model.fallback ?? null) : input.fallbackModel,
+        models: JSON.stringify(models),
         status: 'active',
         created_at: now,
         updated_at: now,
@@ -138,8 +141,7 @@ export class AgentStore {
           name: change.name,
           job_description: change.jobDescription,
           access: change.access && JSON.stringify(change.access),
-          model: change.model,
-          fallback_model: change.fallbackModel,
+          models: change.models && JSON.stringify(change.models),
           status: change.status,
           updated_at: this.clock.now(),
         })

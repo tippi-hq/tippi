@@ -1,9 +1,4 @@
-import {
-  type Agent,
-  type ModelSourceKind,
-  SubscriptionSourceKind,
-  type ToolActivity,
-} from '@dotkin/protocol';
+import { type Agent, SubscriptionSourceKind, type ToolActivity } from '@dotkin/protocol';
 import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
 import { cliReply } from '../chat/cli-reply.js';
@@ -12,13 +7,16 @@ import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { newId } from '../ids.js';
 import { estimateCost } from '../models/catalog.js';
-import { type ModelStore, UnknownAliasError } from '../models/model-store.js';
+import { MissingSourceError, type ModelStore, type ModelTarget } from '../models/model-store.js';
 import { releaseGate } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
+import { ModelFailure } from './model-failure.js';
 
 const MAX_TURNS = 20;
+const NO_MODEL =
+  "I don't have a model to think with. Pick one in my settings: open this agent and choose its models.";
 
 export interface RunAgentDeps {
   db: Db;
@@ -41,9 +39,11 @@ export interface RunAgentOptions {
 }
 
 /**
- * Run the agent on its model for one stage: a subscription through its own CLI, anything else
- * through the agent loop. External tools pass the release gate, and usage is recorded per call.
- * A missing model is a question for the user.
+ * Run the agent for one stage on its primary model, moving to each backup in turn when a model
+ * fails (AGT-3). Turns already committed are replayed from the journal, not asked again. A
+ * subscription runs through its own CLI, anything else through the agent loop. External tools
+ * pass the release gate, and usage is recorded per call. No working model is a question for the
+ * user.
  */
 export async function runAgent(
   deps: RunAgentDeps,
@@ -59,7 +59,7 @@ export async function runAgent(
   const onDelta = options.onDelta ?? (() => {});
   const onActivity = options.onActivity ?? (() => {});
   const recordUsage = async (
-    model: { alias: string; kind: ModelSourceKind; modelId: string },
+    model: ModelTarget,
     usage: { inputTokens: number; outputTokens: number },
   ) => {
     const costMicros = estimateCost(
@@ -76,7 +76,6 @@ export async function runAgent(
         tenant_id: task.tenantId,
         agent_id: agent.id,
         task_id: task.id,
-        alias: model.alias,
         model_id: model.modelId,
         input_tokens: usage.inputTokens,
         output_tokens: usage.outputTokens,
@@ -86,59 +85,56 @@ export async function runAgent(
       .execute();
   };
 
-  const target = await askIfMissing(agent.model, (alias) =>
-    deps.models.target(task.tenantId, alias),
-  );
-  if (SubscriptionSourceKind.safeParse(target.kind).success) {
-    return cliReply({
+  const runOn = async (target: ModelTarget): Promise<string> => {
+    if (SubscriptionSourceKind.safeParse(target.kind).success) {
+      return cliReply({
+        context,
+        grants: deps.grants,
+        home: deps.home,
+        kind: SubscriptionSourceKind.parse(target.kind),
+        modelId: target.modelId,
+        instructions,
+        messages: options.messages,
+        tools,
+        onDelta,
+        onActivity,
+        release,
+        onUsage: (usage) => recordUsage(target, usage),
+      });
+    }
+    // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
+    const { runAgentLoop } = await import('./agent-loop.js');
+    const result = await runAgentLoop({
       context,
-      grants: deps.grants,
-      home: deps.home,
-      kind: SubscriptionSourceKind.parse(target.kind),
-      modelId: target.modelId,
+      model: () => deps.models.resolve(task.tenantId, target),
       instructions,
       messages: options.messages,
       tools,
+      maxTurns: MAX_TURNS,
       onDelta,
       onActivity,
       release,
-      onUsage: (usage) => recordUsage(target, usage),
+      onUsage: recordUsage,
     });
-  }
-  // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
-  const { runAgentLoop } = await import('./agent-loop.js');
-  const result = await runAgentLoop({
-    context,
-    models: async () => ({
-      primary: await askIfMissing(agent.model, (alias) =>
-        deps.models.resolve(task.tenantId, alias),
-      ),
-      fallback: agent.fallbackModel
-        ? await deps.models.resolve(task.tenantId, agent.fallbackModel).catch(() => undefined)
-        : undefined,
-    }),
-    instructions,
-    messages: options.messages,
-    tools,
-    maxTurns: MAX_TURNS,
-    onDelta,
-    onActivity,
-    release,
-    onUsage: recordUsage,
-  });
-  return result.text;
-}
+    return result.text;
+  };
 
-/** A missing model is a question for the user, not a failure. */
-async function askIfMissing<T>(alias: string, lookup: (alias: string) => Promise<T>): Promise<T> {
-  try {
-    return await lookup(alias);
-  } catch (error) {
-    if (error instanceof UnknownAliasError) {
-      throw new EscalationError(
-        `I don't have a model to think with yet: "${alias}" isn't set up. Add one in Settings → Models.`,
-      );
+  let failure: ModelFailure | undefined;
+  for (const choice of agent.models) {
+    let target: ModelTarget;
+    try {
+      target = await deps.models.target(task.tenantId, choice);
+    } catch (error) {
+      if (error instanceof MissingSourceError) continue;
+      throw error;
     }
-    throw error;
+    if (failure) await context.note(`The model before failed; trying ${target.modelId}.`);
+    try {
+      return await runOn(target);
+    } catch (error) {
+      if (!(error instanceof ModelFailure)) throw error;
+      failure = error;
+    }
   }
+  throw failure?.taskError ?? new EscalationError(NO_MODEL);
 }

@@ -5,9 +5,6 @@ name: Finance Watcher
 summary: Watches invoices, payments and spend, and flags what's overdue, odd or about to renew.
 icon: banknote
 lead: true
-model:
-  preferred: smart
-  fallback: fast
 access:
   connectors: [gmail, googledrive]
   tools: [memory, files]

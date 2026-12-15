@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { ModelAliasName } from './agent.js';
 import { Id, Timestamp } from './ids.js';
 
 export const ApiKeySourceKind = z.enum([
@@ -55,14 +54,12 @@ export const AddModelSource = z.discriminatedUnion('kind', [
 ]);
 export type AddModelSource = z.infer<typeof AddModelSource>;
 
-export const ModelAlias = z.object({
-  alias: ModelAliasName,
-  sourceId: Id,
-  modelId: z.string(),
-});
-export type ModelAlias = z.infer<typeof ModelAlias>;
+/** One model an agent can think with: a source the user set up, and a model it offers. */
+export const ModelChoice = z.object({ sourceId: Id, modelId: z.string().min(1).max(200) });
+export type ModelChoice = z.infer<typeof ModelChoice>;
 
-export const SetModelAlias = ModelAlias;
+/** An agent's models: the primary first, then up to two backups, tried in order (AGT-3). */
+export const ModelChain = z.array(ModelChoice).min(1).max(3);
 
 export const AvailableModel = z.object({ id: z.string(), name: z.string() });
 export type AvailableModel = z.infer<typeof AvailableModel>;

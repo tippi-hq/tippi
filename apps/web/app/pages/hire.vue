@@ -1,35 +1,38 @@
 <script setup lang="ts">
-import type { ModelAlias, RoleSummary } from '@dotkin/protocol';
+import type { ModelChoice, RoleSummary } from '@dotkin/protocol';
 
 const dotkin = useDotkin();
 const toast = useToast();
 const { refresh } = useAgents();
+const { options, refresh: loadModels } = useModelChoices();
 
 const roles = ref<RoleSummary[]>([]);
-const aliases = ref<ModelAlias[]>([]);
 const chosen = ref<RoleSummary | 'scratch' | undefined>();
 const hiring = ref(false);
-const form = reactive({ name: '', jobDescription: '', model: 'smart' });
+const form = reactive({ name: '', jobDescription: '', models: [] as ModelChoice[] });
 
 const leads = computed(() => roles.value.filter((role) => role.lead));
 const others = computed(() => roles.value.filter((role) => !role.lead));
+const ready = computed(
+  () => form.name.trim() !== '' && form.jobDescription.trim() !== '' && form.models.length > 0,
+);
 
+/** A template fills in the name and personality, for the user to make their own. */
 function choose(role: RoleSummary | 'scratch') {
   chosen.value = role;
   form.name = role === 'scratch' ? '' : role.name;
-  form.jobDescription = '';
+  form.jobDescription = role === 'scratch' ? '' : role.jobDescription;
 }
 
 async function hire() {
-  if (!chosen.value) return;
+  if (!chosen.value || !ready.value) return;
   hiring.value = true;
   try {
-    const role = chosen.value === 'scratch' ? undefined : chosen.value;
     const { session } = await dotkin.agents.hire({
-      roleId: role?.id,
-      name: form.name || undefined,
-      jobDescription: role ? undefined : form.jobDescription,
-      model: form.model,
+      roleId: chosen.value === 'scratch' ? undefined : chosen.value.id,
+      name: form.name.trim(),
+      jobDescription: form.jobDescription.trim(),
+      models: form.models,
     });
     await refresh();
     await navigateTo(`/chat/${session.id}`);
@@ -41,7 +44,10 @@ async function hire() {
 }
 
 onMounted(async () => {
-  [roles.value, aliases.value] = await Promise.all([dotkin.roles.list(), dotkin.models.aliases()]);
+  [roles.value] = await Promise.all([dotkin.roles.list(), loadModels()]);
+  const first = options.value[0];
+  const primary = first && choiceFrom(first.value);
+  if (primary) form.models = [primary];
 });
 </script>
 
@@ -54,7 +60,7 @@ onMounted(async () => {
     <template #body>
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-6">
         <UAlert
-          v-if="aliases.length === 0"
+          v-if="options.length === 0"
           color="warning"
           variant="subtle"
           title="Set up a model first"
@@ -89,7 +95,7 @@ onMounted(async () => {
               <UIcon name="i-lucide-user" class="mt-0.5 size-5 text-muted" />
               <div>
                 <p class="font-medium">Start from scratch</p>
-                <p class="text-sm text-muted">Describe the job in your own words.</p>
+                <p class="text-sm text-muted">Write its personality in your own words.</p>
               </div>
             </div>
           </UCard>
@@ -99,18 +105,16 @@ onMounted(async () => {
           <UFormField label="Name">
             <UInput v-model="form.name" class="w-full" />
           </UFormField>
-          <UFormField v-if="chosen === 'scratch'" label="Job description" required>
-            <UTextarea v-model="form.jobDescription" :rows="6" autoresize class="w-full" />
+          <UFormField
+            label="Personality"
+            help="Who it is, what it owns and how it works. It follows this in every chat."
+            required
+          >
+            <UTextarea v-model="form.jobDescription" :rows="8" autoresize class="w-full" />
           </UFormField>
-          <UFormField label="Model" help="You can change which model each name points to in Models.">
-            <USelect
-              v-model="form.model"
-              :items="aliases.map((alias) => alias.alias)"
-              class="w-full"
-            />
-          </UFormField>
+          <ModelChainPicker v-model="form.models" :options="options" />
           <div>
-            <UButton type="submit" label="Hire" :loading="hiring" :disabled="aliases.length === 0" />
+            <UButton type="submit" label="Hire" :loading="hiring" :disabled="!ready" />
           </div>
         </UForm>
       </div>

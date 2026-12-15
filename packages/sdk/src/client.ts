@@ -18,7 +18,6 @@ import {
   JournalEntry,
   Memory,
   Message,
-  ModelAlias,
   ModelSource,
   type NewMemory,
   type NewSession,
@@ -109,8 +108,6 @@ export class DotkinClient {
     available: (sourceId: string) =>
       this.#request(z.array(AvailableModel), 'GET', `/v1/models/sources/${sourceId}/models`),
     detect: () => this.#request(z.array(DetectedSource), 'GET', '/v1/models/detect'),
-    aliases: () => this.#request(z.array(ModelAlias), 'GET', '/v1/models/aliases'),
-    setAlias: (alias: ModelAlias) => this.#request(NoContent, 'PUT', '/v1/models/aliases', alias),
   };
 
   sessions = {

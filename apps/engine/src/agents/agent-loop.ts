@@ -18,11 +18,7 @@ import type { ReleaseFn } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
-
-export interface LoopModels {
-  primary: ResolvedModel;
-  fallback: ResolvedModel | undefined;
-}
+import { ModelFailure } from './model-failure.js';
 
 export interface TurnUsage {
   inputTokens: number;
@@ -32,7 +28,7 @@ export interface TurnUsage {
 export interface AgentLoopOptions {
   context: StageContext;
   /** Resolved only when a turn actually needs a model, never on replay. */
-  models: () => Promise<LoopModels>;
+  model: () => Promise<ResolvedModel>;
   instructions: string;
   messages: ModelMessage[];
   tools: readonly EngineTool[];
@@ -75,15 +71,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
     ]),
   );
   const messages = [...options.messages];
-  let models: LoopModels | undefined;
-  const lazyModels = async () => {
-    models ??= await options.models();
-    return models;
+  let model: ResolvedModel | undefined;
+  const lazyModel = async () => {
+    model ??= await options.model();
+    return model;
   };
 
   for (let turnNumber = 0; turnNumber < options.maxTurns; turnNumber++) {
     const turn = await context.step(`turn:${turnNumber}`, Turn, () =>
-      callModel(options, lazyModels, toolSet, messages),
+      callModel(options, lazyModel, toolSet, messages),
     );
     messages.push(...turn.responseMessages);
     if (turn.toolCalls.length === 0) return { text: turn.text };
@@ -123,23 +119,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
   );
 }
 
+/** A failed call is the agent's cue to try its next model; a stop is just a stop. */
 async function callModel(
   options: AgentLoopOptions,
-  models: () => Promise<LoopModels>,
+  model: () => Promise<ResolvedModel>,
   tools: ToolSet,
   messages: ModelMessage[],
 ): Promise<Turn> {
-  const { primary, fallback } = await models();
   try {
-    return await streamTurn(options, primary, tools, messages);
+    return await streamTurn(options, await model(), tools, messages);
   } catch (error) {
     const failure = classify(error);
-    if (failure.kind === 'aborted' || !fallback) throw toTaskError(failure, error);
-    try {
-      return await streamTurn(options, fallback, tools, messages);
-    } catch (fallbackError) {
-      throw toTaskError(classify(fallbackError), fallbackError);
-    }
+    if (failure.kind === 'aborted') throw toTaskError(failure, error);
+    throw new ModelFailure(toTaskError(failure, error));
   }
 }
 

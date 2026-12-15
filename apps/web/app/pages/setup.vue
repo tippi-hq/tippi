@@ -1,20 +1,11 @@
 <script setup lang="ts">
-import {
-  type AvailableModel,
-  type DetectedSource,
-  type ModelAlias,
-  type ModelSource,
-  SOURCE_NAMES,
-  SubscriptionSourceKind,
-} from '@dotkin/protocol';
+import { type DetectedSource, SOURCE_NAMES, SubscriptionSourceKind } from '@dotkin/protocol';
 
 const dotkin = useDotkin();
 const toast = useToast();
 
-const sources = ref<ModelSource[]>([]);
+const { sources, modelsBySource, refresh: load } = useModelChoices();
 const detected = ref<DetectedSource[]>([]);
-const aliases = ref<ModelAlias[]>([]);
-const modelsBySource = ref<Record<string, AvailableModel[]>>({});
 const busy = ref(false);
 
 const keyKinds = [
@@ -30,29 +21,6 @@ const form = reactive({ kind: 'anthropic' as KeyKind, apiKey: '', name: '', base
 const unusedDetected = computed(() =>
   detected.value.filter((found) => !sources.value.some((source) => source.kind === found.kind)),
 );
-
-const aliasOptions = computed(() =>
-  sources.value.flatMap((source) =>
-    (modelsBySource.value[source.id] ?? []).map((model) => ({
-      label: `${source.name} · ${model.name}`,
-      value: `${source.id}|${model.id}`,
-    })),
-  ),
-);
-
-async function load() {
-  [sources.value, aliases.value] = await Promise.all([
-    dotkin.models.sources(),
-    dotkin.models.aliases(),
-  ]);
-  const entries = await Promise.all(
-    sources.value.map(async (source) => {
-      const models = await dotkin.models.available(source.id).catch(() => []);
-      return [source.id, models] as const;
-    }),
-  );
-  modelsBySource.value = Object.fromEntries(entries);
-}
 
 async function run(action: () => Promise<unknown>, done: string) {
   busy.value = true;
@@ -83,13 +51,6 @@ function addKey() {
   }, 'Model source added');
 }
 
-function setAlias(alias: string, choice: string) {
-  const [sourceId, modelId] = choice.split('|');
-  if (!sourceId || !modelId) return;
-  return run(() => dotkin.models.setAlias({ alias, sourceId, modelId }), `“${alias}” updated`);
-}
-
-const aliasValue = (alias: ModelAlias) => `${alias.sourceId}|${alias.modelId}`;
 const isSubscription = (kind: string) => SubscriptionSourceKind.safeParse(kind).success;
 
 onMounted(async () => {
@@ -185,21 +146,6 @@ onMounted(async () => {
               <UButton type="submit" label="Check and save" :loading="busy" />
             </div>
           </UForm>
-        </section>
-
-        <section v-if="aliases.length" class="flex flex-col gap-3">
-          <h2 class="font-medium">Which model does what</h2>
-          <p class="text-sm text-muted">
-            Agents ask for “smart” or “fast”, never a specific model, so you can switch here.
-          </p>
-          <UFormField v-for="alias in aliases" :key="alias.alias" :label="alias.alias">
-            <USelect
-              :model-value="aliasValue(alias)"
-              :items="aliasOptions"
-              class="w-full"
-              @update:model-value="(choice: string) => setAlias(alias.alias, choice)"
-            />
-          </UFormField>
         </section>
 
         <div v-if="sources.length">

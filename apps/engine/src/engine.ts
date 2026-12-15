@@ -166,7 +166,9 @@ export class Engine {
       return roleList;
     };
     const chat = new ChatStore(db, clock, events);
-    const agents = new AgentStore(db, clock, chat, roles);
+    const agents = new AgentStore(db, clock, chat, roles, (tenantId) =>
+      models.defaultChain(tenantId),
+    );
     const memory = new MemoryStore(
       db,
       clock,

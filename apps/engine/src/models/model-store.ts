@@ -1,35 +1,44 @@
 import {
   type AddModelSource,
   type AvailableModel,
-  type ModelAlias,
+  ModelChoice,
   type ModelSource,
   ModelSourceKind,
   SOURCE_NAMES,
 } from '@dotkin/protocol';
 import type { LanguageModel } from 'ai';
+import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
+import { parseJson } from '../db/json.js';
 import type { ModelSourceRow } from '../db/schema.js';
 import { transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { Vault } from '../secrets/vault.js';
-import { DEFAULT_BASE_URLS, defaultAliases } from './catalog.js';
+import { DEFAULT_BASE_URLS } from './catalog.js';
 import { listModels } from './discovery.js';
 import { languageModel, type SourceConnection } from './providers.js';
 
-export interface ResolvedModel {
-  alias: string;
+/** Where a model choice points, without connecting to it. */
+export interface ModelTarget {
+  sourceId: string;
   kind: ModelSource['kind'];
   modelId: string;
+}
+
+export interface ResolvedModel extends ModelTarget {
   model: LanguageModel;
 }
 
-export class UnknownAliasError extends Error {
-  constructor(alias: string) {
-    super(`No model is set up for "${alias}"`);
-    this.name = 'UnknownAliasError';
+/** The model's source was removed since the agent chose it. */
+export class MissingSourceError extends Error {
+  constructor(sourceId: string) {
+    super(`Model source ${sourceId} is not set up`);
+    this.name = 'MissingSourceError';
   }
 }
+
+const Chain = z.array(ModelChoice);
 
 function sourceFromRow(row: ModelSourceRow): ModelSource {
   return {
@@ -42,7 +51,7 @@ function sourceFromRow(row: ModelSourceRow): ModelSource {
   };
 }
 
-/** Model sources (keys, local servers, subscriptions) and the aliases agents refer to (AGT-3). */
+/** Model sources (keys, local servers, subscriptions), and the models agents choose from them (AGT-3). */
 export class ModelStore {
   constructor(
     private readonly db: Db,
@@ -60,15 +69,12 @@ export class ModelStore {
     return rows.map(sourceFromRow);
   }
 
-  /**
-   * Add a source after checking it works (the key is accepted, the server answers). The first
-   * source also gets the default `smart` and `fast` aliases, so hiring needs no model choice.
-   */
+  /** Add a source after checking it works: the key is accepted, the server answers. */
   async addSource(tenantId: string, input: AddModelSource): Promise<ModelSource> {
     const apiKey = 'apiKey' in input ? input.apiKey : undefined;
     const baseUrl =
       'baseUrl' in input && input.baseUrl ? input.baseUrl : (DEFAULT_BASE_URLS[input.kind] ?? null);
-    const models = await listModels(input.kind, baseUrl, apiKey);
+    await listModels(input.kind, baseUrl, apiKey);
     const now = this.clock.now();
     const id = newId();
     const name = 'name' in input ? input.name : SOURCE_NAMES[input.kind];
@@ -87,26 +93,6 @@ export class ModelStore {
           updated_at: now,
         })
         .execute();
-      const existing = await tx.db
-        .selectFrom('model_aliases')
-        .select('alias')
-        .where('tenant_id', '=', tenantId)
-        .execute();
-      const defaults = defaultAliases(input.kind, models);
-      if (existing.length === 0 && defaults) {
-        for (const [alias, modelId] of Object.entries(defaults)) {
-          await tx.db
-            .insertInto('model_aliases')
-            .values({
-              tenant_id: tenantId,
-              alias,
-              source_id: id,
-              model_id: modelId,
-              updated_at: now,
-            })
-            .execute();
-        }
-      }
     });
     return {
       id,
@@ -128,8 +114,23 @@ export class ModelStore {
         .executeTakeFirst();
       if (!row) return;
       if (row.secret_id) await this.vault.delete(tx, tenantId, row.secret_id);
-      await tx.db.deleteFrom('model_aliases').where('source_id', '=', id).execute();
       await tx.db.deleteFrom('model_sources').where('id', '=', id).execute();
+      // Agents move on to their backups; one left with none asks the user for a model.
+      const agents = await tx.db
+        .selectFrom('agents')
+        .select(['id', 'models'])
+        .where('tenant_id', '=', tenantId)
+        .execute();
+      for (const agent of agents) {
+        const chain = parseJson(Chain, agent.models, 'agents.models');
+        const kept = chain.filter((choice) => choice.sourceId !== id);
+        if (kept.length === chain.length) continue;
+        await tx.db
+          .updateTable('agents')
+          .set({ models: JSON.stringify(kept) })
+          .where('id', '=', agent.id)
+          .execute();
+      }
     });
   }
 
@@ -138,71 +139,33 @@ export class ModelStore {
     return listModels(connection.kind, connection.baseUrl, connection.apiKey);
   }
 
-  async listAliases(tenantId: string): Promise<ModelAlias[]> {
-    const rows = await this.db.kysely
-      .selectFrom('model_aliases')
-      .selectAll()
-      .where('tenant_id', '=', tenantId)
-      .orderBy('alias')
-      .execute();
-    return rows.map((row) => ({
-      alias: row.alias,
-      sourceId: row.source_id,
-      modelId: row.model_id,
-    }));
+  /** For a hire that names no models: the first model of the first source. */
+  async defaultChain(tenantId: string): Promise<ModelChoice[]> {
+    const [first] = await this.listSources(tenantId);
+    if (!first) return [];
+    const [model] = await this.models(tenantId, first.id);
+    return model ? [{ sourceId: first.id, modelId: model.id }] : [];
   }
 
-  async setAlias(tenantId: string, alias: ModelAlias): Promise<void> {
-    const now = this.clock.now();
-    await this.#connection(tenantId, alias.sourceId);
-    await this.db.kysely
-      .insertInto('model_aliases')
-      .values({
-        tenant_id: tenantId,
-        alias: alias.alias,
-        source_id: alias.sourceId,
-        model_id: alias.modelId,
-        updated_at: now,
-      })
-      .onConflict((conflict) =>
-        conflict
-          .columns(['tenant_id', 'alias'])
-          .doUpdateSet({ source_id: alias.sourceId, model_id: alias.modelId, updated_at: now }),
-      )
-      .execute();
-  }
-
-  /** Which source and model an alias points at, without connecting to it. */
-  async target(
-    tenantId: string,
-    alias: string,
-  ): Promise<{ alias: string; kind: ModelSource['kind']; modelId: string }> {
+  /** Which kind of source a choice points at, without connecting to it. */
+  async target(tenantId: string, choice: ModelChoice): Promise<ModelTarget> {
     const row = await this.db.kysely
-      .selectFrom('model_aliases')
-      .innerJoin('model_sources', 'model_sources.id', 'model_aliases.source_id')
-      .select(['model_sources.kind', 'model_aliases.model_id'])
-      .where('model_aliases.tenant_id', '=', tenantId)
-      .where('model_aliases.alias', '=', alias)
+      .selectFrom('model_sources')
+      .select('kind')
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', choice.sourceId)
       .executeTakeFirst();
-    if (!row) throw new UnknownAliasError(alias);
-    return { alias, kind: ModelSourceKind.parse(row.kind), modelId: row.model_id };
+    if (!row) throw new MissingSourceError(choice.sourceId);
+    return { ...choice, kind: ModelSourceKind.parse(row.kind) };
   }
 
-  /** Turn an alias into a callable model. Credentials stay in the engine. */
-  async resolve(tenantId: string, alias: string): Promise<ResolvedModel> {
-    const row = await this.db.kysely
-      .selectFrom('model_aliases')
-      .selectAll()
-      .where('tenant_id', '=', tenantId)
-      .where('alias', '=', alias)
-      .executeTakeFirst();
-    if (!row) throw new UnknownAliasError(alias);
-    const connection = await this.#connection(tenantId, row.source_id);
+  /** Turn a choice into a callable model. Credentials stay in the engine. */
+  async resolve(tenantId: string, choice: ModelChoice): Promise<ResolvedModel> {
+    const connection = await this.#connection(tenantId, choice.sourceId);
     return {
-      alias,
+      ...choice,
       kind: connection.kind,
-      modelId: row.model_id,
-      model: await languageModel(connection, row.model_id),
+      model: await languageModel(connection, choice.modelId),
     };
   }
 
@@ -213,7 +176,7 @@ export class ModelStore {
       .where('tenant_id', '=', tenantId)
       .where('id', '=', sourceId)
       .executeTakeFirst();
-    if (!row) throw new Error(`Model source ${sourceId} not found`);
+    if (!row) throw new MissingSourceError(sourceId);
     return {
       kind: ModelSourceKind.parse(row.kind),
       name: row.name,

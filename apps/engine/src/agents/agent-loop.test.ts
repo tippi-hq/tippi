@@ -69,10 +69,10 @@ function loopOptions(
   model: MockLanguageModelV4,
   runs: { count: number },
 ): AgentLoopOptions {
-  const resolved: ResolvedModel = { alias: 'smart', kind: 'anthropic', modelId: 'm', model };
+  const resolved: ResolvedModel = { sourceId: 'source', kind: 'anthropic', modelId: 'm', model };
   return {
     context: contextWith(steps),
-    models: async () => ({ primary: resolved, fallback: undefined }),
+    model: async () => resolved,
     instructions: 'Be helpful.',
     messages: [{ role: 'user', content: 'What is 2 + 3?' }],
     tools: [

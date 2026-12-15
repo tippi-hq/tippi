@@ -13,7 +13,6 @@ import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { ComposioError } from '../src/connectors/composio.js';
 import { Connectors } from '../src/connectors/connectors.js';
-import type { ResolvedModel } from '../src/models/model-store.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { Vault } from '../src/secrets/vault.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
@@ -22,6 +21,7 @@ import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { COMPOSIO_KEY, COMPOSIO_URL, fakeComposio, fakeMcpServer } from './fake-connectors.js';
 import { createHarness, type Harness } from './harness.js';
+import { defaultModels, mockModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const FAKE_MCP = fileURLToPath(new URL('./fixtures/fake-mcp.mjs', import.meta.url));
@@ -110,9 +110,14 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     });
     tools = toolCatalog([], (tenantId, keys) => connectors.toolsFor(tenantId, keys));
     const chat = new ChatStore(harness.db, systemClock, harness.events);
-    agents = new AgentStore(harness.db, systemClock, chat, () => loadRoles(ROLES_DIR));
+    agents = new AgentStore(
+      harness.db,
+      systemClock,
+      chat,
+      () => loadRoles(ROLES_DIR),
+      defaultModels,
+    );
     approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
-    const target = { alias: 'smart', kind: 'anthropic' as const, modelId: 'claude-haiku-5-5' };
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -121,10 +126,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
-      models: {
-        resolve: async (): Promise<ResolvedModel> => ({ ...target, model }),
-        target: async () => target,
-      },
+      models: mockModels(() => model),
       tools,
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),

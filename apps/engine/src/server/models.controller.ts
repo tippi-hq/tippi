@@ -3,17 +3,15 @@ import {
   type AvailableModel,
   type DetectedSource,
   Id,
-  type ModelAlias,
   type ModelSource,
-  SetModelAlias,
 } from '@dotkin/protocol';
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import type { Engine } from '../engine.js';
 import { detectLocalSources } from '../models/discovery.js';
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
 
-/** Model sources and aliases (MOD-1..3, AGT-3). Keys go in and are never sent back. */
+/** Model sources and the models they offer (MOD-1..3, AGT-3). Keys go in and are never sent back. */
 @Controller('v1/models')
 export class ModelsController {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}
@@ -45,16 +43,5 @@ export class ModelsController {
     const { detectCliAgents } = await import('../cli-agents/cli-agents.js');
     const [local, cli] = await Promise.all([detectLocalSources(), detectCliAgents()]);
     return [...local, ...cli];
-  }
-
-  @Get('aliases')
-  aliases(): Promise<ModelAlias[]> {
-    return this.engine.models.listAliases(this.engine.tenantId);
-  }
-
-  @Put('aliases')
-  @HttpCode(204)
-  async setAlias(@Body() body: unknown): Promise<void> {
-    await this.engine.models.setAlias(this.engine.tenantId, parseInput(SetModelAlias, body));
   }
 }

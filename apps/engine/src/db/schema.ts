@@ -17,7 +17,6 @@ export interface Database {
   messages: MessageRow;
   secrets: SecretRow;
   model_sources: ModelSourceRow;
-  model_aliases: ModelAliasRow;
   usage_records: UsageRecordRow;
   artifact_versions: ArtifactVersionRow;
   approvals: ApprovalRow;
@@ -59,9 +58,8 @@ export interface AgentRow {
   /** JSON: connectors and tools the agent may use. */
   access: string;
   manager: string;
-  /** Model alias, never a provider model ID. */
-  model: string;
-  fallback_model: string | null;
+  /** JSON: the primary model, then up to two backups, each a source and a model ID. */
+  models: string;
   status: string;
   created_at: number;
   updated_at: number;
@@ -116,20 +114,11 @@ export interface ModelSourceRow {
   updated_at: number;
 }
 
-export interface ModelAliasRow {
-  tenant_id: string;
-  alias: string;
-  source_id: string;
-  model_id: string;
-  updated_at: number;
-}
-
 export interface UsageRecordRow {
   id: string;
   tenant_id: string;
   agent_id: string | null;
   task_id: string | null;
-  alias: string;
   model_id: string;
   input_tokens: number;
   output_tokens: number;

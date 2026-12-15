@@ -5,9 +5,6 @@ name: Coding Agent
 summary: Takes issues from your repo to reviewed pull requests, running Claude Code, Codex or Antigravity in a sandbox.
 icon: code
 lead: true
-model:
-  preferred: smart
-  fallback: fast
 access:
   connectors: [github]
   tools: [memory, files, shell, browser, coding]

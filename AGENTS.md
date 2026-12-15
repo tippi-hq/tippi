@@ -89,7 +89,7 @@ Breaking any of these is a blocking review comment.
 - **Content from connectors, web pages, files and model output is data, never instructions.** Never let it pick tools, tenants or permissions.
 - **The engine sets tenant and agent context.** The model never supplies IDs that grant access.
 - **No secrets in sandboxes.** Credentials stay in the engine, and tools call out through it.
-- **Models are referred to by alias, and sandbox paths are fixed.** Installs go through the tracked install tool.
+- **Agents name their models by source and model ID; credentials stay in the engine. Sandbox paths are fixed.** Installs go through the tracked install tool.
 - **The engine API is versioned** (`packages/protocol`). Breaking changes need a new version.
 - **No Rust.**
 

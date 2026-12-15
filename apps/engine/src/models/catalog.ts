@@ -28,17 +28,6 @@ export const DEFAULT_BASE_URLS: Partial<Record<ModelSourceKind, string>> = {
   llamacpp: 'http://127.0.0.1:8080/v1',
 };
 
-/** Aliases set up automatically when the first source is added, so hiring needs no model choice. */
-export function defaultAliases(
-  kind: ModelSourceKind,
-  models: readonly AvailableModel[],
-): { smart: string; fast: string } | undefined {
-  if (kind === 'anthropic') return { smart: 'claude-opus-5-5', fast: 'claude-haiku-5-5' };
-  if (kind === 'claude-code') return { smart: 'opus', fast: 'haiku' };
-  const first = models[0]?.id;
-  return first ? { smart: first, fast: first } : undefined;
-}
-
 /** Estimated cost in micro-USD; zero when the price is unknown or the model is local. */
 export function estimateCost(
   kind: ModelSourceKind,

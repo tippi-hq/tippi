@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Access, ModelAliasName, type RoleSummary } from '@dotkin/protocol';
+import { Access, type RoleSummary } from '@dotkin/protocol';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
@@ -13,9 +13,6 @@ export const RoleFrontmatter = z.object({
   icon: z.string().default('user'),
   /** One of the polished launch roles, listed first. */
   lead: z.boolean().default(false),
-  model: z
-    .object({ preferred: ModelAliasName, fallback: ModelAliasName.optional() })
-    .default({ preferred: 'smart' }),
   access: Access.default({ connectors: [], tools: [] }),
   /** What the agent says and offers when first hired (J1 step 4). */
   greeting: z.string().min(1),
@@ -66,5 +63,6 @@ export function roleSummary(role: Role): RoleSummary {
     summary: role.summary,
     icon: role.icon,
     lead: role.lead,
+    jobDescription: role.jobDescription,
   };
 }

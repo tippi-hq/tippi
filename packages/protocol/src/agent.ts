@@ -1,14 +1,12 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
+import { ModelChain, ModelChoice } from './models.js';
 
 export const Access = z.object({
   connectors: z.array(z.string()),
   tools: z.array(z.string()),
 });
 export type Access = z.infer<typeof Access>;
-
-/** A model alias such as `smart`; agents never name provider model IDs directly (AGT-3). */
-export const ModelAliasName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
 export const AgentStatus = z.enum(['active', 'paused', 'fired']);
 
@@ -21,22 +19,24 @@ export const Agent = z.object({
   jobDescription: z.string(),
   access: Access,
   manager: z.string(),
-  model: ModelAliasName,
-  fallbackModel: ModelAliasName.nullable(),
+  /** Empty when every model it had was removed: it then asks for one. */
+  models: z.array(ModelChoice).max(3),
   status: AgentStatus,
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 export type Agent = z.infer<typeof Agent>;
 
-/** The five hiring fields (J2) plus models. Every field defaults from the role. */
+/**
+ * The hiring fields (J2). Name and job description default from the role; models default to the
+ * first model of the first source.
+ */
 export const HireAgent = z.object({
   roleId: z.string().optional(),
   name: z.string().min(1).max(80).optional(),
   jobDescription: z.string().min(1).max(20_000).optional(),
   access: Access.optional(),
-  model: ModelAliasName.optional(),
-  fallbackModel: ModelAliasName.nullable().optional(),
+  models: ModelChain.optional(),
 });
 export type HireAgent = z.infer<typeof HireAgent>;
 
@@ -52,6 +52,8 @@ export const RoleSummary = z.object({
   summary: z.string(),
   icon: z.string(),
   lead: z.boolean(),
+  /** Prefills the new agent's personality, for the user to edit. */
+  jobDescription: z.string(),
 });
 export type RoleSummary = z.infer<typeof RoleSummary>;
 

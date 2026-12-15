@@ -12,13 +12,13 @@ import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
-import type { ResolvedModel } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { defaultModels, mockModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
@@ -105,7 +105,13 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       },
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
-    agents = new AgentStore(harness.db, systemClock, chat, () => loadRoles(ROLES_DIR));
+    agents = new AgentStore(
+      harness.db,
+      systemClock,
+      chat,
+      () => loadRoles(ROLES_DIR),
+      defaultModels,
+    );
     approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
     const deps = {
       db: harness.db,
@@ -115,19 +121,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
-      models: {
-        resolve: async (_tenant: string, alias: string): Promise<ResolvedModel> => ({
-          alias,
-          kind: 'anthropic',
-          modelId: 'claude-haiku-5-5',
-          model,
-        }),
-        target: async (_tenant: string, alias: string) => ({
-          alias,
-          kind: 'anthropic' as const,
-          modelId: 'claude-haiku-5-5',
-        }),
-      },
+      models: mockModels(() => model),
       tools: toolCatalog([sendNote]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),

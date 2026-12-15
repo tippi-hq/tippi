@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { ToolActivity } from '@dotkin/protocol';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
+import { ModelFailure } from '../agents/model-failure.js';
 import { CliAgentError } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
@@ -79,8 +80,10 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
       return { text: result.text };
     } catch (error) {
       if (error instanceof CliAgentError) {
-        throw new EscalationError(
-          `${error.message}. If it asks you to sign in, open it once in Terminal and sign in.`,
+        throw new ModelFailure(
+          new EscalationError(
+            `${error.message}. If it asks you to sign in, open it once in Terminal and sign in.`,
+          ),
         );
       }
       throw error;

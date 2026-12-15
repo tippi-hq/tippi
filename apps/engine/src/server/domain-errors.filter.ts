@@ -8,7 +8,7 @@ import { ComposioError } from '../connectors/composio.js';
 import { ConnectorError } from '../connectors/connectors.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
-import { UnknownAliasError } from '../models/model-store.js';
+import { MissingSourceError } from '../models/model-store.js';
 import { SandboxError } from '../sandbox/provider.js';
 import { WorkspaceFileMissingError, WorkspacePathError } from '../workspaces/files.js';
 
@@ -28,7 +28,8 @@ export class DomainErrorsFilter extends BaseExceptionFilter {
 function statusFor(error: unknown): number | undefined {
   if (error instanceof ApprovalError) return error.code === 'not-found' ? 404 : 409;
   if (error instanceof ChatError) return error.code === 'not-found' ? 404 : 409;
-  if (error instanceof HireError || error instanceof UnknownAliasError) return 400;
+  if (error instanceof HireError) return 400;
+  if (error instanceof MissingSourceError) return 404;
   if (error instanceof SourceAuthError || error instanceof CliMissingError) return 400;
   if (error instanceof WorkspacePathError) return 400;
   if (error instanceof SandboxError) return 503;

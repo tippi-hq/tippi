@@ -106,11 +106,13 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
 
   it('sleeps until a time, then resumes the same pass without redoing its steps', async () => {
     let calls = 0;
-    const wakeAt = Date.now() + 300;
+    // Timed from the first run, not the test's start: a busy machine may start the task late.
+    let wakeAt: number | undefined;
     handlers.set('sleepy', {
       ...simple,
       work: async (context: StageContext) => {
         await context.step('expensive', z.number(), async () => ++calls);
+        wakeAt ??= Date.now() + 300;
         if (Date.now() < wakeAt) {
           return { kind: 'wait', reason: { kind: 'until', at: wakeAt }, note: 'later' };
         }

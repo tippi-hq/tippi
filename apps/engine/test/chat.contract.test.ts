@@ -12,15 +12,25 @@ import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
-import { type ResolvedModel, UnknownAliasError } from '../src/models/model-store.js';
+import { newId } from '../src/ids.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { defaultModels, mockModels, TEST_MODEL } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
+const BROKEN = 'broken-model';
+const REMOVED_SOURCE = newId();
+
+/** A model whose provider is down. */
+const brokenModel = new MockLanguageModelV4({
+  doStream: async () => {
+    throw new Error('Provider unavailable');
+  },
+});
 
 const usage = {
   inputTokens: { total: 1000, noCache: 1000, cacheRead: undefined, cacheWrite: undefined },
@@ -73,7 +83,13 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       taskKind === CHAT_TASK ? handlers : undefined,
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
-    agents = new AgentStore(harness.db, systemClock, chat, () => loadRoles(ROLES_DIR));
+    agents = new AgentStore(
+      harness.db,
+      systemClock,
+      chat,
+      () => loadRoles(ROLES_DIR),
+      defaultModels,
+    );
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -82,16 +98,10 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
-      models: {
-        resolve: async (_tenant: string, alias: string): Promise<ResolvedModel> => {
-          if (alias !== 'smart') throw new UnknownAliasError(alias);
-          return { alias, kind: 'anthropic', modelId: 'claude-haiku-5-5', model: mock.model };
-        },
-        target: async (_tenant: string, alias: string) => {
-          if (alias !== 'smart') throw new UnknownAliasError(alias);
-          return { alias, kind: 'anthropic' as const, modelId: 'claude-haiku-5-5' };
-        },
-      },
+      models: mockModels(
+        (choice) => (choice.modelId === BROKEN ? brokenModel : mock.model),
+        [REMOVED_SOURCE],
+      ),
       tools: toolCatalog([]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
@@ -195,9 +205,24 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
   });
 
-  it('answers with what to fix when its model is not set up', async () => {
-    const { session } = await agents.hire(TENANT, { roleId: 'writer', model: 'missing' });
+  it('answers with what to fix when none of its models is set up', async () => {
+    const { session } = await agents.hire(TENANT, {
+      roleId: 'writer',
+      models: [{ sourceId: REMOVED_SOURCE, modelId: 'gone' }],
+    });
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
-    expect((await reply(sent.reply.id, 'complete')).content).toContain('"missing" isn\'t set up');
+    expect((await reply(sent.reply.id, 'complete')).content).toContain(
+      "I don't have a model to think with",
+    );
+  });
+
+  it('moves to the next model in its chain when one fails', async () => {
+    const { agent, session } = await agents.hire(TENANT, {
+      roleId: 'writer',
+      models: [{ sourceId: TEST_MODEL.sourceId, modelId: BROKEN }, TEST_MODEL],
+    });
+    const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+    expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
+    expect(await agents.usage(TENANT, agent.id)).toMatchObject({ tasks: 1, inputTokens: 1000 });
   });
 });

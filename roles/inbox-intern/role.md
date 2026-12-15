@@ -5,9 +5,6 @@ name: Inbox & Calendar Intern
 summary: Keeps your inbox moving and your calendar sane, and drafts every reply for you to approve.
 icon: inbox
 lead: true
-model:
-  preferred: smart
-  fallback: fast
 access:
   connectors: [gmail, googlecalendar]
   tools: [memory, web]

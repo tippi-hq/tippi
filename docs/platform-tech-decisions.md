@@ -55,8 +55,9 @@
   - **How they run** (decided 2026-12-15). Each CLI runs on the host as the user's own install, with the user's own sign-in, so no credentials ever enter a sandbox (WS-9). The engine drives it over ACP: our small adapter for Claude Code (`claude -p` with its built-in tools turned off), the bundled `codex-acp`, and `agy acp`.
   - **Tools.** The CLI gets the task's engine tools, lent for one prompt over an MCP endpoint (`/mcp`) with a one-off grant token. For coding, those are the sandbox shell and the workspace file tools, so commands and edits happen in the workspace sandbox (WS-7). Tool permission requests for the CLI's own tools are refused.
   - **Limit.** Codex and Antigravity can still run some of their own read-only commands on the host under their own sandboxing. Claude Code can't, because its built-in tools are off.
-  - **Subscriptions as models (MOD-2).** An agent whose model alias points at a subscription writes its chat replies through that CLI in the same way.
+  - **Subscriptions as models (MOD-2).** An agent whose model is a subscription writes its chat replies through that CLI in the same way.
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
+  - **Each agent has its own models** (decided 2026-12-15, replacing the shared `smart` and `fast` aliases). An agent has a primary model and up to two backups, each a source the user set up and a model it offers. When a model call fails (an outage, a rejected key, a CLI that isn't signed in), the agent moves to the next model. Turns already committed are replayed from the journal, so a switch never repeats work or effects. Removing a source removes it from every agent; an agent with no model left asks the user to pick one.
 - **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills and roles are files.
 - **Playbooks** (decided 2026-12-15, replacing "playbooks are files"). A playbook is a plain Markdown document the user edits, stored in the engine database with its triggers, so it moves with the rest of the user's data (MOVE-5). Its numbered list items are the steps, and a step that starts with `Checkpoint:` waits for the user's approval. Each run is a task, and each step a child task. Schedules use the engine scheduler, with a cron expression and an IANA time zone.
 
@@ -171,7 +172,7 @@
   - Base images are versioned and kept forever.
   - Sandbox paths are fixed.
   - IDs are global (ULIDs).
-  - Models are referenced by alias.
+  - Agents name models by source and model ID, never by credentials.
   - The journal format is versioned.
   - Installs are tracked.
 

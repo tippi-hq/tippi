@@ -4,7 +4,8 @@ A role is a ready-made agent: the defaults a person sees when they hire one. Eac
 folder holding one file, `<id>/role.md`. The folder name must match the role's `id`.
 
 The file has YAML frontmatter followed by a Markdown body. The body is the job description: what
-the agent owns and what "done" means. The engine validates role files and never executes them.
+the agent owns and what "done" means. The person hiring can edit it, and picks the agent's models.
+The engine validates role files and never executes them.
 
 ```markdown
 ---
@@ -14,9 +15,6 @@ name: Inbox & Calendar Intern
 summary: One line shown in the role picker.
 icon: inbox                 # icon name for the UI
 lead: true                  # polished launch role, listed first
-model:
-  preferred: smart          # model aliases, never provider model IDs
-  fallback: fast
 access:
   connectors: [gmail]       # Composio toolkit slugs, or mcp:<id> for MCP servers
   tools: [memory, web]      # built-in tool groups the agent may use

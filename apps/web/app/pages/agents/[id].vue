@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Agent, AgentUsage, ModelAlias, Session } from '@dotkin/protocol';
+import type { Agent, AgentUsage, ModelChoice, Session } from '@dotkin/protocol';
 
 const route = useRoute();
 const agentId = computed(() => String(route.params.id));
@@ -10,24 +10,21 @@ const { refresh: refreshAgents } = useAgents();
 const agent = ref<Agent>();
 const usage = ref<AgentUsage>();
 const sessions = ref<Session[]>([]);
-const aliases = ref<ModelAlias[]>([]);
-/** Select items can't have an empty value; '-' can never be an alias name. */
-const NO_FALLBACK = '-';
-const edit = reactive({ name: '', jobDescription: '', model: '', fallbackModel: '' });
+const { options, refresh: loadModels } = useModelChoices();
+const edit = reactive({ name: '', jobDescription: '', models: [] as ModelChoice[] });
 const confirmFire = ref(false);
 
 async function load() {
   const id = agentId.value;
-  [agent.value, usage.value, sessions.value, aliases.value] = await Promise.all([
+  [agent.value, usage.value, sessions.value] = await Promise.all([
     dotkin.agents.get(id),
     dotkin.agents.usage(id),
     dotkin.sessions.list(id),
-    dotkin.models.aliases(),
+    loadModels(),
   ]);
   edit.name = agent.value.name;
   edit.jobDescription = agent.value.jobDescription;
-  edit.model = agent.value.model;
-  edit.fallbackModel = agent.value.fallbackModel ?? NO_FALLBACK;
+  edit.models = [...agent.value.models];
 }
 
 async function act(action: () => Promise<unknown>, done: string) {
@@ -46,8 +43,7 @@ const save = () =>
       dotkin.agents.update(agentId.value, {
         name: edit.name,
         jobDescription: edit.jobDescription,
-        model: edit.model,
-        fallbackModel: edit.fallbackModel === NO_FALLBACK ? null : edit.fallbackModel,
+        models: edit.models,
       }),
     'Saved',
   );
@@ -135,27 +131,16 @@ onMounted(load);
         </section>
 
         <section class="flex flex-col gap-4">
-          <h2 class="font-medium">Job</h2>
+          <h2 class="font-medium">Personality and models</h2>
           <UFormField label="Name">
             <UInput v-model="edit.name" class="w-full" />
           </UFormField>
-          <UFormField label="Job description">
+          <UFormField label="Personality">
             <UTextarea v-model="edit.jobDescription" :rows="8" autoresize class="w-full" />
           </UFormField>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <UFormField label="Model">
-              <USelect v-model="edit.model" :items="aliases.map((alias) => alias.alias)" class="w-full" />
-            </UFormField>
-            <UFormField label="Fallback model">
-              <USelect
-                v-model="edit.fallbackModel"
-                :items="[{ label: 'None', value: NO_FALLBACK }, ...aliases.map((alias) => alias.alias)]"
-                class="w-full"
-              />
-            </UFormField>
-          </div>
+          <ModelChainPicker v-model="edit.models" :options="options" />
           <div class="flex gap-2">
-            <UButton label="Save" @click="save" />
+            <UButton label="Save" :disabled="edit.models.length === 0" @click="save" />
             <UButton
               v-if="agent.status === 'active'"
               label="Pause"

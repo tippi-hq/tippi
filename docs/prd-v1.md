@@ -107,7 +107,7 @@ Each journey lists its acceptance criteria.
 ### J2. Hire an agent
 1. The user picks a role, or starts blank.
 2. The user reviews or edits five fields: job description, access (connectors and data), authority (what needs approval), manager (the user), and budget (time, money, compute).
-3. The user picks a model and a fallback model.
+3. The user picks a primary model and up to two backups.
 4. The agent starts in shadow mode for its first week (see PRO-2).
 
 - Every field has a sensible default from the role.
@@ -213,7 +213,7 @@ Each journey lists its acceptance criteria.
 - **AGT-1** Hire, edit, pause and fire agents.
 - **AGT-2** Roles are files (shareable and versioned). 30+ ship at launch.
   - These four are built and polished first: **coding agent, inbox and calendar intern, writer/content, finance watcher**.
-- **AGT-3** Each agent has a model and a fallback model, referred to by alias.
+- **AGT-3** Each agent has a primary model and up to two backup models, tried in order when one fails.
 - **AGT-4** Each agent shows its activity history and usage (tokens, cost, time).
 
 ### Chat

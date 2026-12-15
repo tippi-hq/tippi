@@ -14,6 +14,7 @@ import * as team from './migrations/0010-team.js';
 import * as removePlaybooksProactivity from './migrations/0011-remove-playbooks-proactivity.js';
 import * as approvalsInChat from './migrations/0012-approvals-in-chat.js';
 import * as removePauseAll from './migrations/0013-remove-pause-all.js';
+import * as agentModelChains from './migrations/0014-agent-model-chains.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -29,7 +30,7 @@ export interface Db {
 }
 
 // Migrations are listed in code rather than read from disk, so they ship inside the binary.
-const migrations: Record<string, Migration> = {
+export const migrations: Record<string, Migration> = {
   '0001-foundations': foundations,
   '0002-agents-chat-models': agentsChatModels,
   '0003-workspace-files': workspaceFiles,
@@ -43,6 +44,7 @@ const migrations: Record<string, Migration> = {
   '0011-remove-playbooks-proactivity': removePlaybooksProactivity,
   '0012-approvals-in-chat': approvalsInChat,
   '0013-remove-pause-all': removePauseAll,
+  '0014-agent-model-chains': agentModelChains,
 };
 
 const INT8_OID = 20;

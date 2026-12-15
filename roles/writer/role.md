@@ -5,9 +5,6 @@ name: Writer
 summary: Researches, outlines and drafts articles and posts in your voice, with every claim sourced.
 icon: pen
 lead: true
-model:
-  preferred: smart
-  fallback: fast
 access:
   connectors: [googledrive, notion]
   tools: [memory, web, files]

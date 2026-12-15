@@ -1,3 +1,4 @@
+import DotkinSandbox
 import Foundation
 import Observation
 import OSLog
@@ -14,6 +15,9 @@ final class EngineProcess {
     }
 
     private(set) var state: State = .starting
+    /// Where the engine reaches the sandbox host. Nil if it could not start: the engine then runs
+    /// without sandboxes.
+    var sandbox: SandboxEndpoint?
 
     private var process: Process?
     private var quickFailures = 0
@@ -55,6 +59,10 @@ final class EngineProcess {
         environment["DOTKIN_WEB_DIR"] = resources.appending(path: "web").path
         environment["DOTKIN_ROLES_DIR"] = resources.appending(path: "roles").path
         environment["DOTKIN_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        if let sandbox {
+            environment["DOTKIN_SANDBOX_URL"] = sandbox.url
+            environment["DOTKIN_SANDBOX_TOKEN"] = sandbox.token
+        }
         process.environment = environment
 
         let output = Pipe()

@@ -1,4 +1,6 @@
 import AppKit
+import DotkinSandbox
+import OSLog
 import ServiceManagement
 import SwiftUI
 
@@ -22,9 +24,26 @@ struct DotkinApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = EngineProcess()
+    private var sandboxes: SandboxHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        engine.start()
+        Task {
+            await startSandboxHost()
+            engine.start()
+        }
+    }
+
+    /// Serves Linux sandboxes to the engine. If it fails the engine still runs, without them.
+    private func startSandboxHost() async {
+        do {
+            let root = SandboxHost.defaultRoot(environment: ProcessInfo.processInfo.environment)
+            let host = try SandboxHost(root: root)
+            engine.sandbox = try await SandboxServer.start(host: host)
+            sandboxes = host
+        } catch {
+            Logger(subsystem: "app.dotkin.mac", category: "sandbox")
+                .error("sandbox host did not start: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Agents keep working with the window closed; the menu bar item stays.
@@ -33,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
             await engine.stop()
+            await sandboxes?.stopAll()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

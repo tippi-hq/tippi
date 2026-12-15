@@ -101,6 +101,7 @@
     | `POST /v1/sandboxes/{id}/exec` `{argv, cwd, env}` | Runs a process. The response streams NDJSON lines `{stdout}` / `{stderr}` (base64), then `{exitCode}`. Closing the connection kills the process |
 
     The engine's Docker provider implements the same calls for development and Linux.
+  - **Boot files** (decided 2026-12-15). On first use the shell downloads the Linux kernel from the checksum-pinned Kata Containers 3.17.0 arm64 release (the kernel Containerization's own tests boot) and the `vminit` init image matching the linked Containerization version from `ghcr.io/apple/containerization`, into `$DOTKIN_HOME/sandbox` (default `~/Library/Application Support/Dotkin/sandbox`). Pause is a real VM pause, so a paused sandbox keeps its memory; after an app restart it is `stopped`, with its root filesystem intact.
 - **Base image:** built from a Dockerfile in this repo and published to GHCR, versioned and kept forever.
 - **Environment:** a spec plus lockfiles plus install folders in the workspace. No per-user images, only 1–3 versioned base images.
 - **Package cache:** content-addressed and shared across users in the cloud.

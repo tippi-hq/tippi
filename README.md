@@ -45,6 +45,9 @@ DOTKIN_SIGN_IDENTITY="Developer ID Application: BitQit Private Limited (2YQW256Z
 ```
 
 The app is written to `apps/macos/build/Dotkin.app`. Engine logs go to `~/Library/Logs/Dotkin`.
+Test the shell's sandbox host with `swift test --package-path apps/macos`. The first sandbox
+downloads a Linux kernel (a 290 MB archive) and an init image into
+`~/Library/Application Support/Dotkin/sandbox`.
 
 ## License
 

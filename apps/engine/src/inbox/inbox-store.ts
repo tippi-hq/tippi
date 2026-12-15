@@ -63,6 +63,9 @@ function itemFromRow(row: InboxItemRow): InboxItem {
   };
 }
 
+/** Kinds the user approves or rejects; the rest are read and dismissed. */
+const DECIDABLE: readonly InboxItem['kind'][] = ['approval', 'goal', 'conflict'];
+
 /** What else changes, in the same transaction, when an item of a kind is decided. */
 export type InboxReactions = Partial<
   Record<InboxItem['kind'], (tx: Tx, tenantId: string, item: InboxItem) => Promise<void>>
@@ -162,8 +165,11 @@ export class InboxStore {
       const item = await this.get(tenantId, id, tx);
       if (!item) throw new InboxError('Not found', 'not-found');
       if (item.status !== 'pending') throw new InboxError('Already decided', 'conflict');
-      if (decision.decision !== 'dismiss' && item.kind !== 'approval' && item.kind !== 'goal') {
-        throw new InboxError('Only approvals and goals can be approved or rejected', 'conflict');
+      if (decision.decision !== 'dismiss' && !DECIDABLE.includes(item.kind)) {
+        throw new InboxError(
+          'Only approvals, goals and conflicts can be approved or rejected',
+          'conflict',
+        );
       }
       const status: InboxItem['status'] =
         decision.decision === 'approve'

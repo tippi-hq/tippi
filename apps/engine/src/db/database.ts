@@ -8,6 +8,7 @@ import * as inbox from './migrations/0004-inbox.js';
 import * as memory from './migrations/0005-memory.js';
 import * as agentLimits from './migrations/0008-agent-limits.js';
 import * as proactivity from './migrations/0009-proactivity.js';
+import * as team from './migrations/0010-team.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -31,6 +32,7 @@ const migrations: Record<string, Migration> = {
   '0005-memory': memory,
   '0008-agent-limits': agentLimits,
   '0009-proactivity': proactivity,
+  '0010-team': team,
 };
 
 const INT8_OID = 20;

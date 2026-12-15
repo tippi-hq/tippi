@@ -22,6 +22,8 @@ import {
   type WatchDeps,
   watchHandlers,
 } from './proactivity/watch.js';
+import { onConflictDecided, REQUEST_TASK, requestHandlers } from './team/requests.js';
+import { teamTools } from './team/tools.js';
 
 /** System job (and schedule name) for digests and agents' regular checks. */
 const PROACTIVITY_JOB = 'proactivity.tick';
@@ -221,6 +223,7 @@ export class Engine {
       ...sandboxTools,
       ...memoryTools(memory),
       ...proactivityTools({ db, clock, inbox, goals }),
+      ...teamTools({ db, clock, agents, roles }),
       browserTool(sandbox, events),
       codingTool({
         grants,
@@ -249,6 +252,8 @@ export class Engine {
     const watchDeps = { ...chatDeps, goals, attention };
     handlers.set(WATCH_TASK, watchHandlers(watchDeps));
     handlers.set(DISCOVER_TASK, discoverHandlers(watchDeps));
+    handlers.set(REQUEST_TASK, requestHandlers(chatDeps));
+    inbox.reactions.conflict = onConflictDecided(chatDeps);
     return new Engine({
       config,
       install,

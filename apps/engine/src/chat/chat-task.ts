@@ -10,6 +10,7 @@ import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
+import { requestOutcomes } from '../team/requests.js';
 import { toolContextOf } from '../tools/run-tool.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
@@ -160,8 +161,8 @@ export function chatHandlers(deps: ChatDeps): StageHandlers {
 }
 
 /**
- * Post the reply, then carry out what the user approved (SAFE-2). While any approval is pending
- * the task waits; deciding it wakes the task, and the outcome is posted as a follow-up message.
+ * Post the reply, then carry out what the user approved (SAFE-2) and collect teammates' answers
+ * (MA-1). The task waits while either is pending; the outcomes are posted as one follow-up.
  */
 async function releaseReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
   const { task } = context;
@@ -178,10 +179,19 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
       note: 'Waiting for your approval',
     };
   }
-  if (approvals.outcomes.length > 0 && task.sessionId && task.agentId) {
+  const requests = await requestOutcomes(deps, task);
+  if ('waitFor' in requests) {
+    return {
+      kind: 'wait',
+      reason: { kind: 'child', taskId: requests.waitFor },
+      note: 'Waiting for a teammate',
+    };
+  }
+  const outcomes = [...approvals.outcomes, ...requests.outcomes];
+  if (outcomes.length > 0 && task.sessionId && task.agentId) {
     const { sessionId, agentId } = task;
     await context.effect({
-      key: 'approvals:report',
+      key: 'followup',
       kind: 'chat.post',
       intent: { replyTo: replyId },
       schema: z.object({ id: z.string() }),
@@ -194,7 +204,7 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
             agentId,
             taskId: task.id,
             replyTo: replyId,
-            content: approvals.outcomes.join('\n'),
+            content: outcomes.join('\n\n'),
             attachments: [],
             status: 'complete',
           }),

@@ -218,6 +218,15 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
                       @click="decide(item, 'reject')"
                     />
                   </template>
+                  <template v-else-if="item.kind === 'conflict'">
+                    <UButton label="Do it as asked" icon="i-lucide-check" @click="decide(item, 'approve')" />
+                    <UButton
+                      label="Leave it"
+                      color="neutral"
+                      variant="outline"
+                      @click="decide(item, 'reject')"
+                    />
+                  </template>
                   <template v-else-if="item.kind === 'goal'">
                     <UButton label="Confirm goal" icon="i-lucide-target" @click="decide(item, 'approve')" />
                     <UButton

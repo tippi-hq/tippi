@@ -1,6 +1,7 @@
 import type { ToolActivity } from '@dotkin/protocol';
 import type { z } from 'zod';
 import type { ReleaseFn } from '../tasks/release-gate.js';
+import type { StageContext } from '../tasks/stage-context.js';
 
 export interface ToolContext {
   tenantId: string;
@@ -13,6 +14,8 @@ export interface ToolContext {
   progress?(activity: ToolActivity): void;
   /** The release gate for tools with an external effect; without one they don't run. */
   release?: ReleaseFn;
+  /** Start a child task once per key, e.g. a request to another agent. */
+  spawn?: StageContext['spawnChild'];
 }
 
 /**

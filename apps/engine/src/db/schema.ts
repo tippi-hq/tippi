@@ -25,6 +25,7 @@ export interface Database {
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
   goals: GoalRow;
+  announcements: AnnouncementRow;
 }
 
 export interface ArtifactVersionRow {
@@ -313,4 +314,12 @@ export interface GoalRow {
   status: string;
   created_at: number;
   updated_at: number;
+}
+
+export interface AnnouncementRow {
+  id: string;
+  tenant_id: string;
+  agent_id: string;
+  text: string;
+  created_at: number;
 }

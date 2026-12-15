@@ -17,6 +17,7 @@ import { type ModelStore, UnknownAliasError } from '../models/model-store.js';
 import { SELF_GROUP } from '../proactivity/tools.js';
 import { releaseGate } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { teamNews } from '../team/announcements.js';
 import type { EngineTool } from '../tools/tool.js';
 import type { AgentStore } from './agent-store.js';
 
@@ -37,6 +38,10 @@ export interface RunAgentDeps {
 export interface RunAgentOptions {
   instructions: string;
   messages: ModelMessage[];
+  /** Without tools, e.g. for a decision. Default: the task's tools. */
+  withTools?: boolean;
+  /** For delegated work: the agent that asked, whose authority caps this one's (MA-4). */
+  requester?: Agent;
   onDelta?(delta: string): void;
   onActivity?(activity: ToolActivity): void;
 }
@@ -63,8 +68,10 @@ export async function runAgent(
       `${agent.name} has used this month's budget. Raise it on the agent's page to keep going.`,
     );
   }
-  const tools = toolsInScope(deps.tools, task.scope);
-  const release = releaseGate(deps, context, agent, () => deps.clock.now());
+  const tools = options.withTools === false ? [] : toolsInScope(deps.tools, task.scope);
+  const release = releaseGate(deps, context, agent, () => deps.clock.now(), options.requester);
+  const news = await teamNews(deps.db, task.tenantId, agent.id, deps.clock.now());
+  const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});
   const onActivity = options.onActivity ?? (() => {});
   const recordUsage = async (
@@ -105,7 +112,7 @@ export async function runAgent(
       home: deps.home,
       kind: SubscriptionSourceKind.parse(target.kind),
       modelId: target.modelId,
-      instructions: options.instructions,
+      instructions,
       messages: options.messages,
       tools,
       onDelta,
@@ -126,7 +133,7 @@ export async function runAgent(
         ? await deps.models.resolve(task.tenantId, agent.fallbackModel).catch(() => undefined)
         : undefined,
     }),
-    instructions: options.instructions,
+    instructions,
     messages: options.messages,
     tools,
     maxTurns: MAX_TURNS,

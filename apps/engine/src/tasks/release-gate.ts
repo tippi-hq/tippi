@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Agent, LadderLevel } from '@dotkin/protocol';
+import { type Agent, LadderLevel } from '@dotkin/protocol';
 import { z } from 'zod';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
@@ -26,6 +26,11 @@ export function ladderLevel(agent: Agent, actionType: string): LadderLevel {
   return agent.authority[actionType] ?? 'draft';
 }
 
+/** The less autonomous of two ladder levels. */
+export function lowerLevel(a: LadderLevel, b: LadderLevel): LadderLevel {
+  return LadderLevel.options.indexOf(a) <= LadderLevel.options.indexOf(b) ? a : b;
+}
+
 export function inShadowWeek(agent: Agent, now: number): boolean {
   return agent.shadowUntil !== null && agent.shadowUntil > now;
 }
@@ -50,6 +55,8 @@ export function releaseGate(
   stage: StageContext,
   agent: Agent,
   now: () => number,
+  /** For delegated work: the agent that asked. Its ladder and shadow week cap this one's (MA-4). */
+  requester?: Agent,
 ): ReleaseFn {
   const { task } = stage;
   return async (tool, input, label, context) => {
@@ -58,7 +65,7 @@ export function releaseGate(
     const action = { tool: tool.name, actionType, label, input };
     const base = { tenantId: task.tenantId, agentId: agent.id, taskId: task.id };
 
-    if (inShadowWeek(agent, now())) {
+    if (inShadowWeek(agent, now()) || (requester && inShadowWeek(requester, now()))) {
       await transaction(deps.db, (tx) =>
         deps.inbox.add(tx, {
           ...base,
@@ -72,7 +79,9 @@ export function releaseGate(
       return note('Shadow week: nothing was done. Tell the user what you would have done and why.');
     }
 
-    const level = ladderLevel(agent, actionType);
+    const level = requester
+      ? lowerLevel(ladderLevel(agent, actionType), ladderLevel(requester, actionType))
+      : ladderLevel(agent, actionType);
     if (level === 'notice' || level === 'suggest') {
       return note(
         `You may not "${actionType}" yourself. Suggest it to the user instead, with a draft if it helps.`,

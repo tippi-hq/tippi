@@ -47,6 +47,7 @@ export function toolContextOf(
   return {
     progress,
     release,
+    spawn: (key, spec) => context.spawnChild(key, spec),
     tenantId: task.tenantId,
     agentId: task.agentId,
     taskId: task.id,

@@ -1,0 +1,258 @@
+import type { Stage } from '@dotkin/protocol';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { transaction } from '../src/db/transaction.js';
+import { readJournal } from '../src/tasks/journal.js';
+import type { StageHandlers } from '../src/tasks/runner.js';
+import type { StageContext } from '../src/tasks/stage-context.js';
+import type { StageOutcome } from '../src/tasks/stage-machine.js';
+import type { NewTask, StoredTask } from '../src/tasks/task-store.js';
+import { DATABASE_KINDS, freshDatabase } from './databases.js';
+import { createHarness, type Harness } from './harness.js';
+
+const advance = async (): Promise<StageOutcome> => ({ kind: 'advance', note: 'ok' });
+const finish = async (): Promise<StageOutcome> => ({ kind: 'done', result: 'ok', note: 'done' });
+const simple: StageHandlers = { frame: advance, work: advance, check: advance, release: finish };
+
+const base: Omit<NewTask, 'kind'> = {
+  tenantId: 'tenant',
+  goal: 'test goal',
+  doneWhen: 'it ran',
+  trigger: { kind: 'user' },
+  owner: 'user',
+  scope: { tools: ['search', 'email.send'], connectors: ['gmail'] },
+  budget: {},
+};
+
+describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
+  let harness: Harness;
+  const handlers = new Map<string, StageHandlers>([['simple', simple]]);
+
+  beforeEach(async () => {
+    handlers.clear();
+    handlers.set('simple', simple);
+    harness = await createHarness(await freshDatabase(kind), (taskKind) => handlers.get(taskKind));
+    harness.start();
+  });
+
+  afterEach(async () => {
+    await harness.stop();
+  });
+
+  const create = (task: Partial<NewTask> & { kind: string }) =>
+    transaction(harness.db, (tx) => harness.tasks.create(tx, { ...base, ...task }));
+
+  const settled = async (id: string, states: StoredTask['state'][] = ['done', 'failed']) => {
+    let task: StoredTask | undefined;
+    await expect
+      .poll(
+        async () => {
+          task = await harness.tasks.get('tenant', id);
+          return task?.state;
+        },
+        { timeout: 5000 },
+      )
+      .toSatisfy((state) => states.includes(state as StoredTask['state']));
+    if (!task) throw new Error('task vanished');
+    return task;
+  };
+
+  const stagesEntered = async (id: string): Promise<Stage[]> =>
+    (await readJournal(harness.db, 'tenant', id))
+      .filter((entry) => entry.kind === 'stage.enter')
+      .map((entry) => entry.stage);
+
+  it('runs Frame → Work → Check → Release and records each stage', async () => {
+    const task = await create({ kind: 'simple' });
+    const done = await settled(task.id);
+    expect(done.state).toBe('done');
+    expect(done.result).toBe('ok');
+    expect(await stagesEntered(task.id)).toEqual(['frame', 'work', 'check', 'release']);
+  });
+
+  it('jumps back with a reason, and escalates after 3 jumps to the same stage', async () => {
+    let checks = 0;
+    handlers.set('picky', {
+      ...simple,
+      check: async () => {
+        checks++;
+        return { kind: 'back', to: 'work', reason: `attempt ${checks} was off` };
+      },
+    });
+    const task = await create({ kind: 'picky' });
+    const waiting = await settled(task.id, ['waiting']);
+    expect(checks).toBe(3);
+    expect(waiting.waitingFor).toEqual({
+      kind: 'user',
+      question: 'Jumped back to work 3 times. Last reason: attempt 3 was off',
+    });
+    expect(await stagesEntered(task.id)).toEqual([
+      'frame',
+      'work',
+      'check',
+      'work',
+      'check',
+      'work',
+      'check',
+    ]);
+  });
+
+  it('never lets a stage before Release finish the task', async () => {
+    handlers.set('hasty', { ...simple, work: finish });
+    const task = await create({ kind: 'hasty' });
+    const failed = await settled(task.id);
+    expect(failed.state).toBe('failed');
+  });
+
+  it('sleeps until a time, then resumes the same pass without redoing its steps', async () => {
+    let calls = 0;
+    const wakeAt = Date.now() + 300;
+    handlers.set('sleepy', {
+      ...simple,
+      work: async (context: StageContext) => {
+        await context.step('expensive', z.number(), async () => ++calls);
+        if (Date.now() < wakeAt) {
+          return { kind: 'wait', reason: { kind: 'until', at: wakeAt }, note: 'later' };
+        }
+        return { kind: 'advance', note: 'woke' };
+      },
+    });
+    const task = await create({ kind: 'sleepy' });
+    await settled(task.id, ['waiting']);
+    const done = await settled(task.id);
+    expect(done.state).toBe('done');
+    expect(calls).toBe(1);
+  });
+
+  it('runs child tasks with narrowed scope and wakes the parent when they finish', async () => {
+    handlers.set('parent', {
+      ...simple,
+      work: async (context) => {
+        const childId = await context.spawnChild('research', {
+          kind: 'simple',
+          goal: 'child',
+          doneWhen: 'done',
+          scope: { tools: ['search', 'shell'], connectors: [] },
+          budget: {},
+        });
+        const child = await harness.tasks.get('tenant', childId);
+        if (child?.state !== 'done') {
+          return { kind: 'wait', reason: { kind: 'child', taskId: childId }, note: 'waiting' };
+        }
+        return { kind: 'advance', note: 'child done' };
+      },
+    });
+    const parent = await create({ kind: 'parent', budget: { tokens: 1000 } });
+    expect((await settled(parent.id)).state).toBe('done');
+    const [child] = await harness.tasks.children('tenant', parent.id);
+    expect(child?.scope).toEqual({ tools: ['search'], connectors: [] });
+    expect(child?.rootId).toBe(parent.id);
+    expect(child?.budget.tokens).toBe(1000);
+  });
+
+  it('stops between stages when the budget runs out', async () => {
+    handlers.set('hungry', {
+      ...simple,
+      work: async (context) => {
+        context.addUsage({ inputTokens: 80, outputTokens: 40 });
+        return { kind: 'advance', note: 'spent' };
+      },
+    });
+    const task = await create({ kind: 'hungry', budget: { tokens: 100 } });
+    const waiting = await settled(task.id, ['waiting']);
+    expect(waiting.stage).toBe('check');
+    expect(waiting.usage.inputTokens).toBe(80);
+    expect(waiting.waitingFor).toEqual({
+      kind: 'user',
+      question: 'Budget reached (tokens). Raise it, or stop?',
+    });
+  });
+
+  it('performs an effect at most once across reruns of a stage', async () => {
+    const sent: string[] = [];
+    let runs = 0;
+    handlers.set('mailer', {
+      ...simple,
+      release: async (context) => {
+        runs++;
+        await context.effect({
+          key: 'send',
+          kind: 'email.send',
+          intent: { to: 'someone' },
+          schema: z.object({ messageId: z.string() }),
+          perform: async (idempotencyKey) => {
+            sent.push(idempotencyKey);
+            return { messageId: 'm1' };
+          },
+        });
+        // Simulate a crash after the effect but before the stage commits.
+        if (runs === 1) throw new Error('crash');
+        return { kind: 'done', result: 'sent', note: 'sent' };
+      },
+    });
+    const task = await create({ kind: 'mailer' });
+    const waiting = await settled(task.id, ['waiting']);
+    expect(waiting.waitingFor?.kind).toBe('user');
+    await harness.runner.resume('tenant', task.id);
+    expect((await settled(task.id)).state).toBe('done');
+    expect(runs).toBe(2);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('pauses, resumes and kills tasks, including the global switch', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    handlers.set('slow', {
+      ...simple,
+      work: async () => {
+        await gate;
+        return { kind: 'advance', note: 'ok' };
+      },
+    });
+    await harness.runner.setPausedGlobally('tenant', true);
+    const held = await create({ kind: 'simple' });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await harness.tasks.get('tenant', held.id))?.state).toBe('created');
+    await harness.runner.setPausedGlobally('tenant', false);
+    expect((await settled(held.id)).state).toBe('done');
+
+    const slow = await create({ kind: 'slow' });
+    const child = await transaction(harness.db, async (tx) => {
+      const parent = await harness.tasks.get('tenant', slow.id, tx);
+      if (!parent) throw new Error('missing');
+      return harness.tasks.create(tx, { ...base, kind: 'slow', parent });
+    });
+    await harness.runner.kill('tenant', slow.id);
+    release();
+    expect((await settled(slow.id, ['discarded'])).state).toBe('discarded');
+    expect((await settled(child.id, ['discarded'])).state).toBe('discarded');
+  });
+
+  it('does not lose a signal that arrives while the stage is still running', async () => {
+    let approved = false;
+    let work = 0;
+    handlers.set('approval', {
+      ...simple,
+      work: async () => {
+        work++;
+        if (approved) return { kind: 'advance', note: 'approved' };
+        approved = true; // the approval lands before the stage commits its wait
+        const approvalId = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+        return { kind: 'wait', reason: { kind: 'approval', approvalId }, note: 'ask' };
+      },
+      check: advance,
+    });
+    await harness.stop();
+    harness = await createHarness(await freshDatabase(kind), (taskKind) => handlers.get(taskKind), {
+      approval: async () => approved,
+    });
+    harness.start();
+    const task = await transaction(harness.db, (tx) =>
+      harness.tasks.create(tx, { ...base, kind: 'approval' }),
+    );
+    expect((await settled(task.id)).state).toBe('done');
+    expect(work).toBe(2);
+  });
+});

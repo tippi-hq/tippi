@@ -1,0 +1,78 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config.js';
+import { transaction } from '../src/db/transaction.js';
+import { Engine } from '../src/engine.js';
+import { createServer } from '../src/server/server.js';
+
+const PORT = 4999;
+const host = `127.0.0.1:${PORT}`;
+
+describe('engine API v1', () => {
+  let engine: Engine;
+  let app: NestFastifyApplication;
+  let auth: Record<string, string>;
+
+  beforeAll(async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dotkin-server-'));
+    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }));
+    app = await createServer(engine, PORT);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    auth = { host, authorization: `Bearer ${engine.config.token}` };
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await engine.stop();
+  });
+
+  const inject = (method: 'GET' | 'POST', url: string, headers: Record<string, string> = auth) =>
+    app.inject({ method, url, headers });
+
+  it('reports health with the API version', async () => {
+    const response = await inject('GET', '/v1/health');
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, apiVersion: 'v1' });
+  });
+
+  it('refuses calls without the per-launch token', async () => {
+    expect((await inject('GET', '/v1/tasks', { host })).statusCode).toBe(401);
+  });
+
+  it('lists tasks, shows the journal and accepts controls', async () => {
+    const task = await transaction(engine.db, (tx) =>
+      engine.tasks.create(tx, {
+        tenantId: engine.tenantId,
+        kind: 'none',
+        goal: 'g',
+        doneWhen: 'd',
+        trigger: { kind: 'user' },
+        owner: 'user',
+        scope: { tools: [], connectors: [] },
+        budget: {},
+      }),
+    );
+    const list = await inject('GET', '/v1/tasks');
+    expect(list.json()).toEqual([expect.objectContaining({ id: task.id, state: 'created' })]);
+    expect(list.json()[0]).not.toHaveProperty('tenantId');
+    expect((await inject('POST', `/v1/tasks/${task.id}/pause`)).statusCode).toBe(204);
+    expect((await inject('GET', `/v1/tasks/${task.id}`)).json().pausedAt).toEqual(
+      expect.any(Number),
+    );
+    expect((await inject('POST', `/v1/tasks/${task.id}/kill`)).statusCode).toBe(204);
+    const journal = await inject('GET', `/v1/tasks/${task.id}/journal`);
+    expect(journal.json().map((entry: { kind: string }) => entry.kind)).toEqual([
+      'task.paused',
+      'task.discarded',
+    ]);
+  });
+
+  it('validates IDs at the boundary', async () => {
+    expect((await inject('GET', '/v1/tasks/not-an-id')).statusCode).toBe(400);
+    expect((await inject('GET', '/v1/tasks?limit=5000')).statusCode).toBe(400);
+  });
+});

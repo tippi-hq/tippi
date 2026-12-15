@@ -11,6 +11,10 @@
 - **Stack** (decided 2026-12-14):
   - **APIs:** NestJS with the Fastify adapter, for the engine, the cloud platform and the relay.
   - **Web UI:** Nuxt and Vue 3, in SPA mode with a static build.
+- **Stack details** (decided 2026-12-15):
+  - **Tooling:** pnpm workspaces, Biome, Vitest, Zod, Node 24 LTS, TypeScript 7.
+  - **UI components:** Nuxt UI.
+  - **Data layer:** Kysely. Locally the engine uses Node's built-in `node:sqlite` (no native addon, so it packs into one binary) with sqlite-vec and FTS5.
 - Thin native Swift shells for macOS and iOS, embedding the shared web UI.
 
 ## Components
@@ -55,10 +59,10 @@
 | Tasks, journals, queue, memory | Postgres (pgvector) | SQLite (sqlite-vec), same schema |
 | Workspace files | Object storage | Local folder |
 
-- One data layer (Drizzle or Kysely) serves both.
+- One data layer (Kysely) serves both. Migrations use only portable column types, so both databases share one schema.
 - Memory lives in the engine database, never in sandboxes.
 - **Memory search:** hybrid, combining full-text search with vectors.
-  - The vectors come from a bundled local embedding model, the same model locally and in the cloud, so vectors move unchanged.
+  - The vectors come from a bundled local embedding model, the same model locally and in the cloud, so vectors move unchanged. It runs in Node with transformers.js (ONNX), loaded lazily so it never slows engine start.
   - Text is the source of truth. Vectors are tagged with their model and can be rebuilt.
 
 ## Sandboxes
@@ -70,13 +74,15 @@
 
   | Provider | Where |
   | --- | --- |
-  | Apple Containerization | Mac |
+  | Apple Containerization | Mac (through the Swift framework in the Mac shell, so users install no CLI) |
   | Firecracker | KVM hosts |
   | gVisor | Any Linux VPS |
   | Docker | Development only |
 
   Every provider uses the same root filesystem and guest agent. Self-hosters can bring any VPS.
 - **Our cloud:** Firecracker on dedicated hosting. Naveen owns the provider choice.
+- **Mac sandbox:** the Mac shell hosts the Containerization framework and exposes a small local API to the engine. This is OS integration, so it is allowed in Swift; sandbox policy stays in the engine.
+- **Base image:** built from a Dockerfile in this repo and published to GHCR, versioned and kept forever.
 - **Environment:** a spec plus lockfiles plus install folders in the workspace. No per-user images, only 1–3 versioned base images.
 - **Package cache:** content-addressed and shared across users in the cloud.
 - Long-running scripts are registered as services. Schedules live in the engine.
@@ -177,8 +183,6 @@
 
 ## Open
 
-- **Tooling defaults:** pnpm workspaces, Biome, Vitest and Zod are proposed in `AGENTS.md`. Confirm them.
-- **UI component library** for the web UI.
 - **Relay abuse limits:** free-tier rate limits on the Composio proxy, and who pays for heavy local users' Composio usage.
 - **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
 - **Switchover unit:** account, agent or workspace.

@@ -31,7 +31,7 @@ Index: a partial index on (lane, priority, run_at) for jobs without a lease. A u
 
 **`schedules`:** cron expression, time zone, next_run_at, what to create, and the missed-run policy.
 
-**`dead_jobs`:** jobs that used up their retries. Partitioned by month.
+**`dead_jobs`:** jobs that used up their retries. To be partitioned by month on Postgres once volume calls for it (a plain table in v1).
 
 **`rate_buckets`:** shared token buckets, keyed by tenant, LLM provider or connector.
 
@@ -83,8 +83,19 @@ Index: a partial index on (lane, priority, run_at) for jobs without a lease. A u
 3. Move the queue to its own Postgres instance.
 4. Swap the adapter for a dedicated queue only if measurements demand it.
 
+## Lane defaults (v1)
+
+| Lane | Lease | Max attempts | Concurrency per node |
+| --- | --- | --- | --- |
+| `llm` | 60 s | 5 | 8 |
+| `sandbox` | 5 min | 3 | 2 |
+| `connector` | 60 s | 5 | 8 |
+| `system` | 60 s | 3 | 2 |
+
+All of a task's run jobs share the dedupe key `task:<id>`, so one task runs one step at a time. A wake for a task that already has a pending job moves that job earlier rather than being dropped. Signals lock the task row before waking it, and the runner re-checks the wait condition under the same lock before parking a task, so a signal is never lost.
+
+Locally the engine is the only process on its database, so on start it releases every lease left by a crash instead of waiting for them to expire.
+
 ## Open
 
-- **Default max attempts** per lane.
-- **Lease length** per lane, for example 60 s for `llm` and 5 min for `sandbox`.
 - **Whether `system` jobs** (cleanup, switchover, snapshots) need their own priority tiers.

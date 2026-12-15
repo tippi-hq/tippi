@@ -1,0 +1,351 @@
+import {
+  EMPTY_USAGE,
+  type JournalEntry,
+  type Stage,
+  type Usage,
+  type WaitReason,
+} from '@dotkin/protocol';
+import { z } from 'zod';
+import type { Clock } from '../clock.js';
+import type { Db } from '../db/database.js';
+import { type Tx, transaction } from '../db/transaction.js';
+import type { EngineEvents } from '../events.js';
+import type { Job } from '../queue/job.js';
+import type { JobContext } from '../queue/worker.js';
+import { appendEntry, readJournal } from './journal.js';
+import { addUsage, exceededLimit } from './limits.js';
+import { createStageContext, EscalationError, type StageContext } from './stage-context.js';
+import { type StageOutcome, stageAfterWake, transition } from './stage-machine.js';
+import { isFinal, type StoredTask, type TaskStore } from './task-store.js';
+
+export type StageHandlers = Record<Stage, (context: StageContext) => Promise<StageOutcome>>;
+
+/** Finds the handlers for a task kind (chat, playbook, watch…). */
+export type HandlerRegistry = (kind: string) => StageHandlers | undefined;
+
+/** Whether a wait is already over, checked under the task lock before parking the task. */
+export type WaitCheck = (tx: Tx, task: StoredTask, reason: WaitReason) => Promise<boolean>;
+
+export interface TaskRunnerDeps {
+  db: Db;
+  clock: Clock;
+  tasks: TaskStore;
+  events: EngineEvents;
+  handlers: HandlerRegistry;
+  waitChecks?: Partial<Record<WaitReason['kind'], WaitCheck>>;
+}
+
+const PAUSE_ALL_KEY = 'agents.paused';
+const StageEnter = z.object({ pass: z.number().int().positive() });
+
+/** Runs one stage of a task per job, then commits the outcome, the journal and the next job together. */
+export class TaskRunner {
+  readonly #waitChecks: Partial<Record<WaitReason['kind'], WaitCheck>>;
+
+  constructor(private readonly deps: TaskRunnerDeps) {
+    this.#waitChecks = {
+      until: async (_tx, _task, reason) => reason.kind === 'until' && reason.at <= deps.clock.now(),
+      child: async (tx, task, reason) => {
+        if (reason.kind !== 'child') return false;
+        const child = await deps.tasks.get(task.tenantId, reason.taskId, tx);
+        return child !== undefined && isFinal(child);
+      },
+      ...deps.waitChecks,
+    };
+  }
+
+  readonly handle = async (job: Job, jobContext: JobContext): Promise<void> => {
+    const { tasks, clock } = this.deps;
+    const taskId = job.taskId;
+    if (!taskId) throw new Error(`Job ${job.id} has no task`);
+    let task = await tasks.get(job.tenantId, taskId);
+    if (!task || isFinal(task) || task.pausedAt !== null) return;
+    if (await this.isPausedGlobally(job.tenantId)) return;
+
+    if (task.expiresAt !== null && clock.now() >= task.expiresAt) {
+      await jobContext.complete((tx) => this.#finish(tx, job.tenantId, taskId, 'expired'));
+      return;
+    }
+
+    const stage = task.state === 'waiting' ? stageAfterWake(task.stage) : task.stage;
+    if (task.state !== 'running' || stage !== task.stage) {
+      // Re-read under the lock: a kill or pause may have landed since the read above.
+      task = await transaction(this.deps.db, async (tx) => {
+        const current = await tasks.lock(tx, job.tenantId, taskId);
+        if (!current || isFinal(current) || current.pausedAt !== null) return undefined;
+        const updated = await tasks.update(tx, current, {
+          state: 'running',
+          stage,
+          waitingFor: null,
+        });
+        this.#publish(tx, updated);
+        return updated;
+      });
+      if (!task) return;
+    }
+
+    const handlers = this.deps.handlers(task.kind);
+    if (!handlers) {
+      await jobContext.complete((tx) =>
+        this.#apply(
+          tx,
+          job.tenantId,
+          taskId,
+          stage,
+          { kind: 'fail', reason: 'no handlers for this task kind' },
+          EMPTY_USAGE,
+        ),
+      );
+      return;
+    }
+
+    const journal = await readJournal(this.deps.db, task.tenantId, task.id);
+    const pass = await this.#enterStage(task, stage, journal);
+    let usage: Usage = EMPTY_USAGE;
+    const tracker = {
+      add: (partial: Partial<Usage>) => (usage = addUsage(usage, { ...EMPTY_USAGE, ...partial })),
+    };
+    const context = createStageContext(
+      this.deps,
+      task,
+      stage,
+      pass,
+      journal,
+      jobContext.signal,
+      tracker,
+    );
+
+    const started = clock.now();
+    let outcome: StageOutcome;
+    try {
+      outcome = await handlers[stage](context);
+    } catch (error) {
+      if (!(error instanceof EscalationError)) throw error;
+      outcome = {
+        kind: 'wait',
+        reason: { kind: 'user', question: error.message },
+        note: 'escalated',
+      };
+    }
+    tracker.add({ timeMs: clock.now() - started });
+    await jobContext.complete((tx) => this.#apply(tx, job.tenantId, taskId, stage, outcome, usage));
+  };
+
+  /** A job that failed for good: the task stops and asks its owner rather than failing silently. */
+  readonly onDead = async (job: Job, error: unknown): Promise<void> => {
+    if (!job.taskId) return;
+    const taskId = job.taskId;
+    await transaction(this.deps.db, async (tx) => {
+      const task = await this.deps.tasks.lock(tx, job.tenantId, taskId);
+      if (!task || isFinal(task)) return;
+      const name = error instanceof Error ? error.name : 'error';
+      await this.#journal(tx, task, task.stage, 'task.error', { error: name });
+      const updated = await this.deps.tasks.update(tx, task, {
+        state: 'waiting',
+        waitingFor: { kind: 'user', question: `Stopped after an error (${name}). Retry or stop?` },
+      });
+      this.#publish(tx, updated);
+    });
+  };
+
+  async pause(tenantId: string, taskId: string): Promise<void> {
+    await transaction(this.deps.db, async (tx) => {
+      const task = await this.deps.tasks.lock(tx, tenantId, taskId);
+      if (!task || isFinal(task) || task.pausedAt !== null) return;
+      await this.#deletePendingRun(tx, taskId);
+      await this.#journal(tx, task, task.stage, 'task.paused', {});
+      this.#publish(
+        tx,
+        await this.deps.tasks.update(tx, task, { pausedAt: this.deps.clock.now() }),
+      );
+    });
+  }
+
+  /** Resume a paused task, or retry one that stopped to ask its owner. */
+  async resume(tenantId: string, taskId: string): Promise<void> {
+    await transaction(this.deps.db, async (tx) => {
+      const task = await this.deps.tasks.lock(tx, tenantId, taskId);
+      if (!task || isFinal(task)) return;
+      await this.#journal(tx, task, task.stage, 'task.resumed', {});
+      const updated = await this.deps.tasks.update(tx, task, { pausedAt: null });
+      await this.deps.tasks.enqueueRun(tx, updated, this.deps.clock.now());
+      this.#publish(tx, updated);
+    });
+  }
+
+  /** Discard a task and everything under it. */
+  async kill(tenantId: string, taskId: string): Promise<void> {
+    await transaction(this.deps.db, (tx) => this.#finish(tx, tenantId, taskId, 'discarded'));
+  }
+
+  async isPausedGlobally(tenantId: string): Promise<boolean> {
+    const row = await this.deps.db.kysely
+      .selectFrom('settings')
+      .select('value')
+      .where('tenant_id', '=', tenantId)
+      .where('key', '=', PAUSE_ALL_KEY)
+      .executeTakeFirst();
+    return row?.value === 'true';
+  }
+
+  /** The "pause all agents" switch (TASK-7, SAFE-4). Resuming re-queues every live task. */
+  async setPausedGlobally(tenantId: string, paused: boolean): Promise<void> {
+    const now = this.deps.clock.now();
+    await transaction(this.deps.db, async (tx) => {
+      await tx.db
+        .insertInto('settings')
+        .values({ tenant_id: tenantId, key: PAUSE_ALL_KEY, value: String(paused), updated_at: now })
+        .onConflict((conflict) =>
+          conflict
+            .columns(['tenant_id', 'key'])
+            .doUpdateSet({ value: String(paused), updated_at: now }),
+        )
+        .execute();
+      if (paused) return;
+      const live = await tx.db
+        .selectFrom('tasks')
+        .select(['id', 'agent_id'])
+        .where('tenant_id', '=', tenantId)
+        .where('state', 'in', ['created', 'running', 'waiting'])
+        .where('paused_at', 'is', null)
+        .execute();
+      for (const row of live) {
+        await this.deps.tasks.enqueueRun(tx, { id: row.id, agentId: row.agent_id, tenantId }, now);
+      }
+    });
+  }
+
+  /** Stage passes number each entry into a stage. A wait does not end a pass, so waking replays it. */
+  async #enterStage(
+    task: StoredTask,
+    stage: Stage,
+    journal: readonly JournalEntry[],
+  ): Promise<number> {
+    let open: { stage: Stage; pass: number } | undefined;
+    let entries = 0;
+    for (const entry of journal) {
+      if (entry.kind === 'stage.enter') {
+        const { pass } = StageEnter.parse(entry.data);
+        open = { stage: entry.stage, pass };
+        if (entry.stage === stage) entries++;
+      } else if (entry.kind === 'stage.exit') {
+        open = undefined;
+      }
+    }
+    if (open?.stage === stage) return open.pass;
+    const pass = entries + 1;
+    await transaction(this.deps.db, (tx) =>
+      this.#journal(tx, task, stage, 'stage.enter', { pass }),
+    );
+    return pass;
+  }
+
+  async #apply(
+    tx: Tx,
+    tenantId: string,
+    taskId: string,
+    stage: Stage,
+    outcome: StageOutcome,
+    usage: Usage,
+  ): Promise<void> {
+    const { tasks, clock } = this.deps;
+    const task = await tasks.lock(tx, tenantId, taskId);
+    // Killed or paused while the stage ran: its steps are committed and will replay on resume.
+    if (!task || isFinal(task) || task.pausedAt !== null) return;
+    const totalUsage = addUsage(task.usage, usage);
+    const next = transition(stage, task.bounces, outcome);
+    const t = next.transition;
+    const note = 'note' in outcome ? outcome.note : outcome.reason;
+    const parked = t.kind === 'wait' || t.kind === 'escalate';
+    await this.#journal(tx, task, stage, parked ? 'stage.wait' : 'stage.exit', {
+      outcome: outcome.kind,
+      note,
+    });
+
+    let updated: StoredTask;
+    if (t.kind === 'continue') {
+      const exceeded = exceededLimit(task.budget, totalUsage);
+      if (exceeded) {
+        updated = await tasks.update(tx, task, {
+          stage: t.stage,
+          state: 'waiting',
+          usage: totalUsage,
+          bounces: next.bounces,
+          waitingFor: {
+            kind: 'user',
+            question: `Budget reached (${exceeded}). Raise it, or stop?`,
+          },
+        });
+      } else {
+        updated = await tasks.update(tx, task, {
+          stage: t.stage,
+          usage: totalUsage,
+          bounces: next.bounces,
+        });
+        await tasks.enqueueRun(tx, updated, clock.now());
+      }
+    } else if (t.kind === 'wait' || t.kind === 'escalate') {
+      const reason: WaitReason =
+        t.kind === 'wait' ? t.reason : { kind: 'user', question: t.question };
+      const check = this.#waitChecks[reason.kind];
+      if (check && (await check(tx, task, reason))) {
+        // The signal arrived while the stage ran: carry on instead of waiting for a lost wake.
+        updated = await tasks.update(tx, task, { usage: totalUsage, bounces: next.bounces });
+        await tasks.enqueueRun(tx, updated, clock.now());
+      } else {
+        updated = await tasks.update(tx, task, {
+          state: 'waiting',
+          waitingFor: reason,
+          usage: totalUsage,
+          bounces: next.bounces,
+        });
+        if (reason.kind === 'until') await tasks.enqueueRun(tx, updated, reason.at);
+      }
+    } else {
+      updated = await tasks.update(tx, task, {
+        state: t.kind === 'done' ? 'done' : 'failed',
+        result: t.kind === 'done' ? t.result : { error: t.reason },
+        usage: totalUsage,
+        bounces: next.bounces,
+      });
+      await this.#wakeParent(tx, updated);
+    }
+    this.#publish(tx, updated);
+  }
+
+  async #finish(tx: Tx, tenantId: string, taskId: string, state: 'expired' | 'discarded') {
+    const task = await this.deps.tasks.lock(tx, tenantId, taskId);
+    if (!task || isFinal(task)) return;
+    await this.#deletePendingRun(tx, taskId);
+    await this.#journal(tx, task, task.stage, `task.${state}`, {});
+    const updated = await this.deps.tasks.update(tx, task, { state, waitingFor: null });
+    for (const child of await this.deps.tasks.children(tenantId, taskId, tx)) {
+      if (!isFinal(child)) await this.#finish(tx, tenantId, child.id, 'discarded');
+    }
+    await this.#wakeParent(tx, updated);
+    this.#publish(tx, updated);
+  }
+
+  async #wakeParent(tx: Tx, task: StoredTask): Promise<void> {
+    if (!task.parentId) return;
+    const parent = await this.deps.tasks.lock(tx, task.tenantId, task.parentId);
+    if (parent) await this.deps.tasks.wake(tx, parent);
+  }
+
+  async #deletePendingRun(tx: Tx, taskId: string): Promise<void> {
+    await tx.db
+      .deleteFrom('jobs')
+      .where('dedupe_key', '=', `task:${taskId}`)
+      .where('lease_owner', 'is', null)
+      .execute();
+  }
+
+  async #journal(tx: Tx, task: StoredTask, stage: Stage, kind: string, data: unknown) {
+    await appendEntry(tx, task.tenantId, task.id, { kind, stage, data }, this.deps.clock.now());
+    tx.afterCommit(() => this.deps.events.emit({ type: 'journal', taskId: task.id }));
+  }
+
+  #publish(tx: Tx, task: StoredTask): void {
+    tx.afterCommit(() => this.deps.events.emit({ type: 'task', task }));
+  }
+}

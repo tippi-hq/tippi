@@ -1,0 +1,59 @@
+import { Kysely, PostgresDialect } from 'kysely';
+import { type Migration, Migrator } from 'kysely/migration';
+import pg from 'pg';
+import * as foundations from './migrations/0001-foundations.js';
+import type { Database } from './schema.js';
+import { nodeSqliteDialect } from './sqlite.js';
+
+export type DatabaseConfig =
+  { kind: 'sqlite'; path: string } | { kind: 'postgres'; url: string; poolSize?: number };
+
+export interface Db {
+  readonly kind: DatabaseConfig['kind'];
+  readonly kysely: Kysely<Database>;
+  /** Postgres only: the URL, for the queue's dedicated LISTEN connection. */
+  readonly url?: string;
+  close(): Promise<void>;
+}
+
+// Migrations are listed in code rather than read from disk, so they ship inside the binary.
+const migrations: Record<string, Migration> = {
+  '0001-foundations': foundations,
+};
+
+const INT8_OID = 20;
+
+export async function openDatabase(config: DatabaseConfig): Promise<Db> {
+  const kysely =
+    config.kind === 'sqlite'
+      ? new Kysely<Database>({ dialect: nodeSqliteDialect(config.path) })
+      : new Kysely<Database>({
+          dialect: new PostgresDialect({
+            pool: new pg.Pool({
+              connectionString: config.url,
+              max: config.poolSize ?? 10,
+              types: {
+                // Epoch-ms timestamps are bigints; they fit safely in a JS number.
+                getTypeParser: (oid, format) =>
+                  oid === INT8_OID ? Number : pg.types.getTypeParser(oid, format),
+              },
+            }),
+          }),
+        });
+  await migrate(kysely);
+  return {
+    kind: config.kind,
+    kysely,
+    ...(config.kind === 'postgres' ? { url: config.url } : {}),
+    close: () => kysely.destroy(),
+  };
+}
+
+async function migrate(kysely: Kysely<Database>): Promise<void> {
+  const migrator = new Migrator({
+    db: kysely,
+    provider: { getMigrations: async () => migrations },
+  });
+  const { error } = await migrator.migrateToLatest();
+  if (error) throw new Error('Database migration failed', { cause: error });
+}

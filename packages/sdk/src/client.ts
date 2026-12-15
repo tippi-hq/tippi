@@ -5,9 +5,12 @@ import {
   ArtifactVersion,
   Attachment,
   AvailableModel,
+  type DecideInboxItem,
   DetectedSource,
   Health,
   type HireAgent,
+  InboxItem,
+  type InboxStatus,
   JournalEntry,
   Memory,
   Message,
@@ -158,6 +161,13 @@ export class DotkinClient {
     update: (id: string, change: UpdateMemory) =>
       this.#request(Memory, 'PATCH', `/v1/memories/${id}`, change),
     delete: (id: string) => this.#request(NoContent, 'DELETE', `/v1/memories/${id}`),
+  };
+
+  inbox = {
+    list: (filter: { status?: InboxStatus; agentId?: string; limit?: number } = {}) =>
+      this.#request(z.array(InboxItem), 'GET', `/v1/inbox${query(filter)}`),
+    decide: (id: string, decision: DecideInboxItem) =>
+      this.#request(InboxItem, 'POST', `/v1/inbox/${id}/decide`, decision),
   };
 
   async #request<T extends z.ZodType>(

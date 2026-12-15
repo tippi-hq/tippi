@@ -8,6 +8,7 @@ import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
 import { type Db, openDatabase } from './db/database.js';
 import { EngineEvents } from './events.js';
+import { InboxStore } from './inbox/inbox-store.js';
 import { type Install, loadInstall } from './install.js';
 import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
@@ -55,6 +56,7 @@ interface EngineParts {
   grants: ToolGrants;
   port: { value: number };
   files: WorkspaceFiles;
+  inbox: InboxStore;
   sandbox: SandboxManager;
 }
 
@@ -84,6 +86,7 @@ export class Engine {
   readonly chat: ChatStore;
   readonly chatService: ChatService;
   readonly memory: MemoryStore;
+  readonly inbox: InboxStore;
   /** Role templates, read once and cached. */
   readonly roles: () => Promise<readonly Role[]>;
   /** Tools lent to CLI agents over MCP, per task. */
@@ -118,6 +121,7 @@ export class Engine {
     this.grants = parts.grants;
     this.files = parts.files;
     this.sandbox = parts.sandbox;
+    this.inbox = parts.inbox;
     this.#port = parts.port;
   }
 
@@ -132,12 +136,18 @@ export class Engine {
     const tasks = new TaskStore(db, queue, clock);
     const events = new EngineEvents();
     const handlers = new Map<string, StageHandlers>();
+    const inbox = new InboxStore(db, clock, events, tasks);
     const runner = new TaskRunner({
       db,
       clock,
       tasks,
       events,
       handlers: (kind) => handlers.get(kind),
+      waitChecks: {
+        approval: async (tx, task, reason) =>
+          reason.kind === 'approval' &&
+          (await inbox.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
+      },
     });
     const scheduler = new Scheduler(db, queue, clock);
     const vault = new Vault(
@@ -191,6 +201,7 @@ export class Engine {
       tools,
       files,
       grants,
+      inbox,
       home: config.home,
     };
     const chatService = new ChatService(chatDeps);
@@ -212,6 +223,7 @@ export class Engine {
       chat,
       chatService,
       memory,
+      inbox,
       roles,
       grants,
       port,

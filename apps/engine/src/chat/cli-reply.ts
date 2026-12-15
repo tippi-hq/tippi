@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { CliAgentError } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
+import type { ReleaseFn } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { runTool, toolContextOf } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
@@ -22,6 +23,7 @@ export interface CliReplyOptions {
   tools: readonly EngineTool[];
   onDelta(text: string): void;
   onActivity(activity: ToolActivity): void;
+  release: ReleaseFn;
   onUsage(usage: { inputTokens: number; outputTokens: number }): Promise<void>;
 }
 
@@ -49,7 +51,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
           tool,
           tool.name,
           input,
-          toolContextOf(context, options.onActivity),
+          toolContextOf(context, options.onActivity, options.release),
         );
         options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
         return output;

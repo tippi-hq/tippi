@@ -1,5 +1,6 @@
 import type { ToolActivity } from '@dotkin/protocol';
 import { z } from 'zod';
+import type { ReleaseFn } from '../tasks/release-gate.js';
 import type { StageContext } from '../tasks/stage-context.js';
 import type { EngineTool, ToolContext } from './tool.js';
 
@@ -23,6 +24,11 @@ export async function runTool(
   const parsed = tool.input.safeParse(input);
   if (!parsed.success) return { ok: false, error: `Invalid input: ${parsed.error.message}` };
   try {
+    if (tool.external) {
+      if (!context.release) return { ok: false, error: 'This tool needs a release gate' };
+      const input = z.record(z.string(), z.unknown()).parse(parsed.data);
+      return await context.release(tool, input, tool.label(parsed.data), context);
+    }
     const value = await tool.run(parsed.data, context);
     return { ok: true, value: value ?? null };
   } catch (error) {
@@ -35,10 +41,12 @@ export async function runTool(
 export function toolContextOf(
   context: StageContext,
   progress?: (activity: ToolActivity) => void,
+  release?: ReleaseFn,
 ): ToolContext {
   const { task } = context;
   return {
     progress,
+    release,
     tenantId: task.tenantId,
     agentId: task.agentId,
     taskId: task.id,

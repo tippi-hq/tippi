@@ -1,5 +1,6 @@
 import type { ToolActivity } from '@dotkin/protocol';
 import type { z } from 'zod';
+import type { ReleaseFn } from '../tasks/release-gate.js';
 
 export interface ToolContext {
   tenantId: string;
@@ -10,6 +11,8 @@ export interface ToolContext {
   signal: AbortSignal;
   /** Shows a long tool's own steps in the chat (e.g. a coding agent's tool calls). */
   progress?(activity: ToolActivity): void;
+  /** The release gate for tools with an external effect; without one they don't run. */
+  release?: ReleaseFn;
 }
 
 /**

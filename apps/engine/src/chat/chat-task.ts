@@ -14,12 +14,15 @@ import type { Db } from '../db/database.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import type { InboxStore } from '../inbox/inbox-store.js';
 import { estimateCost } from '../models/catalog.js';
 import { type ModelStore, UnknownAliasError } from '../models/model-store.js';
+import { releaseApproved, releaseGate } from '../tasks/release-gate.js';
 import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
+import { toolContextOf } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
@@ -54,6 +57,7 @@ export interface ChatDeps {
   tools: readonly EngineTool[];
   grants: ToolGrants;
   files: WorkspaceFiles;
+  inbox: InboxStore;
   /** Engine home: workspace folders live under it. */
   home: string;
 }
@@ -174,14 +178,53 @@ export function chatHandlers(deps: ChatDeps): StageHandlers {
     frame: advance('Read the message'),
     work: (context) => writeReply(deps, context),
     check: advance('Reply written'),
-    release: async (context) => {
-      const { replyId } = ChatInput.parse(context.task.input);
-      await transaction(deps.db, (tx) =>
-        deps.chat.updateMessage(tx, context.task.tenantId, replyId, { status: 'complete' }),
-      );
-      return { kind: 'done', result: { replyId }, note: 'Reply posted' };
-    },
+    release: (context) => releaseReply(deps, context),
   };
+}
+
+/**
+ * Post the reply, then carry out what the user approved (SAFE-2). While any approval is pending
+ * the task waits; deciding it wakes the task, and the outcome is posted as a follow-up message.
+ */
+async function releaseReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
+  const { task } = context;
+  const { replyId } = ChatInput.parse(task.input);
+  await transaction(deps.db, (tx) =>
+    deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'complete' }),
+  );
+  const tools = deps.tools.filter((tool) => task.scope.tools.includes(tool.group));
+  const approvals = await releaseApproved(deps, context, tools, toolContextOf(context));
+  if ('waitFor' in approvals) {
+    return {
+      kind: 'wait',
+      reason: { kind: 'approval', approvalId: approvals.waitFor },
+      note: 'Waiting for your approval',
+    };
+  }
+  if (approvals.outcomes.length > 0 && task.sessionId && task.agentId) {
+    const { sessionId, agentId } = task;
+    await context.effect({
+      key: 'approvals:report',
+      kind: 'chat.post',
+      intent: { replyTo: replyId },
+      schema: z.object({ id: z.string() }),
+      perform: () =>
+        transaction(deps.db, (tx) =>
+          deps.chat.insertMessage(tx, {
+            tenantId: task.tenantId,
+            sessionId,
+            author: 'agent',
+            agentId,
+            taskId: task.id,
+            replyTo: replyId,
+            content: approvals.outcomes.join('\n'),
+            attachments: [],
+            status: 'complete',
+          }),
+        ),
+    });
+  }
+  return { kind: 'done', result: { replyId }, note: 'Reply posted' };
 }
 
 async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
@@ -196,6 +239,7 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
     deps.events.emit({ tenantId: task.tenantId, event });
   const tools = deps.tools.filter((tool) => task.scope.tools.includes(tool.group));
   const instructions = instructionsFor(agent, deps.clock.now());
+  const release = releaseGate(deps, context, agent, () => deps.clock.now());
   const messages = await conversation(deps, task.tenantId, message);
   const onDelta = (delta: string) =>
     publish({ type: 'message.delta', messageId: replyId, sessionId: message.sessionId, delta });
@@ -252,6 +296,7 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
         tools,
         onDelta,
         onActivity,
+        release,
         onUsage: (usage) => recordUsage(target, usage),
       });
     } else {
@@ -273,6 +318,7 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
         maxTurns: MAX_TURNS,
         onDelta,
         onActivity,
+        release,
         onUsage: recordUsage,
       });
       content = result.text;

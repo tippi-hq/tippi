@@ -91,6 +91,7 @@ function loopOptions(
     maxTurns: 5,
     onDelta: () => {},
     onActivity: () => {},
+    release: () => Promise.reject(new Error('unused')),
     onUsage: async () => {},
   };
 }

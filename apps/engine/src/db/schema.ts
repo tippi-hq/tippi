@@ -21,6 +21,7 @@ export interface Database {
   model_aliases: ModelAliasRow;
   usage_records: UsageRecordRow;
   artifact_versions: ArtifactVersionRow;
+  inbox_items: InboxItemRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
 }
@@ -274,4 +275,26 @@ export interface RateBucketRow {
   capacity: number;
   refill_per_second: number;
   updated_at: number;
+}
+
+export interface InboxItemRow {
+  id: string;
+  tenant_id: string;
+  agent_id: string | null;
+  task_id: string | null;
+  kind: string;
+  title: string;
+  body: string;
+  why: string;
+  /** JSON array of evidence. */
+  evidence: string;
+  /** JSON proposed action, for approvals. */
+  action: string | null;
+  /** Identifies the action within its task, so a replayed turn asks only once. */
+  action_key: string | null;
+  status: string;
+  urgent: number;
+  note: string | null;
+  created_at: number;
+  decided_at: number | null;
 }

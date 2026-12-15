@@ -12,6 +12,7 @@ import {
 import { z } from 'zod';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
+import type { ReleaseFn } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
@@ -36,6 +37,8 @@ export interface AgentLoopOptions {
   maxTurns: number;
   onDelta(text: string): void;
   onActivity(activity: ToolActivity): void;
+  /** Decides what happens to tools with an external effect. */
+  release: ReleaseFn;
   /** Called once per model call, including calls whose turn is later lost to a crash. */
   onUsage(model: ResolvedModel, usage: TurnUsage): Promise<void>;
 }
@@ -89,7 +92,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
       };
       options.onActivity({ ...activity, state: 'running' });
       const output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
-        runTool(engineTool, call.toolName, call.input, toolContextOf(context, options.onActivity)),
+        runTool(
+          engineTool,
+          call.toolName,
+          call.input,
+          toolContextOf(context, options.onActivity, options.release),
+        ),
       );
       options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
       results.content.push({

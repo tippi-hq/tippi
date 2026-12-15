@@ -1,4 +1,4 @@
-import type { Agent, InboxItem, JournalEntry, Stage } from '@dotkin/protocol';
+import type { Agent, InboxItem } from '@dotkin/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
@@ -6,7 +6,7 @@ import { instructionsFor } from '../chat/prompt.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import { narrowScope } from '../tasks/limits.js';
 import type { StageHandlers } from '../tasks/runner.js';
-import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { EscalationError, recordedStep, type StageContext } from '../tasks/stage-context.js';
 import { isFinal, type StoredTask, type TaskStore } from '../tasks/task-store.js';
 
 export const REQUEST_TASK = 'agent.request';
@@ -57,25 +57,6 @@ function decisionBrief(requester: Agent, input: RequestInput): string {
   ].join('\n');
 }
 
-/** The result a step recorded in an earlier stage of this task. */
-function recorded<T>(
-  journal: readonly JournalEntry[],
-  stage: Stage,
-  key: string,
-  schema: z.ZodType<T>,
-): T | undefined {
-  const pattern = new RegExp(`^${stage}#\\d+:${key}$`);
-  const entry = [...journal]
-    .reverse()
-    .find(
-      (each) =>
-        each.kind === 'step' && pattern.test(z.object({ key: z.string() }).parse(each.data).key),
-    );
-  return entry
-    ? schema.parse(z.object({ result: z.unknown() }).parse(entry.data).result)
-    : undefined;
-}
-
 async function parties(deps: RequestDeps, context: StageContext) {
   const { task } = context;
   const input = RequestInput.parse(task.input);
@@ -106,7 +87,7 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
       return { kind: 'advance', note: `${decision.decision}: ${decision.reason.slice(0, 200)}` };
     },
     work: async (context) => {
-      const decision = recorded(context.journal, 'frame', 'decision', Decision);
+      const decision = recordedStep(context.journal, 'frame', 'decision', Decision);
       if (decision?.decision !== 'accept') return { kind: 'advance', note: 'Nothing to do' };
       const { input, receiver, requester } = await parties(deps, context);
       if (!receiver || !requester)
@@ -126,9 +107,9 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
     },
     check: async () => ({ kind: 'advance', note: 'Delivered as is' }),
     release: async (context) => {
-      const decision = recorded(context.journal, 'frame', 'decision', Decision);
+      const decision = recordedStep(context.journal, 'frame', 'decision', Decision);
       if (decision?.decision === 'accept') {
-        const answer = recorded(context.journal, 'work', 'answer', z.string()) ?? '';
+        const answer = recordedStep(context.journal, 'work', 'answer', z.string()) ?? '';
         return { kind: 'done', result: { decision: 'accepted', text: answer }, note: 'Answered' };
       }
       const declined = decision?.decision === 'decline';

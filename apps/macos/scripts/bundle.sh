@@ -43,7 +43,12 @@ pnpm -C "$ROOT" --filter @dotkin/engine --config.node-linker=hoisted deploy --pr
 cp "$NODE" "$RESOURCES/engine/node"
 cp -R "$ROOT/apps/web/.output/public" "$RESOURCES/web"
 mkdir -p "$RESOURCES/roles"
-for role in "$ROOT"/roles/*/; do cp -R "$role" "$RESOURCES/roles/"; done
+# No trailing slash: BSD cp copies a folder's contents, not the folder, when given one.
+for role in "$ROOT"/roles/*/; do
+  role=${role%/}
+  cp -R "$role" "$RESOURCES/roles/"
+  test -f "$RESOURCES/roles/$(basename "$role")/role.md" || { echo "missing role $role" >&2; exit 1; }
+done
 
 find "$RESOURCES" -type f \( -name '*.dylib' -o -name '*.node' \) | while read -r library; do
   sign "$library"

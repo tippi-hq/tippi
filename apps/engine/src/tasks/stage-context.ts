@@ -59,6 +59,20 @@ export interface StageContextDeps {
   tasks: TaskStore;
 }
 
+/** The latest result a step recorded under `key` in any pass of `stage`. */
+export function recordedStep<T>(
+  journal: readonly JournalEntry[],
+  stage: Stage,
+  key: string,
+  schema: z.ZodType<T>,
+): T | undefined {
+  const pattern = new RegExp(`^${stage}#\\d+:${key}$`);
+  const entry = [...journal]
+    .reverse()
+    .find((each) => each.kind === 'step' && pattern.test(StepEntry.parse(each.data).key));
+  return entry ? schema.parse(StepEntry.parse(entry.data).result) : undefined;
+}
+
 /** Builds the context for one run of one stage. Each step commits in its own transaction. */
 export function createStageContext(
   deps: StageContextDeps,

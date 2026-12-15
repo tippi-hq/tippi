@@ -5,7 +5,7 @@ import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
 import { instructionsFor } from '../chat/prompt.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { StageHandlers } from '../tasks/runner.js';
-import type { StageContext } from '../tasks/stage-context.js';
+import { recordedStep, type StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
 import type { Attention } from './attention.js';
@@ -92,39 +92,58 @@ export function watchHandlers(deps: WatchDeps): StageHandlers {
 }
 
 /** The discovery report within an hour of connecting data (PRO-6). */
+/** One pass of discovery work: the strong findings it started with, and what the agent said. */
+const DiscoveryPass = z.object({ before: z.number(), reply: z.string() });
+
 export function discoverHandlers(deps: WatchDeps): StageHandlers {
-  const findingsOf = async (context: StageContext) =>
+  const strongFindings = async (context: StageContext) =>
     (await deps.inbox.list(context.task.tenantId, { taskId: context.task.id })).filter(
-      (item) => item.kind === 'finding',
+      (item) => item.kind === 'finding' && sources(item) > 1,
     );
   return {
     frame: advance('Ready to explore'),
     work: async (context) => {
       const agent = await agentOf(deps, context);
       if (!agent) return { kind: 'fail', reason: 'The agent is paused or gone' };
-      const found = await findingsOf(context);
-      const brief = found.length
-        ? `${DISCOVERY_BRIEF}\n\nSo far you raised ${found.length} (${found.map((item) => item.title).join('; ')}). Raise more, each with evidence from more than one source.`
-        : DISCOVERY_BRIEF;
-      await runAgent(deps, context, agent, {
+      const found = await strongFindings(context);
+      const goals = await deps.goals.list(context.task.tenantId, agent.id);
+      const lines = [DISCOVERY_BRIEF];
+      if (goals.length) {
+        lines.push(
+          '',
+          'Your goals so far (active or waiting for the user):',
+          ...goals.map((goal) => `- ${goal.text}`),
+        );
+      }
+      if (found.length) {
+        lines.push(
+          '',
+          `So far you raised ${found.length} (${found.map((item) => item.title).join('; ')}). Raise more, each with evidence from more than one source.`,
+        );
+      }
+      const brief = lines.join('\n');
+      const reply = await runAgent(deps, context, agent, {
         instructions: instructionsFor(agent, deps.clock.now()),
         messages: [{ role: 'user', content: brief }],
       });
+      await context.step('pass', DiscoveryPass, async () => ({ before: found.length, reply }));
       return { kind: 'advance', note: 'Explored' };
     },
     check: async (context) => {
-      const strong = (await findingsOf(context)).filter((item) => sources(item) > 1);
-      return strong.length >= DISCOVERY_FINDINGS
-        ? { kind: 'advance', note: `${strong.length} findings with more than one source` }
-        : {
-            kind: 'back',
-            to: 'work',
-            reason: `Only ${strong.length} findings backed by two sources`,
-          };
+      const strong = (await strongFindings(context)).length;
+      if (strong >= DISCOVERY_FINDINGS) {
+        return { kind: 'advance', note: `${strong} findings with more than one source` };
+      }
+      // Another pass helps only if this one found something; otherwise report what there is.
+      const pass = recordedStep(context.journal, 'work', 'pass', DiscoveryPass);
+      return pass && strong > pass.before
+        ? { kind: 'back', to: 'work', reason: `Only ${strong} findings backed by two sources` }
+        : { kind: 'advance', note: `Found ${strong}; nothing more to find for now` };
     },
     release: async (context) => {
       const { task } = context;
-      const findings = (await findingsOf(context)).filter((item) => sources(item) > 1);
+      const findings = await strongFindings(context);
+      const reply = recordedStep(context.journal, 'work', 'pass', DiscoveryPass)?.reply ?? '';
       await context.effect({
         key: 'report',
         kind: 'inbox.add',
@@ -137,9 +156,11 @@ export function discoverHandlers(deps: WatchDeps): StageHandlers {
               agentId: task.agentId,
               taskId: task.id,
               kind: 'digest',
-              title: 'Discovery report',
-              body: findings.map((item) => `- ${item.title}`).join('\n'),
-              why: 'What the agent found in your newly connected data, with the work already done.',
+              title: findings.length ? 'Discovery report' : 'Discovery report: nothing yet',
+              body: findings.length ? findings.map((item) => `- ${item.title}`).join('\n') : reply,
+              why: findings.length
+                ? 'What the agent found in your newly connected data, with the work already done.'
+                : 'The agent found nothing worth raising. Connecting data it can look at usually changes that.',
             }),
           ),
       });

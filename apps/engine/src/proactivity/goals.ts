@@ -28,6 +28,9 @@ export class GoalNotFoundError extends Error {
  * Standing goals (PRO-1). Agents propose them (from their role on hire, or as they learn the
  * job); each proposal goes to the inbox, and only goals the user confirms steer the agent.
  */
+/** Goal proposals an agent may have waiting for the user at once. */
+const MAX_WAITING = 3;
+
 export class GoalStore {
   constructor(
     private readonly db: Db,
@@ -50,13 +53,20 @@ export class GoalStore {
   }
 
   /** Ask the user to confirm a goal. A goal the agent already has is not proposed again. */
+  /**
+   * Propose a goal for the user to confirm. Refused if the agent already has it, or already has
+   * MAX_WAITING proposals the user hasn't decided on, so proposals can't pile up in the inbox.
+   */
   async propose(
     tx: Tx,
     goal: { tenantId: string; agentId: string; text: string; why: string },
-  ): Promise<Goal | undefined> {
+  ): Promise<Goal | 'duplicate' | 'too-many-waiting'> {
     const existing = await this.list(goal.tenantId, goal.agentId, tx);
     const normalized = goal.text.trim().toLowerCase();
-    if (existing.some((each) => each.text.trim().toLowerCase() === normalized)) return undefined;
+    if (existing.some((each) => each.text.trim().toLowerCase() === normalized)) return 'duplicate';
+    if (existing.filter((each) => each.status === 'proposed').length >= MAX_WAITING) {
+      return 'too-many-waiting';
+    }
     const row = this.#row(goal.tenantId, goal.agentId, goal.text.trim(), 'proposed');
     await tx.db.insertInto('goals').values(row).execute();
     await this.inbox.add(tx, {

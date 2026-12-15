@@ -48,9 +48,15 @@ export function proactivityTools(deps: {
             why,
           }),
         );
-        return proposed
-          ? { proposed: true, note: 'Sent to the user to confirm.' }
-          : { proposed: false, note: 'You already have this goal.' };
+        if (proposed === 'duplicate')
+          return { proposed: false, note: 'You already have this goal.' };
+        if (proposed === 'too-many-waiting') {
+          return {
+            proposed: false,
+            note: 'The user has not decided on your earlier proposals yet. Propose more once they have.',
+          };
+        }
+        return { proposed: true, note: 'Sent to the user to confirm.' };
       },
     }),
     defineTool({

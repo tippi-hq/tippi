@@ -199,6 +199,23 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
     expect(list.map((goal) => goal.status).sort()).toEqual(['active', 'proposed']);
   });
 
+  it('lets an agent have at most three goal proposals waiting for the user', async () => {
+    const { agent } = await agents.hire(TENANT, { roleId: 'finance-watcher' });
+    const propose = (text: string) =>
+      transaction(harness.db, (tx) =>
+        goals.propose(tx, { tenantId: TENANT, agentId: agent.id, text, why: 'More' }),
+      );
+    expect(await propose('No bill is paid twice.')).toBe('duplicate');
+    expect(await propose('Every receipt is filed within a week.')).toBe('too-many-waiting');
+
+    const [first] = (await inbox.list(TENANT)).filter((item) => item.kind === 'goal');
+    if (!first) throw new Error('no proposal');
+    await inbox.decide(TENANT, first.id, { decision: 'approve' });
+    expect(await propose('Every receipt is filed within a week.')).toMatchObject({
+      status: 'proposed',
+    });
+  });
+
   it('refuses to raise the same finding twice, and withdraws one after a re-check', async () => {
     const { agent } = await agents.hire(TENANT, { roleId: 'writer' });
     const input = {
@@ -339,6 +356,34 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
     const report = items.find((item) => item.kind === 'digest');
     expect(report?.title).toBe('Discovery report');
     expect(report?.body.split('\n')).toHaveLength(3);
+  });
+
+  it('stops looking once a pass finds nothing new, and reports what there is', async () => {
+    const discover = async (findings: number) => {
+      model = findingsModel(findings);
+      const { agent } = await agents.hire(TENANT, { roleId: 'writer', skipShadow: true });
+      const { id } = await transaction(harness.db, (tx) =>
+        startDiscovery(harness.tasks, tx, TENANT, agent),
+      );
+      await expect
+        .poll(async () => (await harness.tasks.get(TENANT, id))?.state, { timeout: 5000 })
+        .toBe('done');
+      return inbox.list(TENANT, { taskId: id });
+    };
+
+    const empty = await discover(0);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(empty).toEqual([
+      expect.objectContaining({ title: 'Discovery report: nothing yet', body: 'Done.' }),
+    ]);
+
+    // The second pass repeats the first's finding, which is refused, so there is no third.
+    const one = await discover(1);
+    expect(model.doStreamCalls).toHaveLength(4);
+    expect(one.find((item) => item.kind === 'digest')).toMatchObject({
+      title: 'Discovery report',
+      body: '- Finding 0',
+    });
   });
 
   it('starts one discovery report when an agent is granted a connected connector', async () => {

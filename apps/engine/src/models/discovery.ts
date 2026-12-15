@@ -81,8 +81,10 @@ export async function listModels(
     }
     case 'claude-code':
     case 'codex':
-    case 'antigravity':
-      return [];
+    case 'antigravity': {
+      const { cliModels } = await import('../cli-agents/cli-agents.js');
+      return cliModels(kind);
+    }
   }
 }
 

@@ -39,10 +39,12 @@ export class ModelsController {
     return this.engine.models.models(this.engine.tenantId, parseInput(Id, id));
   }
 
-  /** Local model servers found running on this machine (MOD-3). */
+  /** Local model servers and subscription CLIs found on this machine (MOD-2, MOD-3). */
   @Get('detect')
-  detect(): Promise<DetectedSource[]> {
-    return detectLocalSources();
+  async detect(): Promise<DetectedSource[]> {
+    const { detectCliAgents } = await import('../cli-agents/cli-agents.js');
+    const [local, cli] = await Promise.all([detectLocalSources(), detectCliAgents()]);
+    return [...local, ...cli];
   }
 
   @Get('aliases')

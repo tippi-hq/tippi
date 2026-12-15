@@ -172,6 +172,22 @@ export class ModelStore {
       .execute();
   }
 
+  /** Which source and model an alias points at, without connecting to it. */
+  async target(
+    tenantId: string,
+    alias: string,
+  ): Promise<{ alias: string; kind: ModelSource['kind']; modelId: string }> {
+    const row = await this.db.kysely
+      .selectFrom('model_aliases')
+      .innerJoin('model_sources', 'model_sources.id', 'model_aliases.source_id')
+      .select(['model_sources.kind', 'model_aliases.model_id'])
+      .where('model_aliases.tenant_id', '=', tenantId)
+      .where('model_aliases.alias', '=', alias)
+      .executeTakeFirst();
+    if (!row) throw new UnknownAliasError(alias);
+    return { alias, kind: ModelSourceKind.parse(row.kind), modelId: row.model_id };
+  }
+
   /** Turn an alias into a callable model. Credentials stay in the engine. */
   async resolve(tenantId: string, alias: string): Promise<ResolvedModel> {
     const row = await this.db.kysely

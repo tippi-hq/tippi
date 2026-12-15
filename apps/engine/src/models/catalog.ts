@@ -34,6 +34,7 @@ export function defaultAliases(
   models: readonly AvailableModel[],
 ): { smart: string; fast: string } | undefined {
   if (kind === 'anthropic') return { smart: 'claude-opus-5-5', fast: 'claude-haiku-5-5' };
+  if (kind === 'claude-code') return { smart: 'opus', fast: 'haiku' };
   const first = models[0]?.id;
   return first ? { smart: first, fast: first } : undefined;
 }

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { runTool, ToolOutput, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 
 export interface LoopModels {
@@ -49,12 +50,6 @@ const Turn = z.object({
 });
 type Turn = z.infer<typeof Turn>;
 
-const ToolOutput = z.union([
-  z.object({ ok: z.literal(true), value: z.unknown() }),
-  z.object({ ok: z.literal(false), error: z.string() }),
-]);
-type ToolOutput = z.infer<typeof ToolOutput>;
-
 /**
  * The inner loop. The AI SDK agent makes one model call per turn (tools have no `execute`, so
  * it stops at tool calls); each turn is committed to the journal, then each tool call runs as
@@ -86,36 +81,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
     const results: ModelMessage = { role: 'tool', content: [] };
     for (const call of turn.toolCalls) {
       const engineTool = byName.get(call.toolName);
-      const parsed = engineTool?.input.safeParse(call.input);
-      const label =
-        engineTool && parsed?.success ? engineTool.label(parsed.data) : `Using ${call.toolName}`;
       const activity = {
         type: 'tool' as const,
         callId: call.toolCallId,
         tool: call.toolName,
-        label,
+        label: toolLabel(engineTool, call.toolName, call.input),
       };
       options.onActivity({ ...activity, state: 'running' });
-      const output = await context.step(
-        `tool:${turnNumber}:${call.toolCallId}`,
-        ToolOutput,
-        async (): Promise<ToolOutput> => {
-          if (!engineTool || !parsed) return { ok: false, error: `Unknown tool ${call.toolName}` };
-          if (!parsed.success)
-            return { ok: false, error: `Invalid input: ${parsed.error.message}` };
-          try {
-            const value = await engineTool.run(parsed.data, {
-              tenantId: context.task.tenantId,
-              agentId: context.task.agentId,
-              taskId: context.task.id,
-              signal: context.signal,
-            });
-            return { ok: true, value: value ?? null };
-          } catch (error) {
-            context.signal.throwIfAborted();
-            return { ok: false, error: error instanceof Error ? error.message : 'Tool failed' };
-          }
-        },
+      const output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
+        runTool(engineTool, call.toolName, call.input, {
+          tenantId: context.task.tenantId,
+          agentId: context.task.agentId,
+          taskId: context.task.id,
+          signal: context.signal,
+        }),
       );
       options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
       results.content.push({

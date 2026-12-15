@@ -1,0 +1,97 @@
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ToolActivity } from '@dotkin/protocol';
+import type { ModelMessage } from 'ai';
+import { z } from 'zod';
+import { CliAgentError } from '../cli-agents/acp-run.js';
+import type { CliAgentKind } from '../cli-agents/cli-agents.js';
+import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
+import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { runTool } from '../tools/run-tool.js';
+import type { EngineTool } from '../tools/tool.js';
+import { sessionPath, workspaceDir } from '../workspaces/paths.js';
+
+export interface CliReplyOptions {
+  context: StageContext;
+  grants: ToolGrants;
+  home: string;
+  kind: CliAgentKind;
+  modelId: string;
+  instructions: string;
+  messages: ModelMessage[];
+  tools: readonly EngineTool[];
+  onDelta(text: string): void;
+  onActivity(activity: ToolActivity): void;
+  onUsage(usage: { inputTokens: number; outputTokens: number }): Promise<void>;
+}
+
+const Reply = z.object({ text: z.string() });
+
+/**
+ * Write a chat reply with a subscription (MOD-2): the user's own CLI agent thinks, and may use
+ * only this task's tools, lent over MCP. The whole reply is one journaled step: after a crash
+ * the turn runs again, while tools with external effects are still done at most once.
+ */
+export async function cliReply(options: CliReplyOptions): Promise<string> {
+  const { context } = options;
+  const { task } = context;
+  const reply = await context.step('cli:reply', Reply, async () => {
+    const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
+    if (!task.workspaceId || !task.sessionId) throw new Error('Chat task without a session');
+    const cwd = join(workspaceDir(options.home, task.workspaceId), sessionPath(task.sessionId));
+    await mkdir(cwd, { recursive: true });
+    const grant = options.grants.grant({
+      tools: options.tools,
+      run: async (tool, input, call) => {
+        const activity = { type: 'tool' as const, ...call };
+        options.onActivity({ ...activity, state: 'running' });
+        const output = await runTool(tool, tool.name, input, {
+          tenantId: task.tenantId,
+          agentId: task.agentId,
+          taskId: task.id,
+          signal: context.signal,
+        });
+        options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
+        return output;
+      },
+    });
+    try {
+      const result = await runAcpPrompt({
+        kind: options.kind,
+        modelId: options.modelId,
+        cwd,
+        prompt: transcript(options.instructions, options.messages),
+        mcpServers: [grant.server],
+        signal: context.signal,
+        onText: options.onDelta,
+        // Calls to our own tools are reported by the grant, with readable labels.
+        onActivity: (activity) => {
+          if (!activity.label.includes(GRANT_SERVER_NAME)) options.onActivity(activity);
+        },
+      });
+      await options.onUsage(result.usage);
+      return { text: result.text };
+    } catch (error) {
+      if (error instanceof CliAgentError) {
+        throw new EscalationError(
+          `${error.message}. If it asks you to sign in, open it once in Terminal and sign in.`,
+        );
+      }
+      throw error;
+    } finally {
+      grant.revoke();
+    }
+  });
+  return reply.text;
+}
+
+/** CLI agents take one prompt, so the shared context is written out as a transcript. */
+function transcript(instructions: string, messages: ModelMessage[]): string {
+  const lines = [instructions, '', 'The conversation so far:'];
+  for (const message of messages) {
+    const content = typeof message.content === 'string' ? message.content : '';
+    lines.push('', message.role === 'user' ? 'User:' : 'You:', content);
+  }
+  lines.push('', 'Reply to the user’s last message.');
+  return lines.join('\n');
+}

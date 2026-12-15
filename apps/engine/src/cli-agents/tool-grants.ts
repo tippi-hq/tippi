@@ -1,0 +1,127 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { z } from 'zod';
+import { type ToolOutput, toolLabel } from '../tools/run-tool.js';
+import type { EngineTool } from '../tools/tool.js';
+
+/** The MCP server name CLI agents see; their tool names become `mcp__dotkin__<tool>`. */
+export const GRANT_SERVER_NAME = 'dotkin';
+export const MCP_PATH = '/mcp';
+
+export interface ToolCallReport {
+  callId: string;
+  tool: string;
+  label: string;
+}
+
+export interface GrantSpec {
+  tools: readonly EngineTool[];
+  /** Runs one call inside the task that holds the grant: checks, journaling, approvals. */
+  run(tool: EngineTool, input: unknown, call: ToolCallReport): Promise<ToolOutput>;
+}
+
+export interface Grant {
+  /** What to hand an ACP agent in `session/new`. */
+  server: { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] };
+  revoke(): void;
+}
+
+const CallToolParams = z.object({
+  name: z.string(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+});
+
+/**
+ * Lends a task's tools to a CLI agent (Claude Code, Codex, Antigravity) for one prompt, over
+ * MCP. Each grant has its own random token, so the agent never holds the engine's API token and
+ * can only call the tools that task may use.
+ */
+export class ToolGrants {
+  readonly #grants = new Map<string, GrantSpec>();
+  #calls = 0;
+
+  constructor(private readonly baseUrl: () => string) {}
+
+  grant(spec: GrantSpec): Grant {
+    const token = randomBytes(32).toString('base64url');
+    this.#grants.set(token, spec);
+    return {
+      server: {
+        type: 'http',
+        name: GRANT_SERVER_NAME,
+        url: `${this.baseUrl()}${MCP_PATH}`,
+        headers: [{ name: 'Authorization', value: `Bearer ${token}` }],
+      },
+      revoke: () => this.#grants.delete(token),
+    };
+  }
+
+  /** Serve one MCP request. Stateless: every request carries its grant token. */
+  async handle(request: IncomingMessage, response: ServerResponse, body: unknown): Promise<void> {
+    const spec = this.#find(request.headers.authorization);
+    if (!spec) {
+      response.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"grant"}');
+      return;
+    }
+    const [{ Server }, { StreamableHTTPServerTransport }, types] = await Promise.all([
+      import('@modelcontextprotocol/sdk/server/index.js'),
+      import('@modelcontextprotocol/sdk/server/streamableHttp.js'),
+      import('@modelcontextprotocol/sdk/types.js'),
+    ]);
+    const server = new Server(
+      { name: GRANT_SERVER_NAME, version: '1' },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler(types.ListToolsRequestSchema, () => ({
+      tools: spec.tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: jsonSchemaOf(tool),
+      })),
+    }));
+    server.setRequestHandler(types.CallToolRequestSchema, async (call) => {
+      const params = CallToolParams.parse(call.params);
+      const tool = spec.tools.find((candidate) => candidate.name === params.name);
+      if (!tool) return errorResult(`Unknown tool ${params.name}`);
+      const input = params.arguments ?? {};
+      this.#calls += 1;
+      const output = await spec.run(tool, input, {
+        callId: `mcp-${this.#calls}`,
+        tool: tool.name,
+        label: toolLabel(tool, tool.name, input),
+      });
+      if (!output.ok) return errorResult(output.error);
+      return { content: [{ type: 'text' as const, text: JSON.stringify(output.value) }] };
+    });
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    response.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(request, response, body);
+  }
+
+  #find(authorization: string | undefined): GrantSpec | undefined {
+    const presented = authorization?.match(/^Bearer (.+)$/)?.[1];
+    if (!presented) return undefined;
+    for (const [token, spec] of this.#grants) {
+      const a = Buffer.from(token);
+      const b = Buffer.from(presented);
+      if (a.length === b.length && timingSafeEqual(a, b)) return spec;
+    }
+    return undefined;
+  }
+}
+
+function jsonSchemaOf(tool: EngineTool): { type: 'object'; [key: string]: unknown } {
+  const schema = z.toJSONSchema(tool.input, { io: 'input' });
+  return { ...schema, type: 'object' };
+}
+
+function errorResult(text: string) {
+  return { isError: true, content: [{ type: 'text' as const, text }] };
+}

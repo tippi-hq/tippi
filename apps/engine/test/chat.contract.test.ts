@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { Message, ServerEvent } from '@dotkin/protocol';
 import { simulateReadableStream } from 'ai';
@@ -7,6 +8,7 @@ import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { type ResolvedModel, UnknownAliasError } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
@@ -81,8 +83,14 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
           if (alias !== 'smart') throw new UnknownAliasError(alias);
           return { alias, kind: 'anthropic', modelId: 'claude-haiku-5-5', model: mock.model };
         },
+        target: async (_tenant: string, alias: string) => {
+          if (alias !== 'smart') throw new UnknownAliasError(alias);
+          return { alias, kind: 'anthropic' as const, modelId: 'claude-haiku-5-5' };
+        },
       },
       tools: [],
+      grants: new ToolGrants(() => 'http://127.0.0.1:1'),
+      home: tmpdir(),
     };
     handlers = chatHandlers(deps);
     service = new ChatService(deps);

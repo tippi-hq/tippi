@@ -1,0 +1,154 @@
+import { execFile } from 'node:child_process';
+import { access, constants } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { delimiter, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { AvailableModel, DetectedSource } from '@dotkin/protocol';
+
+export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity';
+
+export interface CliLaunch {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+/** Thrown when the user's own CLI isn't installed: subscriptions run through it (MOD-2). */
+export class CliMissingError extends Error {
+  constructor(readonly kind: CliAgentKind) {
+    super(`${CLI_NAMES[kind]} isn't installed on this Mac`);
+    this.name = 'CliMissingError';
+  }
+}
+
+const CLI_NAMES: Record<CliAgentKind, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
+/**
+ * Apps started from Finder get a minimal PATH, so the places installers put these CLIs are
+ * searched too.
+ */
+function searchPath(): string[] {
+  const home = homedir();
+  const fromEnv = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  const common = [
+    join(home, '.local', 'bin'),
+    join(home, '.claude', 'local'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+  return [...new Set([...fromEnv, ...common])];
+}
+
+async function which(binary: string): Promise<string | undefined> {
+  for (const dir of searchPath()) {
+    const candidate = join(dir, binary);
+    try {
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Not in this directory; keep looking.
+    }
+  }
+  return undefined;
+}
+
+/** How to start each CLI as an ACP agent speaking over stdio. */
+export async function launchSpec(kind: CliAgentKind, modelId: string): Promise<CliLaunch> {
+  const model = modelId === 'default' ? '' : modelId;
+  switch (kind) {
+    case 'claude-code': {
+      const claude = await which('claude');
+      if (!claude) throw new CliMissingError(kind);
+      // Same extension as this module: .js when built, .ts when tests run the sources.
+      const adapter = fileURLToPath(
+        new URL(`./claude-acp${extname(fileURLToPath(import.meta.url))}`, import.meta.url),
+      );
+      return {
+        command: process.execPath,
+        args: ['--disable-warning=ExperimentalWarning', adapter],
+        env: { DOTKIN_CLAUDE_PATH: claude, DOTKIN_CLAUDE_MODEL: model },
+      };
+    }
+    case 'codex': {
+      // Bundled (Apache-2.0); it uses the user's own Codex sign-in.
+      const entry = fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp'));
+      return { command: process.execPath, args: [entry], env: {} };
+    }
+    case 'antigravity': {
+      const agy = await which('agy');
+      if (!agy) throw new CliMissingError(kind);
+      return { command: agy, args: ['acp', '--disable-telemetry'], env: {} };
+    }
+  }
+}
+
+const run = promisify(execFile);
+
+/** Subscriptions usable on this Mac right now, with the models each offers. */
+export async function detectCliAgents(): Promise<DetectedSource[]> {
+  const found: DetectedSource[] = [];
+  if (await which('claude')) {
+    found.push({ kind: 'claude-code', baseUrl: null, models: CLAUDE_MODELS });
+  }
+  if (await signedInToCodex()) {
+    found.push({ kind: 'codex', baseUrl: null, models: [DEFAULT_MODEL] });
+  }
+  const agy = await which('agy');
+  if (agy) found.push({ kind: 'antigravity', baseUrl: null, models: await agyModels(agy) });
+  return found;
+}
+
+/** Models a subscription offers, for the model picker. */
+export async function cliModels(kind: CliAgentKind): Promise<AvailableModel[]> {
+  switch (kind) {
+    case 'claude-code':
+      if (!(await which('claude'))) throw new CliMissingError(kind);
+      return CLAUDE_MODELS;
+    case 'codex':
+      return [DEFAULT_MODEL];
+    case 'antigravity': {
+      const agy = await which('agy');
+      if (!agy) throw new CliMissingError(kind);
+      return agyModels(agy);
+    }
+  }
+}
+
+const DEFAULT_MODEL: AvailableModel = { id: 'default', name: 'Default model' };
+
+/** Claude Code's own model aliases, which follow its latest models. */
+const CLAUDE_MODELS: AvailableModel[] = [
+  DEFAULT_MODEL,
+  { id: 'opus', name: 'Opus' },
+  { id: 'sonnet', name: 'Sonnet' },
+  { id: 'haiku', name: 'Haiku' },
+];
+
+async function signedInToCodex(): Promise<boolean> {
+  try {
+    await access(join(homedir(), '.codex', 'auth.json'), constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function agyModels(agy: string): Promise<AvailableModel[]> {
+  try {
+    const { stdout } = await run(agy, ['models'], { timeout: 10_000 });
+    const models = stdout
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .filter((cells): cells is [string, string] => cells.length >= 2 && Boolean(cells[0]))
+      .map(([id, name]) => ({ id: id.trim(), name: name.trim() }));
+    return [DEFAULT_MODEL, ...models];
+  } catch {
+    // Signed out or offline: the default model still works once signed in.
+    return [DEFAULT_MODEL];
+  }
+}

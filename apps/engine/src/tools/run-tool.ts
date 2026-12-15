@@ -1,0 +1,36 @@
+import { z } from 'zod';
+import type { EngineTool, ToolContext } from './tool.js';
+
+export const ToolOutput = z.union([
+  z.object({ ok: z.literal(true), value: z.unknown() }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+export type ToolOutput = z.infer<typeof ToolOutput>;
+
+/**
+ * Validate a model-supplied input and run the tool. Failures become data for the model, except
+ * an abort, which stops the task.
+ */
+export async function runTool(
+  tool: EngineTool | undefined,
+  name: string,
+  input: unknown,
+  context: ToolContext,
+): Promise<ToolOutput> {
+  if (!tool) return { ok: false, error: `Unknown tool ${name}` };
+  const parsed = tool.input.safeParse(input);
+  if (!parsed.success) return { ok: false, error: `Invalid input: ${parsed.error.message}` };
+  try {
+    const value = await tool.run(parsed.data, context);
+    return { ok: true, value: value ?? null };
+  } catch (error) {
+    context.signal.throwIfAborted();
+    return { ok: false, error: error instanceof Error ? error.message : 'Tool failed' };
+  }
+}
+
+/** The one-line activity label for a call, falling back to the tool name. */
+export function toolLabel(tool: EngineTool | undefined, name: string, input: unknown): string {
+  const parsed = tool?.input.safeParse(input);
+  return tool && parsed?.success ? tool.label(parsed.data) : `Using ${name}`;
+}

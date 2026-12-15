@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { MCP_PATH } from '../cli-agents/tool-grants.js';
 import type { Engine } from '../engine.js';
 import { appModule } from './app.module.js';
 import { decide, SESSION_COOKIE } from './auth.js';
@@ -46,6 +47,16 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
         .redirect('/', 302);
       return reply;
     }
+  });
+  engine.listeningOn(port);
+  // CLI agents reach the tools lent to them here; each request carries its own grant token.
+  fastify.route({
+    method: ['GET', 'POST', 'DELETE'],
+    url: MCP_PATH,
+    handler: async (request, reply) => {
+      reply.hijack();
+      await engine.grants.handle(request.raw, reply.raw, request.body);
+    },
   });
   const serve = staticUi(engine.config.webDir);
   fastify.get('/*', async (request, reply) => {

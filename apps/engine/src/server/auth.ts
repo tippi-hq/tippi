@@ -39,6 +39,8 @@ export function decide(facts: RequestFacts, token: string, port: number): AuthDe
       : { kind: 'deny', status: 401, reason: 'token' };
   }
   if (isPublicAsset(facts.method, facts.path)) return { kind: 'allow' };
+  // Tool grants for CLI agents carry their own token, checked by the MCP handler.
+  if (facts.path === '/mcp') return { kind: 'allow' };
   const presented = bearer(facts.authorization) ?? cookieValue(facts.cookie, SESSION_COOKIE);
   if (presented !== undefined && safeEqual(presented, token)) return { kind: 'allow' };
   return { kind: 'deny', status: 401, reason: 'token' };

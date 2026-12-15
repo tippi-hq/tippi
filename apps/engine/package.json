@@ -21,11 +21,14 @@
     "tsx": "4.23.16"
   },
   "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.15.0",
+    "@agentclientprotocol/sdk": "2.15.0",
     "@ai-sdk/anthropic": "4.0.120",
     "@ai-sdk/google": "4.0.139",
     "@ai-sdk/openai": "4.0.134",
     "@ai-sdk/openai-compatible": "3.0.105",
     "@dotkin/protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",

@@ -1,7 +1,15 @@
-import type { Agent, Message, SendMessage, ToolActivity } from '@dotkin/protocol';
+import {
+  type Agent,
+  type Message,
+  type ModelSourceKind,
+  type SendMessage,
+  SubscriptionSourceKind,
+  type ToolActivity,
+} from '@dotkin/protocol';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
+import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { type Tx, transaction } from '../db/transaction.js';
@@ -15,6 +23,7 @@ import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
 import type { EngineTool } from '../tools/tool.js';
 import type { ChatStore } from './chat-store.js';
+import { cliReply } from './cli-reply.js';
 
 export const CHAT_TASK = 'chat';
 const MAX_TURNS = 20;
@@ -39,8 +48,11 @@ export interface ChatDeps {
   runner: TaskRunner;
   chat: ChatStore;
   agents: AgentStore;
-  models: Pick<ModelStore, 'resolve'>;
+  models: Pick<ModelStore, 'resolve' | 'target'>;
   tools: readonly EngineTool[];
+  grants: ToolGrants;
+  /** Engine home: workspace folders live under it. */
+  home: string;
 }
 
 /** Sending, stopping and retrying chat messages. Each user message is one task (CHAT-1). */
@@ -179,59 +191,89 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   const activities = new Map<string, ToolActivity>();
   const publish = (event: Parameters<EngineEvents['emit']>[0]['event']) =>
     deps.events.emit({ tenantId: task.tenantId, event });
+  const tools = deps.tools.filter((tool) => task.scope.tools.includes(tool.group));
+  const instructions = instructionsFor(agent, deps.clock.now());
+  const messages = await conversation(deps, task.tenantId, message);
+  const onDelta = (delta: string) =>
+    publish({ type: 'message.delta', messageId: replyId, sessionId: message.sessionId, delta });
+  const onActivity = (activity: ToolActivity) => {
+    activities.set(activity.callId, activity);
+    publish({
+      type: 'message.activity',
+      messageId: replyId,
+      sessionId: message.sessionId,
+      activity,
+    });
+  };
+  const recordUsage = async (
+    model: { alias: string; kind: ModelSourceKind; modelId: string },
+    usage: { inputTokens: number; outputTokens: number },
+  ) => {
+    const costMicros = estimateCost(
+      model.kind,
+      model.modelId,
+      usage.inputTokens,
+      usage.outputTokens,
+    );
+    context.addUsage({ ...usage, costMicros });
+    await deps.db.kysely
+      .insertInto('usage_records')
+      .values({
+        id: newId(),
+        tenant_id: task.tenantId,
+        agent_id: agent.id,
+        task_id: task.id,
+        alias: model.alias,
+        model_id: model.modelId,
+        input_tokens: usage.inputTokens,
+        output_tokens: usage.outputTokens,
+        cost_micros: costMicros,
+        created_at: deps.clock.now(),
+      })
+      .execute();
+  };
   let content: string;
   try {
-    // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
-    const { runAgentLoop } = await import('../agents/agent-loop.js');
-    const result = await runAgentLoop({
-      context,
-      models: async () => ({
-        primary: await resolve(deps, task.tenantId, agent.model),
-        fallback: agent.fallbackModel
-          ? await resolve(deps, task.tenantId, agent.fallbackModel).catch(() => undefined)
-          : undefined,
-      }),
-      instructions: instructionsFor(agent, deps.clock.now()),
-      messages: await conversation(deps, task.tenantId, message),
-      tools: deps.tools.filter((tool) => task.scope.tools.includes(tool.group)),
-      maxTurns: MAX_TURNS,
-      onDelta: (delta) =>
-        publish({ type: 'message.delta', messageId: replyId, sessionId: message.sessionId, delta }),
-      onActivity: (activity) => {
-        activities.set(activity.callId, activity);
-        publish({
-          type: 'message.activity',
-          messageId: replyId,
-          sessionId: message.sessionId,
-          activity,
-        });
-      },
-      onUsage: async (model, usage) => {
-        const costMicros = estimateCost(
-          model.kind,
-          model.modelId,
-          usage.inputTokens,
-          usage.outputTokens,
-        );
-        context.addUsage({ ...usage, costMicros });
-        await deps.db.kysely
-          .insertInto('usage_records')
-          .values({
-            id: newId(),
-            tenant_id: task.tenantId,
-            agent_id: agent.id,
-            task_id: task.id,
-            alias: model.alias,
-            model_id: model.modelId,
-            input_tokens: usage.inputTokens,
-            output_tokens: usage.outputTokens,
-            cost_micros: costMicros,
-            created_at: deps.clock.now(),
-          })
-          .execute();
-      },
-    });
-    content = result.text;
+    const target = await askIfMissing(agent.model, (alias) =>
+      deps.models.target(task.tenantId, alias),
+    );
+    if (SubscriptionSourceKind.safeParse(target.kind).success) {
+      content = await cliReply({
+        context,
+        grants: deps.grants,
+        home: deps.home,
+        kind: SubscriptionSourceKind.parse(target.kind),
+        modelId: target.modelId,
+        instructions,
+        messages,
+        tools,
+        onDelta,
+        onActivity,
+        onUsage: (usage) => recordUsage(target, usage),
+      });
+    } else {
+      // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
+      const { runAgentLoop } = await import('../agents/agent-loop.js');
+      const result = await runAgentLoop({
+        context,
+        models: async () => ({
+          primary: await askIfMissing(agent.model, (alias) =>
+            deps.models.resolve(task.tenantId, alias),
+          ),
+          fallback: agent.fallbackModel
+            ? await deps.models.resolve(task.tenantId, agent.fallbackModel).catch(() => undefined)
+            : undefined,
+        }),
+        instructions,
+        messages,
+        tools,
+        maxTurns: MAX_TURNS,
+        onDelta,
+        onActivity,
+        onUsage: recordUsage,
+      });
+      content = result.text;
+    }
   } catch (error) {
     // In chat, a question for the user is the reply: their next message answers it.
     if (!(error instanceof EscalationError)) throw error;
@@ -246,9 +288,10 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   return { kind: 'advance', note: `Wrote a reply using ${activities.size} tool calls` };
 }
 
-async function resolve(deps: ChatDeps, tenantId: string, alias: string) {
+/** A missing model is a question for the user, not a failure. */
+async function askIfMissing<T>(alias: string, lookup: (alias: string) => Promise<T>): Promise<T> {
   try {
-    return await deps.models.resolve(tenantId, alias);
+    return await lookup(alias);
   } catch (error) {
     if (error instanceof UnknownAliasError) {
       throw new EscalationError(

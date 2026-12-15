@@ -5,6 +5,7 @@ import {
   type ModelAlias,
   type ModelSource,
   SOURCE_NAMES,
+  SubscriptionSourceKind,
 } from '@dotkin/protocol';
 
 const dotkin = useDotkin();
@@ -89,6 +90,7 @@ function setAlias(alias: string, choice: string) {
 }
 
 const aliasValue = (alias: ModelAlias) => `${alias.sourceId}|${alias.modelId}`;
+const isSubscription = (kind: string) => SubscriptionSourceKind.safeParse(kind).success;
 
 onMounted(async () => {
   await load();
@@ -105,8 +107,9 @@ onMounted(async () => {
     <template #body>
       <div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
         <p v-if="sources.length === 0" class="text-muted">
-          Agents need a model to think with. Use one running on this Mac, or add an API key.
-          Keys are stored encrypted, with the key to them in your macOS Keychain.
+          Agents need a model to think with. Use a subscription you already have (Claude Code,
+          Codex or Antigravity), a model running on this Mac, or an API key. Keys are stored
+          encrypted, with the key to them in your macOS Keychain.
         </p>
 
         <section v-if="sources.length" class="flex flex-col gap-3">
@@ -134,10 +137,19 @@ onMounted(async () => {
         <section v-if="unusedDetected.length" class="flex flex-col gap-3">
           <h2 class="font-medium">Found on this Mac</h2>
           <UCard v-for="found in unusedDetected" :key="found.kind" :ui="{ body: 'flex items-center gap-3' }">
-            <UIcon name="i-lucide-laptop" class="size-5 text-muted" />
+            <UIcon
+              :name="isSubscription(found.kind) ? 'i-lucide-badge-check' : 'i-lucide-laptop'"
+              class="size-5 text-muted"
+            />
             <div class="flex-1">
               <p class="font-medium">{{ SOURCE_NAMES[found.kind] }}</p>
-              <p class="text-sm text-muted">{{ found.models.length }} models ready</p>
+              <p class="text-sm text-muted">
+                {{
+                  isSubscription(found.kind)
+                    ? 'Your subscription, through its own app and sign-in'
+                    : `${found.models.length} models ready`
+                }}
+              </p>
             </div>
             <UButton
               label="Use"

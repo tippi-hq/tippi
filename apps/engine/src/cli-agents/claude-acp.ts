@@ -1,0 +1,199 @@
+/**
+ * An ACP agent that runs the user's own Claude Code (MOD-2), started by the engine over stdio.
+ * Each prompt runs `claude -p` with Claude Code's built-in tools turned off: the only tools it
+ * gets are the engine's, lent over MCP, so every action goes through the engine's checks.
+ * It never reads or touches the user's Claude credentials; `claude` uses its own sign-in.
+ */
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import { Readable, Writable } from 'node:stream';
+import {
+  agent,
+  type McpServer,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+  RequestError,
+  type SessionUpdate,
+} from '@agentclientprotocol/sdk';
+import { z } from 'zod';
+
+const claudePath = z.string().min(1).parse(process.env.DOTKIN_CLAUDE_PATH);
+const model = process.env.DOTKIN_CLAUDE_MODEL ?? '';
+
+interface Session {
+  cwd: string;
+  mcpServers: McpServer[];
+  running: AbortController | undefined;
+}
+const sessions = new Map<string, Session>();
+
+/** The few stream-json lines we act on; everything else is ignored. */
+const Line = z.union([
+  z.object({
+    type: z.literal('stream_event'),
+    event: z.object({
+      type: z.string(),
+      delta: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal('assistant'),
+    message: z.object({ content: z.array(z.looseObject({ type: z.string() })) }),
+  }),
+  z.object({
+    type: z.literal('user'),
+    message: z.object({
+      content: z.union([z.string(), z.array(z.looseObject({ type: z.string() }))]),
+    }),
+  }),
+  z.object({
+    type: z.literal('result'),
+    is_error: z.boolean(),
+    result: z.string().optional(),
+    usage: z
+      .object({ input_tokens: z.number().optional(), output_tokens: z.number().optional() })
+      .optional(),
+  }),
+]);
+const ToolUse = z.object({ type: z.literal('tool_use'), id: z.string(), name: z.string() });
+const ToolResult = z.object({
+  type: z.literal('tool_result'),
+  tool_use_id: z.string(),
+  is_error: z.boolean().optional(),
+});
+
+function mcpConfig(servers: McpServer[]): string {
+  const entries = servers.flatMap((server) =>
+    'type' in server && server.type === 'http'
+      ? [
+          [
+            server.name,
+            {
+              type: 'http',
+              url: server.url,
+              headers: Object.fromEntries(server.headers.map((h) => [h.name, h.value])),
+            },
+          ],
+        ]
+      : [],
+  );
+  return JSON.stringify({ mcpServers: Object.fromEntries(entries) });
+}
+
+function claudeArgs(session: Session): string[] {
+  const args = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--no-session-persistence',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--mcp-config',
+    mcpConfig(session.mcpServers),
+  ];
+  const allowed = session.mcpServers.map((server) => `mcp__${server.name}`);
+  if (allowed.length > 0) args.push('--allowedTools', ...allowed);
+  if (model) args.push('--model', model);
+  return args;
+}
+
+const app = agent({ name: 'dotkin-claude-code' })
+  .onRequest('initialize', () => ({
+    protocolVersion: PROTOCOL_VERSION,
+    agentCapabilities: {
+      loadSession: false,
+      promptCapabilities: { image: false, audio: false, embeddedContext: false },
+      mcpCapabilities: { http: true, sse: false },
+    },
+    authMethods: [],
+  }))
+  .onRequest('session/new', ({ params }) => {
+    const sessionId = randomUUID();
+    sessions.set(sessionId, { cwd: params.cwd, mcpServers: params.mcpServers, running: undefined });
+    return { sessionId };
+  })
+  .onNotification('session/cancel', ({ params }) => {
+    sessions.get(params.sessionId)?.running?.abort();
+  })
+  .onRequest('session/prompt', async ({ params, client }) => {
+    const session = sessions.get(params.sessionId);
+    if (!session) throw RequestError.invalidParams({ sessionId: params.sessionId });
+    const prompt = params.prompt
+      .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+      .join('\n\n');
+    const running = new AbortController();
+    session.running = running;
+    const update = (sessionUpdate: SessionUpdate) =>
+      client.notify('session/update', { sessionId: params.sessionId, update: sessionUpdate });
+
+    const child = spawn(claudePath, claudeArgs(session), {
+      cwd: session.cwd,
+      stdio: ['pipe', 'pipe', 'inherit'],
+      signal: running.signal,
+    });
+    child.on('error', () => undefined);
+    child.stdin.end(prompt);
+    let usage = { inputTokens: 0, outputTokens: 0 };
+    let failure: string | undefined;
+    for await (const raw of createInterface({ input: child.stdout })) {
+      const parsed = Line.safeParse(safeJson(raw));
+      if (!parsed.success) continue;
+      const line = parsed.data;
+      if (line.type === 'stream_event') {
+        const text = line.event.delta?.type === 'text_delta' ? line.event.delta.text : undefined;
+        if (text)
+          await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+      } else if (line.type === 'assistant') {
+        for (const block of line.message.content) {
+          const use = ToolUse.safeParse(block);
+          if (!use.success) continue;
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId: use.data.id,
+            title: use.data.name,
+            kind: 'other',
+            status: 'in_progress',
+          });
+        }
+      } else if (line.type === 'user' && Array.isArray(line.message.content)) {
+        for (const block of line.message.content) {
+          const result = ToolResult.safeParse(block);
+          if (!result.success) continue;
+          await update({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: result.data.tool_use_id,
+            status: result.data.is_error ? 'failed' : 'completed',
+          });
+        }
+      } else if (line.type === 'result') {
+        usage = {
+          inputTokens: line.usage?.input_tokens ?? 0,
+          outputTokens: line.usage?.output_tokens ?? 0,
+        };
+        if (line.is_error) failure = line.result ?? 'Claude Code reported an error';
+      }
+    }
+    session.running = undefined;
+    if (running.signal.aborted) return { stopReason: 'cancelled' };
+    if (failure) throw RequestError.internalError(undefined, failure);
+    return { stopReason: 'end_turn', _meta: { usage } };
+  });
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+app.connect(
+  ndJsonStream(
+    Writable.toWeb(process.stdout),
+    Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
+  ),
+);

@@ -14,3 +14,5 @@ xcuserdata/
 DerivedData/
 apps/macos/.build/
 apps/macos/build/
+# Agent worktrees (Claude Code)
+.claude/worktrees/

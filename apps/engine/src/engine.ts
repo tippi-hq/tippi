@@ -2,6 +2,7 @@ import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
+import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
 import { type Db, openDatabase } from './db/database.js';
@@ -40,6 +41,8 @@ interface EngineParts {
   chat: ChatStore;
   chatService: ChatService;
   roles: () => Promise<readonly Role[]>;
+  grants: ToolGrants;
+  port: { value: number };
 }
 
 export interface EngineOptions {
@@ -67,7 +70,10 @@ export class Engine {
   readonly chatService: ChatService;
   /** Role templates, read once and cached. */
   readonly roles: () => Promise<readonly Role[]>;
+  /** Tools lent to CLI agents over MCP, per task. */
+  readonly grants: ToolGrants;
   readonly systemJobs = new Map<string, SystemJobHandler>();
+  readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
 
@@ -88,10 +94,14 @@ export class Engine {
     this.chat = parts.chat;
     this.chatService = parts.chatService;
     this.roles = parts.roles;
+    this.grants = parts.grants;
+    this.#port = parts.port;
   }
 
   static async open(config: EngineConfig, options: EngineOptions = {}): Promise<Engine> {
     const clock = options.clock ?? systemClock;
+    // Known once the server listens; tool grants hand CLI agents a URL on it.
+    const port = { value: 0 };
     const install = await loadInstall(config.home);
     const db = await openDatabase(config.database);
     const wake = await createWake(db);
@@ -125,7 +135,20 @@ export class Engine {
     };
     const chat = new ChatStore(db, clock, events);
     const agents = new AgentStore(db, clock, chat, roles);
-    const chatDeps = { db, clock, events, tasks, runner, chat, agents, models, tools: [webFetch] };
+    const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
+    const chatDeps = {
+      db,
+      clock,
+      events,
+      tasks,
+      runner,
+      chat,
+      agents,
+      models,
+      tools: [webFetch],
+      grants,
+      home: config.home,
+    };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
     return new Engine({
@@ -145,7 +168,14 @@ export class Engine {
       chat,
       chatService,
       roles,
+      grants,
+      port,
     });
+  }
+
+  /** The HTTP server calls this once it knows its port. */
+  listeningOn(port: number): void {
+    this.#port.value = port;
   }
 
   get tenantId(): string {

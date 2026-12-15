@@ -136,7 +136,7 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
 
     <template #body>
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-4">
-        <p class="sr-only" aria-live="polite">{{ loading ? 'Loading' : `${shown.length} items` }}</p>
+        <p class="sr-only" aria-live="polite">{{ loading ? 'Loading' : `${shown.length} ${shown.length === 1 ? 'item' : 'items'}` }}</p>
         <p v-if="!loading && shown.length === 0" class="text-muted">
           {{
             view === NEEDS_YOU

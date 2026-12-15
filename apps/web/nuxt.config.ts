@@ -13,7 +13,13 @@ export default defineNuxtConfig({
   telemetry: false,
   modules: ['@nuxt/ui'],
   css: ['~/assets/css/main.css'],
-  app: { head: { title: 'Dotkin' } },
+  app: {
+    head: {
+      title: 'Dotkin',
+      // No icon yet; an empty one stops browsers requesting /favicon.ico.
+      link: [{ rel: 'icon', href: 'data:,' }],
+    },
+  },
   // Everything ships in the build: no font or icon requests leave the machine.
   ui: { fonts: false },
   icon: {

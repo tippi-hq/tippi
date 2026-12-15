@@ -96,7 +96,7 @@ async function create() {
           one up, or write it yourself.
         </p>
         <p class="sr-only" aria-live="polite">
-          {{ loading ? 'Loading' : `${playbooks.length} playbooks` }}
+          {{ loading ? 'Loading' : `${playbooks.length} ${playbooks.length === 1 ? 'playbook' : 'playbooks'}` }}
         </p>
         <p v-if="!loading && playbooks.length === 0" class="text-muted">
           No playbooks yet. Try telling an agent: “Every Monday at 9, summarise last week and email
@@ -113,7 +113,7 @@ async function create() {
                     <UBadge v-if="!playbook.enabled" label="Off" color="neutral" variant="subtle" />
                   </div>
                   <p class="text-sm text-muted">
-                    {{ agentName(playbook.agentId) }} · {{ playbook.steps.length }} steps ·
+                    {{ agentName(playbook.agentId) }} · {{ playbook.steps.length }} {{ playbook.steps.length === 1 ? 'step' : 'steps' }} ·
                     {{ when(playbook) }}
                     <template v-if="playbook.nextRunAt">
                       · Next {{ new Date(playbook.nextRunAt).toLocaleString() }}

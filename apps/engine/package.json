@@ -26,6 +26,7 @@
     "@ai-sdk/openai": "4.0.134",
     "@ai-sdk/openai-compatible": "3.0.105",
     "@dotkin/protocol": "workspace:*",
+    "@huggingface/transformers": "4.3.2",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
 import { ChatStore } from './chat/chat-store.js';
@@ -8,6 +9,8 @@ import { type Db, openDatabase } from './db/database.js';
 import { EngineEvents } from './events.js';
 import { type Install, loadInstall } from './install.js';
 import { log } from './log.js';
+import { type Embedder, localEmbedder } from './memory/embedder.js';
+import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
@@ -18,6 +21,7 @@ import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
 import { type StageHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
+import { memoryTools } from './tools/memory.js';
 import { webFetch } from './tools/web-fetch.js';
 
 /** Handles jobs that are not task steps, such as schedule runs, by `payload.type`. */
@@ -39,6 +43,7 @@ interface EngineParts {
   agents: AgentStore;
   chat: ChatStore;
   chatService: ChatService;
+  memory: MemoryStore;
   roles: () => Promise<readonly Role[]>;
 }
 
@@ -46,6 +51,8 @@ export interface EngineOptions {
   clock?: Clock;
   /** Tests pass an in-memory keychain; the app uses the OS keychain. */
   keychain?: Keychain;
+  /** Tests pass a fake; the app runs a local model, loaded on first use. */
+  embedder?: Embedder;
 }
 
 /** The composition root: wires the plain-TypeScript core. Nest only exposes it over HTTP. */
@@ -65,6 +72,7 @@ export class Engine {
   readonly agents: AgentStore;
   readonly chat: ChatStore;
   readonly chatService: ChatService;
+  readonly memory: MemoryStore;
   /** Role templates, read once and cached. */
   readonly roles: () => Promise<readonly Role[]>;
   readonly systemJobs = new Map<string, SystemJobHandler>();
@@ -87,6 +95,7 @@ export class Engine {
     this.agents = parts.agents;
     this.chat = parts.chat;
     this.chatService = parts.chatService;
+    this.memory = parts.memory;
     this.roles = parts.roles;
   }
 
@@ -125,7 +134,13 @@ export class Engine {
     };
     const chat = new ChatStore(db, clock, events);
     const agents = new AgentStore(db, clock, chat, roles);
-    const chatDeps = { db, clock, events, tasks, runner, chat, agents, models, tools: [webFetch] };
+    const memory = new MemoryStore(
+      db,
+      clock,
+      options.embedder ?? localEmbedder(join(config.home, 'models'), clock),
+    );
+    const tools = [webFetch, ...memoryTools(memory)];
+    const chatDeps = { db, clock, events, tasks, runner, chat, agents, models, tools };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
     return new Engine({
@@ -144,6 +159,7 @@ export class Engine {
       agents,
       chat,
       chatService,
+      memory,
       roles,
     });
   }
@@ -173,6 +189,7 @@ export class Engine {
   async stop(): Promise<void> {
     await this.scheduler.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
+    await this.memory.close();
     await this.#wake.close();
     await this.db.close();
   }

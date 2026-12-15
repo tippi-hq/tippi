@@ -6,6 +6,7 @@ import { ChatController } from './chat.controller.js';
 import { DomainErrorsFilter } from './domain-errors.filter.js';
 import { ENGINE } from './engine.token.js';
 import { HealthController } from './health.controller.js';
+import { MemoryController } from './memory.controller.js';
 import { ModelsController } from './models.controller.js';
 import { TasksController } from './tasks.controller.js';
 
@@ -22,6 +23,7 @@ export function appModule(engine: Engine): DynamicModule {
       AgentsController,
       ModelsController,
       ChatController,
+      MemoryController,
     ],
     providers: [
       { provide: ENGINE, useValue: engine },

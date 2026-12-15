@@ -26,6 +26,19 @@ describe('DotkinClient', () => {
     await expect(client.health()).rejects.toThrow();
   });
 
+  it('searches memories with an encoded query', async () => {
+    let seen = '';
+    const client = new DotkinClient({
+      baseUrl: 'http://x',
+      fetch: async (url) => {
+        seen = String(url);
+        return new Response('[]');
+      },
+    });
+    expect(await client.memories.list({ q: 'early calls & more' })).toEqual([]);
+    expect(seen).toBe('http://x/v1/memories?q=early+calls+%26+more');
+  });
+
   it('surfaces engine errors with their status', async () => {
     const client = new DotkinClient({
       baseUrl: 'http://x',

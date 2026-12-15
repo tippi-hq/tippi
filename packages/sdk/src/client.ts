@@ -7,9 +7,11 @@ import {
   Health,
   type HireAgent,
   JournalEntry,
+  Memory,
   Message,
   ModelAlias,
   ModelSource,
+  type NewMemory,
   type NewSession,
   RoleSummary,
   type SendMessage,
@@ -17,6 +19,7 @@ import {
   Task,
   type TaskState,
   type UpdateAgent,
+  type UpdateMemory,
 } from '@dotkin/protocol';
 import { z } from 'zod';
 
@@ -111,6 +114,16 @@ export class DotkinClient {
   messages = {
     stop: (id: string) => this.#request(NoContent, 'POST', `/v1/messages/${id}/stop`),
     retry: (id: string) => this.#request(Message, 'POST', `/v1/messages/${id}/retry`),
+  };
+
+  memories = {
+    /** Newest first, or best match first with `q`. With `agentId`: its own plus shared ones. */
+    list: (filter: { agentId?: string; q?: string; limit?: number } = {}) =>
+      this.#request(z.array(Memory), 'GET', `/v1/memories${query(filter)}`),
+    add: (input: NewMemory) => this.#request(Memory, 'POST', '/v1/memories', input),
+    update: (id: string, change: UpdateMemory) =>
+      this.#request(Memory, 'PATCH', `/v1/memories/${id}`, change),
+    delete: (id: string) => this.#request(NoContent, 'DELETE', `/v1/memories/${id}`),
   };
 
   async #request<T extends z.ZodType>(

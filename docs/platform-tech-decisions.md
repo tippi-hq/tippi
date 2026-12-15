@@ -36,7 +36,7 @@
 
 ## Engine
 
-- Node LTS, shipped as a single binary on the desktop.
+- Node LTS. On the desktop the app bundle carries its own Node runtime and the deployed engine, so users install nothing (decided 2026-12-15, replacing "a single binary"). Node's single-executable apps don't fit an ESM engine that loads modules lazily and a native SQLite extension. The app signs ad hoc for local builds, and with the BitQit Developer ID, hardened runtime and notarization for releases.
 - Ready in under 1 s locally, under 2 s on a server. NestJS boot time is measured in CI against this.
 - Strict TypeScript, schema validation at boundaries, few pinned dependencies.
 - **API layer:** NestJS handles transport and wiring only. The task loop, journal, queue, sandbox, memory and policies are plain TypeScript with no Nest imports. Validation uses Zod schemas from the shared protocol package.

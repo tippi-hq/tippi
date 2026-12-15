@@ -4,6 +4,18 @@ import { Engine } from './engine.js';
 import { log } from './log.js';
 import { createServer } from './server/server.js';
 
+const PARENT_CHECK_MS = 2000;
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means it exists but belongs to someone else; only ESRCH means it is gone.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
 /** Pick a free loopback port when none is configured. */
 async function freePort(host: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -47,6 +59,14 @@ async function main(): Promise<void> {
     });
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
+  const { parentPid } = config;
+  if (parentPid) {
+    const watch = setInterval(() => {
+      if (isRunning(parentPid)) return;
+      clearInterval(watch);
+      onSignal('parent-exit');
+    }, PARENT_CHECK_MS);
+  }
 }
 
 main().catch((error: unknown) => {

@@ -12,3 +12,5 @@ coverage/
 .DS_Store
 xcuserdata/
 DerivedData/
+apps/macos/.build/
+apps/macos/build/

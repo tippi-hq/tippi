@@ -36,6 +36,16 @@ DOTKIN_PORT=4100 DOTKIN_TOKEN=<any 32+ characters> pnpm --filter @dotkin/engine 
 DOTKIN_TOKEN=<the same token> pnpm --filter @dotkin/web dev
 ```
 
+Build the Mac app (Xcode 27 or later):
+
+```sh
+apps/macos/scripts/bundle.sh          # ad hoc signed, for this Mac
+DOTKIN_SIGN_IDENTITY="Developer ID Application: BitQit Private Limited (2YQW256Z8K)" \
+  apps/macos/scripts/bundle.sh        # release signing
+```
+
+The app is written to `apps/macos/build/Dotkin.app`. Engine logs go to `~/Library/Logs/Dotkin`.
+
 ## License
 
 Apache-2.0

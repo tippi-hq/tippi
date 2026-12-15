@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import type { Engine } from '../engine.js';
+import { log } from '../log.js';
 import { decide, type RequestFacts } from './auth.js';
 
 export const EVENTS_PATH = '/v1/events';
@@ -39,6 +40,9 @@ export function attachEventsSocket(server: Server, engine: Engine, port: number)
         : { kind: 'deny' as const, status: 404, reason: 'path' };
     if (decision.kind !== 'allow') {
       const status = decision.kind === 'deny' ? decision.status : 400;
+      log.warn('events.rejected', {
+        reason: decision.kind === 'deny' ? decision.reason : 'bootstrap',
+      });
       socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\n\r\n`);
       return;
     }

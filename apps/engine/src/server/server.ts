@@ -16,7 +16,8 @@ const UI_POLICY = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
-  "connect-src 'self'",
+  // WebKit (the Mac and iOS shells) does not count ws: as 'self', so loopback sockets are named.
+  "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'self'",

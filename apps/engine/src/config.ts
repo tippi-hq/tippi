@@ -12,6 +12,7 @@ const Env = z.object({
   DOTKIN_TOKEN: z.string().min(32).optional(),
   DOTKIN_WEB_DIR: z.string().min(1).optional(),
   DOTKIN_ROLES_DIR: z.string().min(1).optional(),
+  DOTKIN_PARENT_PID: z.coerce.number().int().positive().optional(),
 });
 
 export interface EngineConfig {
@@ -26,6 +27,8 @@ export interface EngineConfig {
   webDir: string;
   /** Role templates (`<id>/role.md`). Defaults to the repo's `roles/`; the app bundle sets it. */
   rolesDir: string;
+  /** The app that started the engine. The engine stops when it is gone, even after a crash. */
+  parentPid: number | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
@@ -44,5 +47,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
     webDir:
       vars.DOTKIN_WEB_DIR ?? fileURLToPath(new URL('../../web/.output/public', import.meta.url)),
     rolesDir: vars.DOTKIN_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
+    parentPid: vars.DOTKIN_PARENT_PID,
   };
 }

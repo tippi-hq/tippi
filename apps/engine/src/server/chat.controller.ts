@@ -1,4 +1,12 @@
-import { Id, type Message, NewSession, SendMessage, type Session } from '@dotkin/protocol';
+import {
+  type Approval,
+  DecideApproval,
+  Id,
+  type Message,
+  NewSession,
+  SendMessage,
+  type Session,
+} from '@dotkin/protocol';
 import {
   Body,
   Controller,
@@ -18,7 +26,7 @@ import { parseInput } from './validation.js';
 
 const ListSessions = z.object({ agentId: Id.optional() });
 
-/** Sessions and messages (CHAT-1, CHAT-2). Replies stream over `/v1/events`. */
+/** Sessions, messages and approvals (CHAT-1, CHAT-2, SAFE-2). Replies stream over `/v1/events`. */
 @Controller('v1')
 export class ChatController {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}
@@ -72,5 +80,20 @@ export class ChatController {
   @Post('messages/:id/retry')
   retry(@Param('id') id: string): Promise<Message> {
     return this.engine.chatService.retry(this.engine.tenantId, parseInput(Id, id));
+  }
+
+  @Get('sessions/:id/approvals')
+  approvals(@Param('id') id: string): Promise<Approval[]> {
+    return this.engine.approvals.ofSession(this.engine.tenantId, parseInput(Id, id));
+  }
+
+  @Post('approvals/:id/decide')
+  @HttpCode(200)
+  decide(@Param('id') id: string, @Body() body: unknown): Promise<Approval> {
+    return this.engine.approvals.decide(
+      this.engine.tenantId,
+      parseInput(Id, id),
+      parseInput(DecideApproval, body),
+    );
   }
 }

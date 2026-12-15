@@ -11,14 +11,6 @@ model:
 access:
   connectors: [github]
   tools: [memory, files, shell, browser, coding]
-authority:
-  git.commit: do-then-tell
-  git.push: draft
-  pr.create: draft
-  issue.comment: draft
-budget:
-  tokens: 2000000
-  costMicros: 10000000
 greeting: >-
   Hi! I'm your coding agent. Point me at a repository and an issue, or describe what you want
   built, and I'll come back with a plan before I write any code.

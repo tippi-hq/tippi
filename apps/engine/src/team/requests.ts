@@ -1,13 +1,13 @@
-import type { Agent, InboxItem } from '@dotkin/protocol';
+import type { Agent } from '@dotkin/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
 import { instructionsFor } from '../chat/prompt.js';
-import { type Tx, transaction } from '../db/transaction.js';
-import { narrowScope } from '../tasks/limits.js';
+import { releaseApproved } from '../tasks/release-gate.js';
 import type { StageHandlers } from '../tasks/runner.js';
-import { EscalationError, recordedStep, type StageContext } from '../tasks/stage-context.js';
+import { recordedStep, type StageContext } from '../tasks/stage-context.js';
 import { isFinal, type StoredTask, type TaskStore } from '../tasks/task-store.js';
+import { toolContextOf } from '../tools/run-tool.js';
 
 export const REQUEST_TASK = 'agent.request';
 
@@ -15,8 +15,6 @@ export const RequestInput = z.object({
   mode: z.enum(['ask', 'assign']),
   text: z.string(),
   fromAgentId: z.string(),
-  /** The user sided with the asker in a conflict: no second refusal. */
-  forced: z.boolean(),
 });
 export type RequestInput = z.infer<typeof RequestInput>;
 
@@ -27,7 +25,7 @@ const Decision = z.object({
 type Decision = z.infer<typeof Decision>;
 
 const RequestResult = z.object({
-  decision: z.enum(['accepted', 'declined', 'negotiate']),
+  decision: z.enum(['accepted', 'declined', 'negotiate', 'escalated']),
   text: z.string(),
 });
 
@@ -73,17 +71,14 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
       if (receiver?.status !== 'active' || !requester) {
         return { kind: 'fail', reason: 'One of the agents is no longer working' };
       }
-      const decision: Decision = input.forced
-        ? { decision: 'accept', reason: 'The user asked for it' }
-        : parseDecision(
-            await runAgent(deps, context, receiver, {
-              instructions: instructionsFor(receiver, deps.clock.now()),
-              messages: [{ role: 'user', content: decisionBrief(requester, input) }],
-              withTools: false,
-            }),
-          );
+      const decision = parseDecision(
+        await runAgent(deps, context, receiver, {
+          instructions: instructionsFor(receiver, deps.clock.now()),
+          messages: [{ role: 'user', content: decisionBrief(requester, input) }],
+          withTools: false,
+        }),
+      );
       await context.step('decision', Decision, async () => decision);
-      if (decision.decision === 'escalate') throw new EscalationError(decision.reason);
       return { kind: 'advance', note: `${decision.decision}: ${decision.reason.slice(0, 200)}` };
     },
     work: async (context) => {
@@ -100,7 +95,6 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
             content: `${requester.name}, a teammate, ${input.mode === 'ask' ? 'asks' : 'needs this done'}:\n<request>\n${input.text}\n</request>\n${input.mode === 'ask' ? 'Answer it.' : 'Do it, then say what you did.'}`,
           },
         ],
-        requester,
       });
       await context.step('answer', z.string(), async () => answer);
       return { kind: 'advance', note: 'Done' };
@@ -108,80 +102,32 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
     check: async () => ({ kind: 'advance', note: 'Delivered as is' }),
     release: async (context) => {
       const decision = recordedStep(context.journal, 'frame', 'decision', Decision);
-      if (decision?.decision === 'accept') {
-        const answer = recordedStep(context.journal, 'work', 'answer', z.string()) ?? '';
-        return { kind: 'done', result: { decision: 'accepted', text: answer }, note: 'Answered' };
+      if (decision?.decision !== 'accept') {
+        const outcome = !decision
+          ? 'declined'
+          : { decline: 'declined', negotiate: 'negotiate', escalate: 'escalated' }[
+              decision.decision
+            ];
+        return {
+          kind: 'done',
+          result: { decision: outcome, text: decision?.reason ?? '' },
+          note: 'Did not take it on',
+        };
       }
-      const declined = decision?.decision === 'decline';
-      await raiseConflict(deps, context, declined, decision?.reason ?? '');
-      return {
-        kind: 'done',
-        result: { decision: declined ? 'declined' : 'negotiate', text: decision?.reason ?? '' },
-        note: declined ? 'Declined' : 'Made a counter-proposal',
-      };
+      // Actions the receiver wanted to take wait for the user in the asker's chat.
+      const tools = await deps.tools(context.task);
+      const approvals = await releaseApproved(deps, context, tools, toolContextOf(context));
+      if ('waitFor' in approvals) {
+        return {
+          kind: 'wait',
+          reason: { kind: 'approval', approvalId: approvals.waitFor },
+          note: 'Waiting for your approval',
+        };
+      }
+      const answer = recordedStep(context.journal, 'work', 'answer', z.string()) ?? '';
+      const text = [answer, ...approvals.outcomes].join('\n\n');
+      return { kind: 'done', result: { decision: 'accepted', text }, note: 'Answered' };
     },
-  };
-}
-
-/** Disagreements go to the user with both positions side by side (MA-5). */
-async function raiseConflict(
-  deps: RequestDeps,
-  context: StageContext,
-  declined: boolean,
-  reason: string,
-) {
-  const { task } = context;
-  const { input, receiver, requester } = await parties(deps, context);
-  if (!receiver || !requester) return;
-  await context.effect({
-    key: 'conflict',
-    kind: 'inbox.add',
-    intent: { request: task.id },
-    schema: z.object({ id: z.string() }),
-    perform: () =>
-      transaction(deps.db, (tx) =>
-        deps.inbox.add(tx, {
-          tenantId: task.tenantId,
-          agentId: requester.id,
-          taskId: task.id,
-          kind: 'conflict',
-          title: `${receiver.name} ${declined ? 'declined' : 'pushed back on'} ${requester.name}'s request`,
-          body: `**${requester.name} ${input.mode === 'ask' ? 'asked' : 'assigned'}:**\n${input.text}\n\n**${receiver.name} ${declined ? 'declined' : 'suggests instead'}:**\n${reason}`,
-          why: `Your agents disagree. Approve to have ${receiver.name} do it as asked, or reject to leave it.`,
-          ref: task.id,
-        }),
-      ),
-  });
-}
-
-/** Siding with the asker re-runs the request with no second refusal, within both agents' scope. */
-export function onConflictDecided(deps: RequestDeps) {
-  return async (tx: Tx, tenantId: string, item: InboxItem): Promise<void> => {
-    if (item.status !== 'approved' || !item.ref) return;
-    const original = await deps.tasks.get(tenantId, item.ref, tx);
-    if (!original?.agentId) return;
-    const input = RequestInput.parse(original.input);
-    const [receiver, requester] = await Promise.all([
-      deps.agents.get(tenantId, original.agentId, tx),
-      deps.agents.get(tenantId, input.fromAgentId, tx),
-    ]);
-    if (!receiver || !requester) return;
-    await deps.tasks.create(tx, {
-      tenantId,
-      kind: REQUEST_TASK,
-      input: { ...input, forced: true },
-      goal: original.goal,
-      doneWhen: original.doneWhen,
-      trigger: { kind: 'user', ref: original.id },
-      owner: 'user',
-      scope: narrowScope(original.scope, {
-        tools: requester.access.tools,
-        connectors: requester.access.connectors,
-      }),
-      budget: original.budget,
-      agentId: receiver.id,
-      workspaceId: receiver.workspaceId,
-    });
   };
 }
 
@@ -209,9 +155,12 @@ export async function requestOutcomes(
     } else if (result.data.decision === 'accepted') {
       outcomes.push(`${name}: ${result.data.text}`);
     } else {
-      outcomes.push(
-        `${name} ${result.data.decision === 'declined' ? 'declined' : 'suggests instead'}: ${result.data.text}`,
-      );
+      const verb = {
+        declined: 'declined',
+        negotiate: 'suggests instead',
+        escalated: 'needs you to decide',
+      };
+      outcomes.push(`${name} ${verb[result.data.decision]}: ${result.data.text}`);
     }
   }
   return { outcomes };

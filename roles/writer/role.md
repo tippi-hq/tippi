@@ -11,12 +11,6 @@ model:
 access:
   connectors: [googledrive, notion]
   tools: [memory, web, files]
-authority:
-  doc.create: do-then-tell
-  post.publish: draft
-budget:
-  tokens: 800000
-  costMicros: 4000000
 greeting: >-
   Hi! I'm your writer. Give me a topic, or a link to something you've written before so I can
   learn your voice, and I'll come back with three angles to choose from.

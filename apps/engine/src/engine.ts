@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
+import { Approvals } from './chat/approvals.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
@@ -9,7 +10,6 @@ import type { EngineConfig } from './config.js';
 import { Connectors } from './connectors/connectors.js';
 import { type Db, openDatabase } from './db/database.js';
 import { EngineEvents } from './events.js';
-import { InboxStore } from './inbox/inbox-store.js';
 import { type Install, loadInstall } from './install.js';
 import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
@@ -25,7 +25,7 @@ import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
 import { type StageHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
-import { onConflictDecided, REQUEST_TASK, requestHandlers } from './team/requests.js';
+import { REQUEST_TASK, requestHandlers } from './team/requests.js';
 import { teamTools } from './team/tools.js';
 import { toolCatalog } from './tools/catalog.js';
 import { codingTool } from './tools/coding.js';
@@ -55,7 +55,7 @@ interface EngineParts {
   grants: ToolGrants;
   port: { value: number };
   files: WorkspaceFiles;
-  inbox: InboxStore;
+  approvals: Approvals;
   sandbox: SandboxManager;
   connectors: Connectors;
 }
@@ -85,7 +85,7 @@ export class Engine {
   readonly chat: ChatStore;
   readonly chatService: ChatService;
   readonly memory: MemoryStore;
-  readonly inbox: InboxStore;
+  readonly approvals: Approvals;
   /** Role templates, read once and cached. */
   readonly roles: () => Promise<readonly Role[]>;
   /** Tools lent to CLI agents over MCP, per task. */
@@ -120,7 +120,7 @@ export class Engine {
     this.grants = parts.grants;
     this.files = parts.files;
     this.sandbox = parts.sandbox;
-    this.inbox = parts.inbox;
+    this.approvals = parts.approvals;
     this.connectors = parts.connectors;
     this.#port = parts.port;
   }
@@ -136,7 +136,7 @@ export class Engine {
     const tasks = new TaskStore(db, queue, clock);
     const events = new EngineEvents();
     const handlers = new Map<string, StageHandlers>();
-    const inbox = new InboxStore(db, clock, events, tasks);
+    const approvals = new Approvals(db, clock, events, tasks);
     const runner = new TaskRunner({
       db,
       clock,
@@ -146,7 +146,7 @@ export class Engine {
       waitChecks: {
         approval: async (tx, task, reason) =>
           reason.kind === 'approval' &&
-          (await inbox.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
+          (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
       },
     });
     const vault = new Vault(
@@ -205,13 +205,12 @@ export class Engine {
       tools,
       files,
       grants,
-      inbox,
+      approvals,
       home: config.home,
     };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
     handlers.set(REQUEST_TASK, requestHandlers(chatDeps));
-    inbox.reactions.conflict = onConflictDecided(chatDeps);
     return new Engine({
       config,
       install,
@@ -228,7 +227,7 @@ export class Engine {
       chat,
       chatService,
       memory,
-      inbox,
+      approvals,
       roles,
       grants,
       port,

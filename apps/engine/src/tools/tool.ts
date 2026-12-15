@@ -18,7 +18,7 @@ export interface ToolContext {
   spawn?: StageContext['spawnChild'];
 }
 
-/** Tools every agent has: they reach only its own goals, the user's inbox and its team. */
+/** Tools every agent has: they reach only its team. */
 export const SELF_GROUP = 'self';
 
 /**

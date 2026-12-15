@@ -1,12 +1,12 @@
 import { type ArgumentsHost, Catch, HttpException } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { HireError } from '../agents/agent-store.js';
+import { ApprovalError } from '../chat/approvals.js';
 import { ChatError } from '../chat/chat-task.js';
 import { CliMissingError } from '../cli-agents/cli-agents.js';
 import { ComposioError } from '../connectors/composio.js';
 import { ConnectorError } from '../connectors/connectors.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
-import { InboxError } from '../inbox/inbox-store.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { UnknownAliasError } from '../models/model-store.js';
 import { SandboxError } from '../sandbox/provider.js';
@@ -26,7 +26,7 @@ export class DomainErrorsFilter extends BaseExceptionFilter {
 }
 
 function statusFor(error: unknown): number | undefined {
-  if (error instanceof InboxError) return error.code === 'not-found' ? 404 : 409;
+  if (error instanceof ApprovalError) return error.code === 'not-found' ? 404 : 409;
   if (error instanceof ChatError) return error.code === 'not-found' ? 404 : 409;
   if (error instanceof HireError || error instanceof UnknownAliasError) return 400;
   if (error instanceof SourceAuthError || error instanceof CliMissingError) return 400;

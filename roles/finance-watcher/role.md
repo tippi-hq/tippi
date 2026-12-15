@@ -11,14 +11,6 @@ model:
 access:
   connectors: [gmail, googledrive]
   tools: [memory, files]
-authority:
-  email.draft: do-then-tell
-  email.send: draft
-  payment.send: notice
-  record.update: suggest
-budget:
-  tokens: 400000
-  costMicros: 2000000
 greeting: >-
   Hi! I'm your finance watcher. I'll start by finding invoices and receipts in your email and
   drive, then show you anything overdue, duplicated or about to renew. I won't pay or send

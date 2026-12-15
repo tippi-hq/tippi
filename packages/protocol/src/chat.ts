@@ -57,5 +57,28 @@ export const SendMessage = z.object({
 });
 export type SendMessage = z.infer<typeof SendMessage>;
 
+/** Something an agent wants to do outside Dotkin, waiting in the chat for the user (SAFE-2). */
+export const Approval = z.object({
+  id: Id,
+  sessionId: Id,
+  taskId: Id,
+  agentId: Id,
+  action: z.object({
+    tool: z.string(),
+    /** e.g. `email.send` */
+    actionType: z.string(),
+    /** One line a person can read, e.g. "Send an email to sam@example.com". */
+    label: z.string(),
+    input: z.record(z.string(), z.unknown()),
+  }),
+  status: z.enum(['pending', 'approved', 'declined', 'done']),
+  createdAt: Timestamp,
+  decidedAt: Timestamp.nullable(),
+});
+export type Approval = z.infer<typeof Approval>;
+
+export const DecideApproval = z.object({ decision: z.enum(['approve', 'decline']) });
+export type DecideApproval = z.infer<typeof DecideApproval>;
+
 export const NewSession = z.object({ agentId: Id, title: z.string().max(200).optional() });
 export type NewSession = z.infer<typeof NewSession>;

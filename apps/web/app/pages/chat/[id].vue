@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Agent, Attachment, Message, ServerEvent, Session } from '@dotkin/protocol';
+import type { Agent, Approval, Attachment, Message, ServerEvent, Session } from '@dotkin/protocol';
 
 const route = useRoute();
 const sessionId = computed(() => String(route.params.id));
@@ -10,6 +10,7 @@ const connected = useEngineConnected();
 const session = ref<Session>();
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
+const approvals = ref<Approval[]>([]);
 const prompt = ref('');
 const sending = ref(false);
 /** Files picked for the next message; uploaded when it is sent (CHAT-3). */
@@ -20,22 +21,33 @@ const paneOpen = ref(false);
 const streamingReply = computed(() =>
   messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
 );
+/** Messages and approval requests, in the order they happened. */
+const timeline = computed(() =>
+  [
+    ...messages.value.map((message) => ({ kind: 'message' as const, id: message.id, at: message.createdAt, message })),
+    ...approvals.value.map((approval) => ({ kind: 'approval' as const, id: approval.id, at: approval.createdAt, approval })),
+  ].sort((a, b) => a.at - b.at),
+);
 const status = computed(() => {
   if (sending.value) return 'submitted';
   return streamingReply.value ? 'streaming' : 'ready';
 });
 
 async function load() {
-  messages.value = await dotkin.sessions.messages(sessionId.value);
+  [messages.value, approvals.value] = await Promise.all([
+    dotkin.sessions.messages(sessionId.value),
+    dotkin.approvals.list(sessionId.value),
+  ]);
   session.value ??= (await dotkin.sessions.list()).find((each) => each.id === sessionId.value);
   if (session.value && !agent.value) agent.value = await dotkin.agents.get(session.value.agentId);
 }
 
-function upsert(message: Message) {
-  const index = messages.value.findIndex((each) => each.id === message.id);
-  if (index === -1) messages.value.push(message);
-  else messages.value[index] = message;
+function upsertIn<T extends { id: string }>(list: T[], item: T) {
+  const index = list.findIndex((each) => each.id === item.id);
+  if (index === -1) list.push(item);
+  else list[index] = item;
 }
+const upsert = (message: Message) => upsertIn(messages.value, message);
 
 const FINAL_STATES = ['done', 'failed', 'expired', 'discarded'];
 
@@ -53,6 +65,10 @@ function onEvent(event: ServerEvent) {
     FINAL_STATES.includes(event.task.state)
   ) {
     load();
+    return;
+  }
+  if (event.type === 'approval' && event.approval.sessionId === sessionId.value) {
+    upsertIn(approvals.value, event.approval);
     return;
   }
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
@@ -98,6 +114,10 @@ async function send() {
   sending.value = false;
 }
 
+function decide(approval: Approval, decision: 'approve' | 'decline') {
+  return act(async () => upsertIn(approvals.value, await dotkin.approvals.decide(approval.id, { decision })));
+}
+
 function stop() {
   const reply = streamingReply.value;
   if (reply) return act(() => dotkin.messages.stop(reply.id));
@@ -135,12 +155,6 @@ onMounted(load);
     <template #header>
       <UDashboardNavbar :title="agent?.name ?? 'Chat'">
         <template #right>
-          <UBadge
-            v-if="agent?.shadowUntil && agent.shadowUntil > Date.now()"
-            color="info"
-            variant="subtle"
-            label="Shadow week"
-          />
           <UButton
             icon="i-lucide-panel-right"
             color="neutral"
@@ -164,44 +178,46 @@ onMounted(load);
     <template #body>
       <div class="flex h-full flex-col">
         <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
-          <UChatMessage
-            v-for="message in messages"
-            :id="message.id"
-            :key="message.id"
-            :role="message.author === 'user' ? 'user' : 'assistant'"
-            :side="message.author === 'user' ? 'right' : 'left'"
-            :variant="message.author === 'user' ? 'soft' : 'naked'"
-            :parts="[]"
-            :actions="actions(message)"
-          >
-            <template #content>
-              <div class="flex flex-col gap-2">
-                <UChatTool
-                  v-for="part in message.parts"
-                  :key="part.callId"
-                  :text="part.label"
-                  icon="i-lucide-wrench"
-                  :loading="part.state === 'running'"
-                  :error="part.state === 'failed'"
-                  disabled
-                />
-                <p v-if="message.content" class="whitespace-pre-wrap">{{ message.content }}</p>
-                <MessageAttachments
-                  v-if="session"
-                  :workspace-id="session.workspaceId"
-                  :attachments="message.attachments"
-                />
-                <UChatShimmer
-                  v-else-if="message.status === 'streaming' && message.parts.length === 0"
-                  text="Thinking…"
-                />
-                <p v-if="message.status === 'stopped'" class="text-sm text-muted">Stopped.</p>
-                <p v-if="message.status === 'failed'" class="text-sm text-error">
-                  This reply failed. Retry, or open the task for details.
-                </p>
-              </div>
-            </template>
-          </UChatMessage>
+          <template v-for="entry in timeline" :key="entry.id">
+            <UChatMessage
+              v-if="entry.kind === 'message'"
+              :id="entry.message.id"
+              :role="entry.message.author === 'user' ? 'user' : 'assistant'"
+              :side="entry.message.author === 'user' ? 'right' : 'left'"
+              :variant="entry.message.author === 'user' ? 'soft' : 'naked'"
+              :parts="[]"
+              :actions="actions(entry.message)"
+            >
+              <template #content>
+                <div class="flex flex-col gap-2">
+                  <UChatTool
+                    v-for="part in entry.message.parts"
+                    :key="part.callId"
+                    :text="part.label"
+                    icon="i-lucide-wrench"
+                    :loading="part.state === 'running'"
+                    :error="part.state === 'failed'"
+                    disabled
+                  />
+                  <p v-if="entry.message.content" class="whitespace-pre-wrap">{{ entry.message.content }}</p>
+                  <MessageAttachments
+                    v-if="session"
+                    :workspace-id="session.workspaceId"
+                    :attachments="entry.message.attachments"
+                  />
+                  <UChatShimmer
+                    v-else-if="entry.message.status === 'streaming' && entry.message.parts.length === 0"
+                    text="Thinking…"
+                  />
+                  <p v-if="entry.message.status === 'stopped'" class="text-sm text-muted">Stopped.</p>
+                  <p v-if="entry.message.status === 'failed'" class="text-sm text-error">
+                    This reply failed. Retry, or open the task for details.
+                  </p>
+                </div>
+              </template>
+            </UChatMessage>
+            <ApprovalCard v-else :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+          </template>
         </div>
 
         <div class="mx-auto w-full max-w-3xl px-4 pb-4">

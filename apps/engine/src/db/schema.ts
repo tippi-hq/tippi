@@ -20,7 +20,7 @@ export interface Database {
   model_aliases: ModelAliasRow;
   usage_records: UsageRecordRow;
   artifact_versions: ArtifactVersionRow;
-  inbox_items: InboxItemRow;
+  approvals: ApprovalRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
   announcements: AnnouncementRow;
@@ -58,19 +58,11 @@ export interface AgentRow {
   job_description: string;
   /** JSON: connectors and tools the agent may use. */
   access: string;
-  /** JSON: proactivity ladder level per action type. */
-  authority: string;
   manager: string;
-  /** JSON budget applied to each of the agent's root tasks. */
-  budget: string;
-  /** JSON cap per calendar month across all the agent's tasks. */
-  monthly_limit: string;
   /** Model alias, never a provider model ID. */
   model: string;
   fallback_model: string | null;
   status: string;
-  /** End of shadow mode (PRO-2): until then nothing external executes. */
-  shadow_until: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -264,26 +256,17 @@ export interface RateBucketRow {
   updated_at: number;
 }
 
-export interface InboxItemRow {
+export interface ApprovalRow {
   id: string;
   tenant_id: string;
-  agent_id: string | null;
-  task_id: string | null;
-  kind: string;
-  title: string;
-  body: string;
-  why: string;
-  /** JSON array of evidence. */
-  evidence: string;
-  /** JSON proposed action, for approvals. */
-  action: string | null;
+  session_id: string;
+  task_id: string;
+  agent_id: string;
   /** Identifies the action within its task, so a replayed turn asks only once. */
-  action_key: string | null;
-  /** What the item is about: a proposed goal's ID, or a finding's dedupe key. */
-  ref: string | null;
+  action_key: string;
+  /** JSON: tool, action type, label and input. */
+  action: string;
   status: string;
-  urgent: number;
-  note: string | null;
   created_at: number;
   decided_at: number | null;
 }

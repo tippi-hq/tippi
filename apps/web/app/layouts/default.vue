@@ -16,30 +16,12 @@ const agentItems = computed<NavigationMenuItem[]>(() =>
   })),
 );
 
-const pending = ref(0);
 const appItems = computed<NavigationMenuItem[]>(() => [
-  {
-    label: 'Inbox',
-    icon: 'i-lucide-inbox',
-    to: '/inbox',
-    badge: pending.value > 0 ? String(pending.value) : undefined,
-  },
   { label: 'Tasks', icon: 'i-lucide-list-checks', to: '/tasks' },
   { label: 'Memory', icon: 'i-lucide-brain', to: '/memory' },
   { label: 'Connectors', icon: 'i-lucide-plug', to: '/connectors' },
   { label: 'Models', icon: 'i-lucide-cpu', to: '/setup' },
 ]);
-
-async function countPending() {
-  try {
-    pending.value = (await dotkin.inbox.list({ status: 'pending' })).length;
-  } catch (error) {
-    toast.add({ title: 'Could not read the inbox', description: errorMessage(error), color: 'error' });
-  }
-}
-useEngineEvents((event) => {
-  if (event.type === 'inbox') void countPending();
-});
 
 async function togglePauseAll(paused: boolean) {
   try {
@@ -53,7 +35,6 @@ async function togglePauseAll(paused: boolean) {
 onMounted(async () => {
   await refresh();
   pausedAll.value = (await dotkin.agents.paused()).paused;
-  await countPending();
 });
 </script>
 

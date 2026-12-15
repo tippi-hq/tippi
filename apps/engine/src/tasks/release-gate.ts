@@ -1,16 +1,15 @@
 import { createHash } from 'node:crypto';
-import { type Agent, LadderLevel } from '@dotkin/protocol';
 import { z } from 'zod';
+import type { Approvals } from '../chat/approvals.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
-import type { InboxStore } from '../inbox/inbox-store.js';
 import type { ToolOutput } from '../tools/run-tool.js';
 import type { EngineTool, ToolContext } from '../tools/tool.js';
 import type { StageContext } from './stage-context.js';
 
 export interface ReleaseDeps {
   db: Db;
-  inbox: InboxStore;
+  approvals: Approvals;
 }
 
 /** Decides what happens to one external action, before anything leaves the building. */
@@ -21,20 +20,6 @@ export type ReleaseFn = (
   context: ToolContext,
 ) => Promise<ToolOutput>;
 
-/** Where an action type sits on the agent's ladder (PRO-5). Unlisted types need approval. */
-export function ladderLevel(agent: Agent, actionType: string): LadderLevel {
-  return agent.authority[actionType] ?? 'draft';
-}
-
-/** The less autonomous of two ladder levels. */
-export function lowerLevel(a: LadderLevel, b: LadderLevel): LadderLevel {
-  return LadderLevel.options.indexOf(a) <= LadderLevel.options.indexOf(b) ? a : b;
-}
-
-export function inShadowWeek(agent: Agent, now: number): boolean {
-  return agent.shadowUntil !== null && agent.shadowUntil > now;
-}
-
 /** Same tool and input in the same task: the same action, asked about once. */
 export function actionKey(tool: string, input: unknown): string {
   return createHash('sha256')
@@ -44,88 +29,38 @@ export function actionKey(tool: string, input: unknown): string {
 }
 
 /**
- * The release gate (SAFE-2, PRO-2, PRO-5). Internal work runs freely; anything with an external
- * effect is checked against the shadow week and the agent's ladder for its action type:
- * notice/suggest never act, draft asks for approval (carried out in Release once approved),
- * do-then-tell acts and reports, do-quietly acts. Acting goes through `effect`, so a crash never
- * repeats it.
+ * The release gate (SAFE-2). Internal work runs freely; anything with an external effect is asked
+ * about in the chat, and carried out in Release once the user approves.
  */
-export function releaseGate(
-  deps: ReleaseDeps,
-  stage: StageContext,
-  agent: Agent,
-  now: () => number,
-  /** For delegated work: the agent that asked. Its ladder and shadow week cap this one's (MA-4). */
-  requester?: Agent,
-): ReleaseFn {
+export function releaseGate(deps: ReleaseDeps, stage: StageContext, agentId: string): ReleaseFn {
   const { task } = stage;
-  return async (tool, input, label, context) => {
-    const actionType = tool.external?.actionType ?? tool.name;
+  return async (tool, input, label) => {
+    if (!task.sessionId) {
+      return note('Nobody is here to approve that. Describe what you would do instead.');
+    }
     const key = actionKey(tool.name, input);
-    const action = { tool: tool.name, actionType, label, input };
-    const base = { tenantId: task.tenantId, agentId: agent.id, taskId: task.id };
-
-    if (inShadowWeek(agent, now()) || (requester && inShadowWeek(requester, now()))) {
+    const existing = await deps.approvals.forAction(task.tenantId, task.id, key);
+    if (!existing) {
+      const sessionId = task.sessionId;
       await transaction(deps.db, (tx) =>
-        deps.inbox.add(tx, {
-          ...base,
-          kind: 'shadow',
-          title: `Would have: ${label}`,
-          why: 'Shadow week: the agent reports what it would do, and nothing runs.',
-          action,
-          status: 'done',
-        }),
-      );
-      return note('Shadow week: nothing was done. Tell the user what you would have done and why.');
-    }
-
-    const level = requester
-      ? lowerLevel(ladderLevel(agent, actionType), ladderLevel(requester, actionType))
-      : ladderLevel(agent, actionType);
-    if (level === 'notice' || level === 'suggest') {
-      return note(
-        `You may not "${actionType}" yourself. Suggest it to the user instead, with a draft if it helps.`,
-      );
-    }
-    if (level === 'draft') {
-      const existing = await deps.inbox.forAction(task.tenantId, task.id, key);
-      if (!existing) {
-        await transaction(deps.db, (tx) =>
-          deps.inbox.add(tx, {
-            ...base,
-            kind: 'approval',
-            title: label,
-            why: `"${actionType}" needs your approval until you trust ${agent.name} with it.`,
-            action,
-            actionKey: key,
-          }),
-        );
-      }
-      return note(
-        'Sent to the user for approval. It happens once they approve; tell them it is waiting.',
-      );
-    }
-
-    const value = await stage.effect({
-      key: `act:${key}`,
-      kind: actionType,
-      intent: { tool: tool.name },
-      schema: z.unknown(),
-      perform: () => tool.run(input, context),
-    });
-    if (level === 'do-then-tell') {
-      await transaction(deps.db, (tx) =>
-        deps.inbox.add(tx, {
-          ...base,
-          kind: 'done',
-          title: `Done: ${label}`,
-          why: `${agent.name} may do "${actionType}" and tell you after.`,
-          action,
-          status: 'done',
+        deps.approvals.add(tx, {
+          tenantId: task.tenantId,
+          sessionId,
+          taskId: task.id,
+          agentId,
+          actionKey: key,
+          action: {
+            tool: tool.name,
+            actionType: tool.external?.actionType ?? tool.name,
+            label,
+            input,
+          },
         }),
       );
     }
-    return { ok: true, value: value ?? null };
+    return note(
+      'Waiting for the user to approve it in the chat. It happens once they approve; tell them.',
+    );
   };
 }
 
@@ -144,38 +79,32 @@ export async function releaseApproved(
   context: ToolContext,
 ): Promise<{ waitFor: string } | { outcomes: string[] }> {
   const { task } = stage;
-  const items = (await deps.inbox.list(task.tenantId, { taskId: task.id })).filter(
-    (item) => item.kind === 'approval',
-  );
-  const pending = items.find((item) => item.status === 'pending');
+  const approvals = await deps.approvals.ofTask(task.tenantId, task.id);
+  const pending = approvals.find((approval) => approval.status === 'pending');
   if (pending) return { waitFor: pending.id };
   const outcomes: string[] = [];
-  for (const item of items) {
-    if (!item.action) continue;
-    if (item.status === 'rejected') {
-      outcomes.push(
-        `Not done, you rejected it: ${item.title}${item.note ? ` (${item.note})` : ''}`,
-      );
+  for (const approval of approvals) {
+    const { action } = approval;
+    if (approval.status === 'declined') {
+      outcomes.push(`Not done, you declined it: ${action.label}`);
       continue;
     }
-    if (item.status !== 'approved' && item.status !== 'done') continue;
-    const { action } = item;
     const tool = tools.find((candidate) => candidate.name === action.tool);
     if (!tool) {
-      outcomes.push(`Could not do it, the tool is gone: ${item.title}`);
+      outcomes.push(`Could not do it, the tool is gone: ${action.label}`);
       continue;
     }
     await stage.effect({
-      key: `approved:${item.id}`,
+      key: `approved:${approval.id}`,
       kind: action.actionType,
-      intent: { tool: action.tool, approvalId: item.id },
+      intent: { tool: action.tool, approvalId: approval.id },
       schema: z.unknown(),
       perform: () => tool.run(tool.input.parse(action.input), context),
     });
-    if (item.status === 'approved') {
-      await transaction(deps.db, (tx) => deps.inbox.markDone(tx, task.tenantId, item.id));
+    if (approval.status === 'approved') {
+      await transaction(deps.db, (tx) => deps.approvals.markDone(tx, task.tenantId, approval.id));
     }
-    outcomes.push(`Done: ${item.title}`);
+    outcomes.push(`Done: ${action.label}`);
   }
   return { outcomes };
 }

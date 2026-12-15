@@ -9,7 +9,7 @@ const roles = ref<RoleSummary[]>([]);
 const aliases = ref<ModelAlias[]>([]);
 const chosen = ref<RoleSummary | 'scratch' | undefined>();
 const hiring = ref(false);
-const form = reactive({ name: '', jobDescription: '', model: 'smart', skipShadow: false });
+const form = reactive({ name: '', jobDescription: '', model: 'smart' });
 
 const leads = computed(() => roles.value.filter((role) => role.lead));
 const others = computed(() => roles.value.filter((role) => !role.lead));
@@ -30,7 +30,6 @@ async function hire() {
       name: form.name || undefined,
       jobDescription: role ? undefined : form.jobDescription,
       model: form.model,
-      skipShadow: form.skipShadow,
     });
     await refresh();
     await navigateTo(`/chat/${session.id}`);
@@ -110,11 +109,6 @@ onMounted(async () => {
               class="w-full"
             />
           </UFormField>
-          <UCheckbox
-            v-model="form.skipShadow"
-            label="Skip the shadow week"
-            description="By default a new agent spends its first week showing what it would do, without doing it."
-          />
           <div>
             <UButton type="submit" label="Hire" :loading="hiring" :disabled="aliases.length === 0" />
           </div>

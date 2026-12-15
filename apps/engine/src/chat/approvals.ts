@@ -1,0 +1,152 @@
+import { Approval, type DecideApproval } from '@dotkin/protocol';
+import { z } from 'zod';
+import type { Clock } from '../clock.js';
+import type { Db } from '../db/database.js';
+import { parseJson } from '../db/json.js';
+import type { ApprovalRow } from '../db/schema.js';
+import { type Tx, transaction } from '../db/transaction.js';
+import type { EngineEvents } from '../events.js';
+import { newId } from '../ids.js';
+import type { TaskStore } from '../tasks/task-store.js';
+
+export class ApprovalError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'not-found' | 'conflict',
+  ) {
+    super(message);
+    this.name = 'ApprovalError';
+  }
+}
+
+const Action = Approval.shape.action;
+
+function approvalFromRow(row: ApprovalRow): Approval {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    taskId: row.task_id,
+    agentId: row.agent_id,
+    action: parseJson(Action, row.action, 'approvals.action'),
+    status: z.enum(['pending', 'approved', 'declined', 'done']).parse(row.status),
+    createdAt: Number(row.created_at),
+    decidedAt: row.decided_at === null ? null : Number(row.decided_at),
+  };
+}
+
+/** Actions waiting in a chat for the user's yes or no (SAFE-2). Deciding wakes the task. */
+export class Approvals {
+  constructor(
+    private readonly db: Db,
+    private readonly clock: Clock,
+    private readonly events: EngineEvents,
+    private readonly tasks: TaskStore,
+  ) {}
+
+  async add(
+    tx: Tx,
+    input: Omit<Approval, 'id' | 'status' | 'createdAt' | 'decidedAt'> & {
+      tenantId: string;
+      actionKey: string;
+    },
+  ): Promise<Approval> {
+    const row: ApprovalRow = {
+      id: newId(),
+      tenant_id: input.tenantId,
+      session_id: input.sessionId,
+      task_id: input.taskId,
+      agent_id: input.agentId,
+      action_key: input.actionKey,
+      action: JSON.stringify(input.action),
+      status: 'pending',
+      created_at: this.clock.now(),
+      decided_at: null,
+    };
+    await tx.db.insertInto('approvals').values(row).execute();
+    const approval = approvalFromRow(row);
+    tx.afterCommit(() => this.#publish(input.tenantId, approval));
+    return approval;
+  }
+
+  async get(tenantId: string, id: string, tx?: Tx): Promise<Approval | undefined> {
+    const row = await (tx?.db ?? this.db.kysely)
+      .selectFrom('approvals')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row && approvalFromRow(row);
+  }
+
+  /** The approval already asked for this action in this task, if any. */
+  async forAction(
+    tenantId: string,
+    taskId: string,
+    actionKey: string,
+  ): Promise<Approval | undefined> {
+    const row = await this.db.kysely
+      .selectFrom('approvals')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('task_id', '=', taskId)
+      .where('action_key', '=', actionKey)
+      .executeTakeFirst();
+    return row && approvalFromRow(row);
+  }
+
+  async ofTask(tenantId: string, taskId: string): Promise<Approval[]> {
+    return this.#list(tenantId, 'task_id', taskId);
+  }
+
+  async ofSession(tenantId: string, sessionId: string): Promise<Approval[]> {
+    return this.#list(tenantId, 'session_id', sessionId);
+  }
+
+  async decide(tenantId: string, id: string, input: DecideApproval): Promise<Approval> {
+    return transaction(this.db, async (tx) => {
+      const approval = await this.get(tenantId, id, tx);
+      if (!approval) throw new ApprovalError('Not found', 'not-found');
+      if (approval.status !== 'pending') throw new ApprovalError('Already decided', 'conflict');
+      const status = input.decision === 'approve' ? 'approved' : 'declined';
+      const now = this.clock.now();
+      await tx.db
+        .updateTable('approvals')
+        .set({ status, decided_at: now })
+        .where('id', '=', id)
+        .execute();
+      // Locked, so a task parking on this approval either sees the decision or gets the wake.
+      const task = await this.tasks.lock(tx, tenantId, approval.taskId);
+      if (task) await this.tasks.wake(tx, task);
+      const decided: Approval = { ...approval, status, decidedAt: now };
+      tx.afterCommit(() => this.#publish(tenantId, decided));
+      return decided;
+    });
+  }
+
+  /** The approved action was carried out. */
+  async markDone(tx: Tx, tenantId: string, id: string): Promise<void> {
+    await tx.db
+      .updateTable('approvals')
+      .set({ status: 'done' })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .execute();
+    const approval = await this.get(tenantId, id, tx);
+    if (approval) tx.afterCommit(() => this.#publish(tenantId, approval));
+  }
+
+  async #list(tenantId: string, column: 'task_id' | 'session_id', value: string) {
+    const rows = await this.db.kysely
+      .selectFrom('approvals')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where(column, '=', value)
+      .orderBy('created_at')
+      .execute();
+    return rows.map(approvalFromRow);
+  }
+
+  #publish(tenantId: string, approval: Approval): void {
+    this.events.emit({ tenantId, event: { type: 'approval', approval } });
+  }
+}

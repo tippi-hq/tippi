@@ -23,8 +23,8 @@ function agentOf(context: ToolContext): string {
 
 /**
  * Working with the other agents (MA-1, MA-2): see who does what, ask a question, hand over a
- * job, or announce something. Requests become tasks for the other agent with no more scope,
- * budget or authority than the asker has (MA-4); the answer comes back when it is ready.
+ * job, or announce something. Requests become tasks for the other agent with no more scope
+ * than the asker has (MA-4); the answer comes back when it is ready.
  */
 export function teamTools(deps: TeamDeps): EngineTool[] {
   const request = async (
@@ -39,14 +39,14 @@ export function teamTools(deps: TeamDeps): EngineTool[] {
       return { sent: false, note: 'No such teammate. Use list_team to see who is available.' };
     }
     if (!context.spawn) throw new Error('Requests to teammates need a task');
-    const input: RequestInput = { mode, text, fromAgentId: from, forced: false };
+    const input: RequestInput = { mode, text, fromAgentId: from };
     await context.spawn(actionKey(`${mode}:${agentId}`, text), {
       kind: REQUEST_TASK,
       input,
       goal: `${mode === 'ask' ? 'Answer' : 'Do'}: ${text.slice(0, 200)}`,
       doneWhen: 'Answered or done, declined, or a counter-proposal made',
       scope: { tools: receiver.access.tools, connectors: receiver.access.connectors },
-      budget: receiver.budget,
+      budget: {},
       agentId: receiver.id,
       workspaceId: receiver.workspaceId,
       delegated: true,

@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { Message, ToolActivity } from './chat.js';
+import { Approval, Message, ToolActivity } from './chat.js';
 import { Id } from './ids.js';
-import { InboxItem } from './inbox.js';
 import { Task } from './task.js';
 import { SandboxState } from './workspace.js';
 
@@ -29,7 +28,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
     stream: z.enum(['command', 'stdout', 'stderr', 'exit']),
     data: z.string(),
   }),
-  z.object({ type: z.literal('inbox'), item: InboxItem }),
+  z.object({ type: z.literal('approval'), approval: Approval }),
   z.object({ type: z.literal('sandbox.state'), workspaceId: Id, state: SandboxState }),
   /** The sandbox browser's page after an action, for the live browser view (WS-4). */
   z.object({

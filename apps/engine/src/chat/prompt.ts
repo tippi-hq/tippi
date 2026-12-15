@@ -17,11 +17,6 @@ export function instructionsFor(agent: Agent, now: number): string {
       'You have a memory that lasts across conversations. Use recall when what you know about the user, their business or their people could help; use remember to save lasting facts they tell you.',
     );
   }
-  if (agent.shadowUntil !== null && agent.shadowUntil > now) {
-    lines.push(
-      'You are in your first week (shadow mode): for anything that would affect the outside world, say what you would do instead of doing it.',
-    );
-  }
   return lines.join('\n');
 }
 

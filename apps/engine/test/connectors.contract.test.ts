@@ -6,13 +6,13 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
+import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { ComposioError } from '../src/connectors/composio.js';
 import { Connectors } from '../src/connectors/connectors.js';
-import { InboxStore } from '../src/inbox/inbox-store.js';
 import type { ResolvedModel } from '../src/models/model-store.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { Vault } from '../src/secrets/vault.js';
@@ -79,7 +79,7 @@ function mailModel(offered: string[][]) {
 describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
-  let inbox: InboxStore;
+  let approvals: Approvals;
   let service: ChatService;
   let connectors: Connectors;
   let tools: ToolCatalog;
@@ -97,7 +97,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       {
         approval: async (tx, task, reason) =>
           reason.kind === 'approval' &&
-          (await inbox.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
+          (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
       },
     );
     const vault = new Vault(harness.db, memoryKeychain(), 'test', systemClock);
@@ -111,7 +111,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     tools = toolCatalog([], (tenantId, keys) => connectors.toolsFor(tenantId, keys));
     const chat = new ChatStore(harness.db, systemClock, harness.events);
     agents = new AgentStore(harness.db, systemClock, chat, () => loadRoles(ROLES_DIR));
-    inbox = new InboxStore(harness.db, systemClock, harness.events, harness.tasks);
+    approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
     const target = { alias: 'smart', kind: 'anthropic' as const, modelId: 'claude-haiku-5-5' };
     const deps = {
       db: harness.db,
@@ -129,7 +129,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
-      inbox,
+      approvals,
     };
     handlers = chatHandlers(deps);
     service = new ChatService(deps);
@@ -154,7 +154,6 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       name: 'Mail helper',
       jobDescription: 'Handles mail',
       access: { connectors: connectorKeys, tools: [] },
-      skipShadow: true,
     });
     const { reply } = await service.send(TENANT, session.id, {
       content: 'Read Sam’s mail and say hi',
@@ -227,11 +226,11 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     await settled(reply, 'waiting');
     expect(offered[0]).toEqual(['GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL']);
     expect(composio.state.executed.map((call) => call.slug)).toEqual(['GMAIL_FETCH_EMAILS']);
-    const [approval] = await inbox.list(TENANT, { status: 'pending' });
+    const [approval] = reply.sessionId ? await approvals.ofSession(TENANT, reply.sessionId) : [];
     expect(approval?.action).toMatchObject({ tool: 'GMAIL_SEND_EMAIL', actionType: 'email.send' });
 
     if (!approval) throw new Error('no approval');
-    await inbox.decide(TENANT, approval.id, { decision: 'approve' });
+    await approvals.decide(TENANT, approval.id, { decision: 'approve' });
     await settled(reply, 'done');
     const sent = composio.state.executed.at(-1);
     expect(composio.state.executed).toHaveLength(2);

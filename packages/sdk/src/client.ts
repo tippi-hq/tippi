@@ -3,6 +3,7 @@ import {
   type AddModelSource,
   Agent,
   AgentUsage,
+  Approval,
   ArtifactVersion,
   Attachment,
   AvailableModel,
@@ -10,12 +11,10 @@ import {
   Connector,
   ConnectStarted,
   type ConnectToolkit,
-  type DecideInboxItem,
+  type DecideApproval,
   DetectedSource,
   Health,
   type HireAgent,
-  InboxItem,
-  type InboxStatus,
   JournalEntry,
   Memory,
   Message,
@@ -170,11 +169,11 @@ export class DotkinClient {
     delete: (id: string) => this.#request(NoContent, 'DELETE', `/v1/memories/${id}`),
   };
 
-  inbox = {
-    list: (filter: { status?: InboxStatus; agentId?: string; limit?: number } = {}) =>
-      this.#request(z.array(InboxItem), 'GET', `/v1/inbox${query(filter)}`),
-    decide: (id: string, decision: DecideInboxItem) =>
-      this.#request(InboxItem, 'POST', `/v1/inbox/${id}/decide`, decision),
+  approvals = {
+    list: (sessionId: string) =>
+      this.#request(z.array(Approval), 'GET', `/v1/sessions/${sessionId}/approvals`),
+    decide: (id: string, decision: DecideApproval) =>
+      this.#request(Approval, 'POST', `/v1/approvals/${id}/decide`, decision),
   };
 
   connectors = {

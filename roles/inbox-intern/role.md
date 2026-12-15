@@ -11,15 +11,6 @@ model:
 access:
   connectors: [gmail, googlecalendar]
   tools: [memory, web]
-authority:
-  email.draft: do-then-tell
-  email.send: draft
-  email.archive: suggest
-  calendar.create: suggest
-  calendar.respond: draft
-budget:
-  tokens: 400000
-  costMicros: 2000000
 greeting: >-
   Hi! I'm your inbox and calendar intern. For my first week I'll only watch and tell you what I
   would have done. Want me to start by reading your last week of email and showing you which

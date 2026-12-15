@@ -6,11 +6,11 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
+import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
-import { InboxStore } from '../src/inbox/inbox-store.js';
 import { type ResolvedModel, UnknownAliasError } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { toolCatalog } from '../src/tools/catalog.js';
@@ -95,7 +95,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
-      inbox: new InboxStore(harness.db, systemClock, harness.events, harness.tasks),
+      approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
     };
     handlers = chatHandlers(deps);
     service = new ChatService(deps);
@@ -123,17 +123,16 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     return message;
   };
 
-  it('hires from a role into a greeting, in shadow mode', async () => {
+  it('hires from a role into a greeting', async () => {
     const { agent, session } = await agents.hire(TENANT, { roleId: 'writer' });
     expect(agent.roleId).toBe('writer');
-    expect(agent.shadowUntil).toBeGreaterThan(Date.now());
     const messages = await chat.listMessages(TENANT, session.id);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.author).toBe('agent');
   });
 
   it('streams a reply, records usage, and keeps the conversation as context', async () => {
-    const { agent, session } = await agents.hire(TENANT, { roleId: 'writer', skipShadow: true });
+    const { agent, session } = await agents.hire(TENANT, { roleId: 'writer' });
     const first = await service.send(TENANT, session.id, {
       content: 'Draft a tagline',
       attachments: [],
@@ -170,35 +169,6 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const retried = await service.retry(TENANT, sent.reply.id);
     expect(retried.id).toBe(sent.reply.id);
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
-  });
-
-  it('stops at the monthly limit until the user raises it', async () => {
-    const { agent, session } = await agents.hire(TENANT, {
-      roleId: 'writer',
-      skipShadow: true,
-      monthlyLimit: { tokens: 1000 },
-    });
-    const first = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
-    expect((await reply(first.reply.id, 'complete')).content).toBe('Hello from the agent.');
-    const usage = await agents.usage(TENANT, agent.id);
-    expect(usage.thisMonth.tokens).toBe(1200);
-
-    const second = await service.send(TENANT, session.id, { content: 'More', attachments: [] });
-    expect((await reply(second.reply.id, 'complete')).content).toContain(
-      "used this month's budget",
-    );
-    expect(mock.model.doStreamCalls).toHaveLength(1);
-
-    await agents.update(TENANT, agent.id, { monthlyLimit: { tokens: 10_000 } });
-    const third = await service.send(TENANT, session.id, { content: 'Again', attachments: [] });
-    expect((await reply(third.reply.id, 'complete')).content).toBe('Hello from the agent.');
-  });
-
-  it('ends the shadow week early, or starts a new one, on request', async () => {
-    const { agent } = await agents.hire(TENANT, { roleId: 'writer' });
-    expect((await agents.update(TENANT, agent.id, { shadow: false }))?.shadowUntil).toBeNull();
-    const restarted = await agents.update(TENANT, agent.id, { shadow: true });
-    expect(restarted?.shadowUntil).toBeGreaterThan(Date.now());
   });
 
   it('answers with what to fix when its model is not set up', async () => {

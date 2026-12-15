@@ -3,10 +3,7 @@ import {
   type Agent,
   AgentStatus,
   type AgentUsage,
-  Authority,
-  Budget,
   type HireAgent,
-  MonthlyLimit,
   type Session,
   type UpdateAgent,
   Usage,
@@ -21,16 +18,7 @@ import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { Role } from './roles.js';
 
-/** First-week shadow mode (PRO-2): the agent reports what it would do; nothing external runs. */
-export const SHADOW_MS = 7 * 24 * 60 * 60 * 1000;
-
 const DEFAULT_WORKSPACE = 'Home';
-
-/** Start of the calendar month `at` falls in, in the engine's local time zone. */
-export function monthStart(at: number): number {
-  const date = new Date(at);
-  return new Date(date.getFullYear(), date.getMonth(), 1).getTime();
-}
 
 /** A hire request that can't be filled: an unknown role, or missing fields with no role. */
 export class HireError extends Error {
@@ -49,14 +37,10 @@ export function agentFromRow(row: AgentRow): Agent {
     name: row.name,
     jobDescription: row.job_description,
     access: parseJson(Access, row.access, 'agents.access'),
-    authority: parseJson(Authority, row.authority, 'agents.authority'),
     manager: row.manager,
-    budget: parseJson(Budget, row.budget, 'agents.budget'),
-    monthlyLimit: parseJson(MonthlyLimit, row.monthly_limit, 'agents.monthly_limit'),
     model: row.model,
     fallbackModel: row.fallback_model,
     status: AgentStatus.parse(row.status),
-    shadowUntil: row.shadow_until === null ? null : Number(row.shadow_until),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -94,15 +78,11 @@ export class AgentStore {
         name,
         job_description: jobDescription,
         access: JSON.stringify(input.access ?? role?.access ?? { connectors: [], tools: [] }),
-        authority: JSON.stringify(input.authority ?? role?.authority ?? {}),
         manager: 'user',
-        budget: JSON.stringify(input.budget ?? role?.budget ?? {}),
-        monthly_limit: JSON.stringify(input.monthlyLimit ?? {}),
         model: input.model ?? role?.model.preferred ?? 'smart',
         fallback_model:
           input.fallbackModel === undefined ? (role?.model.fallback ?? null) : input.fallbackModel,
         status: 'active',
-        shadow_until: input.skipShadow ? null : now + SHADOW_MS,
         created_at: now,
         updated_at: now,
       };
@@ -158,18 +138,9 @@ export class AgentStore {
           name: change.name,
           job_description: change.jobDescription,
           access: change.access && JSON.stringify(change.access),
-          authority: change.authority && JSON.stringify(change.authority),
-          budget: change.budget && JSON.stringify(change.budget),
-          monthly_limit: change.monthlyLimit && JSON.stringify(change.monthlyLimit),
           model: change.model,
           fallback_model: change.fallbackModel,
           status: change.status,
-          shadow_until:
-            change.shadow === undefined
-              ? undefined
-              : change.shadow
-                ? this.clock.now() + SHADOW_MS
-                : null,
           updated_at: this.clock.now(),
         })
         .where('tenant_id', '=', tenantId)
@@ -188,25 +159,6 @@ export class AgentStore {
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();
-  }
-
-  /** Tokens and cost of model calls since `since`. */
-  async spentSince(
-    tenantId: string,
-    id: string,
-    since: number,
-  ): Promise<{ tokens: number; costMicros: number }> {
-    const spent = await this.db.kysely
-      .selectFrom('usage_records')
-      .select([
-        sql<string | number | null>`sum(input_tokens + output_tokens)`.as('tokens'),
-        sql<string | number | null>`sum(cost_micros)`.as('cost_micros'),
-      ])
-      .where('tenant_id', '=', tenantId)
-      .where('agent_id', '=', id)
-      .where('created_at', '>=', since)
-      .executeTakeFirstOrThrow();
-    return { tokens: Number(spent.tokens ?? 0), costMicros: Number(spent.cost_micros ?? 0) };
   }
 
   /** Tokens and cost from model calls; tasks and time from the agent's top-level tasks (AGT-4). */
@@ -228,9 +180,7 @@ export class AgentStore {
       .where('agent_id', '=', id)
       .where('parent_id', 'is', null)
       .execute();
-    const thisMonth = await this.spentSince(tenantId, id, monthStart(this.clock.now()));
     return {
-      thisMonth,
       inputTokens: Number(calls.input_tokens ?? 0),
       outputTokens: Number(calls.output_tokens ?? 0),
       costMicros: Number(calls.cost_micros ?? 0),
@@ -240,17 +190,6 @@ export class AgentStore {
         0,
       ),
     };
-  }
-
-  /** Whether the agent has spent its monthly limit: a hard stop for new model work (SAFE-3). */
-  async monthlyLimitReached(tenantId: string, agent: Agent): Promise<boolean> {
-    const { tokens, costMicros } = agent.monthlyLimit;
-    if (tokens === undefined && costMicros === undefined) return false;
-    const spent = await this.spentSince(tenantId, agent.id, monthStart(this.clock.now()));
-    return (
-      (tokens !== undefined && spent.tokens >= tokens) ||
-      (costMicros !== undefined && spent.costMicros >= costMicros)
-    );
   }
 
   async #role(roleId: string): Promise<Role> {

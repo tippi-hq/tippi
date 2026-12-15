@@ -1,13 +1,5 @@
 <script setup lang="ts">
-import type {
-  Agent,
-  AgentUsage,
-  Authority,
-  Budget,
-  ModelAlias,
-  MonthlyLimit,
-  Session,
-} from '@dotkin/protocol';
+import type { Agent, AgentUsage, ModelAlias, Session } from '@dotkin/protocol';
 
 const route = useRoute();
 const agentId = computed(() => String(route.params.id));
@@ -66,11 +58,6 @@ const setStatus = (status: 'active' | 'paused') =>
     status === 'paused' ? 'Paused' : 'Resumed',
   );
 
-const saveLadder = (authority: Authority, shadow?: boolean) =>
-  act(() => dotkin.agents.update(agentId.value, { authority, shadow }), 'Ladder saved');
-const saveLimits = (budget: Budget, monthlyLimit: MonthlyLimit) =>
-  act(() => dotkin.agents.update(agentId.value, { budget, monthlyLimit }), 'Budgets saved');
-
 async function fire() {
   await act(() => dotkin.agents.fire(agentId.value), 'Agent let go');
   await navigateTo('/');
@@ -83,7 +70,6 @@ async function newChat() {
 
 const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
 const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`;
-const day = (at: number) => new Date(at).toLocaleDateString();
 
 watch(agentId, load);
 onMounted(load);
@@ -110,12 +96,6 @@ onMounted(load);
       <div v-if="agent" class="mx-auto flex w-full max-w-3xl flex-col gap-8">
         <div class="flex flex-wrap items-center gap-2">
           <UBadge :label="agent.status" :color="agent.status === 'active' ? 'success' : 'warning'" variant="subtle" />
-          <UBadge
-            v-if="agent.shadowUntil && agent.shadowUntil > Date.now()"
-            :label="`Shadow week until ${day(agent.shadowUntil)}`"
-            color="info"
-            variant="subtle"
-          />
           <UBadge v-if="agent.roleId" :label="`Role: ${agent.roleId}`" color="neutral" variant="subtle" />
         </div>
 
@@ -153,9 +133,6 @@ onMounted(load);
             class="justify-start"
           />
         </section>
-
-        <AgentLadder :agent="agent" @change="saveLadder" />
-        <AgentLimits :agent="agent" :usage="usage" @change="saveLimits" />
 
         <section class="flex flex-col gap-4">
           <h2 class="font-medium">Job</h2>

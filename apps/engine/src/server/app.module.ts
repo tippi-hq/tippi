@@ -8,7 +8,6 @@ import { DomainErrorsFilter } from './domain-errors.filter.js';
 import { ENGINE } from './engine.token.js';
 import { FilesController } from './files.controller.js';
 import { HealthController } from './health.controller.js';
-import { InboxController } from './inbox.controller.js';
 import { MemoryController } from './memory.controller.js';
 import { ModelsController } from './models.controller.js';
 import { SandboxController } from './sandbox.controller.js';
@@ -30,7 +29,6 @@ export function appModule(engine: Engine): DynamicModule {
       FilesController,
       SandboxController,
       MemoryController,
-      InboxController,
       ConnectorsController,
     ],
     providers: [

@@ -20,11 +20,6 @@ model:
 access:
   connectors: [gmail]       # Composio toolkit slugs, or mcp:<id> for MCP servers
   tools: [memory, web]      # built-in tool groups the agent may use
-authority:                  # proactivity ladder per action type:
-  email.send: draft         #   notice | suggest | draft | do-then-tell | do-quietly
-budget:                     # limits for each task the agent runs
-  tokens: 400000
-  costMicros: 2000000       # micro-USD: 2000000 = $2.00
 greeting: What the agent says, and the first step it offers, when hired.
 accepts:                    # requests other agents may make (capability directory)
   - kind: ask
@@ -35,4 +30,4 @@ The job description, in plain English.
 ```
 
 Built-in tool groups: `memory`, `web`, `files`, `shell`, `browser`, `coding`.
-Any action type not listed under `authority` needs approval before it has an external effect.
+Anything with an external effect, such as sending an email, waits for the user's approval in the chat.

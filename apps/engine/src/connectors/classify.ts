@@ -96,8 +96,8 @@ export function classify(
 }
 
 /**
- * Roles grant authority per kind of action (`email.send`), not per app, so trust given for
- * email covers whichever email app is connected.
+ * Approvals name the kind of action (`email.send`), not the app, so they read the same whichever
+ * email app is connected.
  */
 const TOOLKIT_KIND: Readonly<Record<string, string>> = {
   gmail: 'email',

@@ -118,7 +118,7 @@ export class ChatService {
       trigger: { kind: 'user' },
       owner: 'user',
       scope: { tools: agent.access.tools, connectors: agent.access.connectors },
-      budget: agent.budget,
+      budget: {},
       agentId: agent.id,
       workspaceId: agent.workspaceId,
       sessionId: message.sessionId,

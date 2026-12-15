@@ -1,17 +1,17 @@
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Authority, InboxItem, Message, Session } from '@dotkin/protocol';
+import type { Approval, Message, ServerEvent, Session } from '@dotkin/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
+import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
-import { InboxStore } from '../src/inbox/inbox-store.js';
 import type { ResolvedModel } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { toolCatalog } from '../src/tools/catalog.js';
@@ -70,11 +70,12 @@ function noteModel() {
   });
 }
 
-describe.each(DATABASE_KINDS)('release gate (%s)', (kind) => {
+describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
   let chat: ChatStore;
-  let inbox: InboxStore;
+  let approvals: Approvals;
+  let events: ServerEvent[];
   let service: ChatService;
   let sent: { to: string; text: string }[];
 
@@ -100,12 +101,12 @@ describe.each(DATABASE_KINDS)('release gate (%s)', (kind) => {
       {
         approval: async (tx, task, reason) =>
           reason.kind === 'approval' &&
-          (await inbox.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
+          (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
       },
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
     agents = new AgentStore(harness.db, systemClock, chat, () => loadRoles(ROLES_DIR));
-    inbox = new InboxStore(harness.db, systemClock, harness.events, harness.tasks);
+    approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -131,10 +132,12 @@ describe.each(DATABASE_KINDS)('release gate (%s)', (kind) => {
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
-      inbox,
+      approvals,
     };
     handlers = chatHandlers(deps);
     service = new ChatService(deps);
+    events = [];
+    harness.events.subscribe(({ event }) => events.push(event));
     harness.start();
   });
 
@@ -142,89 +145,60 @@ describe.each(DATABASE_KINDS)('release gate (%s)', (kind) => {
     await harness.stop();
   });
 
-  const hire = (authority: Authority, skipShadow = true) =>
-    agents.hire(TENANT, { roleId: 'writer', authority, skipShadow });
-
-  const ask = async (session: Session) => {
+  const ask = async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'writer' });
     const { reply } = await service.send(TENANT, session.id, {
       content: 'Tell Sam hello',
       attachments: [],
     });
-    return reply;
-  };
-
-  const taskState = async (reply: Message) => {
-    if (!reply.taskId) throw new Error('reply without a task');
-    return (await harness.tasks.get(TENANT, reply.taskId))?.state;
+    return { session, reply };
   };
 
   const settled = async (reply: Message, state: string) =>
-    expect.poll(() => taskState(reply), { timeout: 5000 }).toBe(state);
+    expect
+      .poll(async () => reply.taskId && (await harness.tasks.get(TENANT, reply.taskId))?.state, {
+        timeout: 5000,
+      })
+      .toBe(state);
 
-  const items = (status?: InboxItem['status']) => inbox.list(TENANT, { status });
+  const pending = async (session: Session): Promise<Approval> => {
+    const [approval] = await approvals.ofSession(TENANT, session.id);
+    if (approval?.status !== 'pending') throw new Error('no pending approval');
+    return approval;
+  };
 
-  it('asks before acting, then does the approved version exactly once', async () => {
-    const { session } = await hire({});
-    const reply = await ask(session);
+  it('asks in the chat before acting, then acts exactly once', async () => {
+    const { session, reply } = await ask();
     await settled(reply, 'waiting');
     expect(sent).toEqual([]);
-    const [approval] = await items('pending');
-    expect(approval?.kind).toBe('approval');
-    expect(approval?.action?.input).toEqual({ to: 'sam', text: 'hello' });
+    const approval = await pending(session);
+    expect(approval.action).toMatchObject({
+      label: 'Send a note to sam',
+      actionType: 'note.send',
+      input: { to: 'sam', text: 'hello' },
+    });
+    expect(events).toContainEqual({ type: 'approval', approval });
     expect((await chat.getMessage(TENANT, reply.id))?.status).toBe('complete');
 
-    if (!approval) throw new Error('no approval');
-    await inbox.decide(TENANT, approval.id, {
-      decision: 'approve',
-      input: { to: 'sam', text: 'hello, edited' },
-    });
+    await approvals.decide(TENANT, approval.id, { decision: 'approve' });
     await settled(reply, 'done');
-    expect(sent).toEqual([{ to: 'sam', text: 'hello, edited' }]);
-    expect((await inbox.get(TENANT, approval.id))?.status).toBe('done');
+    expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
+    expect((await approvals.get(TENANT, approval.id))?.status).toBe('done');
     const messages = await chat.listMessages(TENANT, session.id);
     expect(messages.at(-1)?.content).toBe('Done: Send a note to sam');
   });
 
-  it('never acts on a rejected action and says so', async () => {
-    const { session } = await hire({});
-    const reply = await ask(session);
+  it('never acts on a declined action, and says so', async () => {
+    const { session, reply } = await ask();
     await settled(reply, 'waiting');
-    const [approval] = await items('pending');
-    if (!approval) throw new Error('no approval');
-    await inbox.decide(TENANT, approval.id, { decision: 'reject', note: 'not now' });
+    const approval = await pending(session);
+    await approvals.decide(TENANT, approval.id, { decision: 'decline' });
     await settled(reply, 'done');
     expect(sent).toEqual([]);
     const messages = await chat.listMessages(TENANT, session.id);
-    expect(messages.at(-1)?.content).toContain('you rejected it');
-    await expect(inbox.decide(TENANT, approval.id, { decision: 'approve' })).rejects.toThrow(
+    expect(messages.at(-1)?.content).toContain('you declined it');
+    await expect(approvals.decide(TENANT, approval.id, { decision: 'approve' })).rejects.toThrow(
       'Already decided',
     );
-  });
-
-  it('only reports what it would have done during the shadow week', async () => {
-    const { session } = await hire({ 'note.send': 'do-quietly' }, false);
-    const reply = await ask(session);
-    await settled(reply, 'done');
-    expect(sent).toEqual([]);
-    const [shadow] = await items();
-    expect(shadow?.kind).toBe('shadow');
-    expect(shadow?.title).toBe('Would have: Send a note to sam');
-  });
-
-  it('follows the ladder: suggest never acts, do-then-tell acts and reports, do-quietly acts', async () => {
-    const suggest = await hire({ 'note.send': 'suggest' });
-    await settled(await ask(suggest.session), 'done');
-    expect(sent).toEqual([]);
-    expect(await items()).toEqual([]);
-
-    const tell = await hire({ 'note.send': 'do-then-tell' });
-    await settled(await ask(tell.session), 'done');
-    expect(sent).toHaveLength(1);
-    expect((await items()).map((item) => item.kind)).toEqual(['done']);
-
-    const quiet = await hire({ 'note.send': 'do-quietly' });
-    await settled(await ask(quiet.session), 'done');
-    expect(sent).toHaveLength(2);
-    expect(await items()).toHaveLength(1);
   });
 });

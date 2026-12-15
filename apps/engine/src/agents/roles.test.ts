@@ -16,10 +16,9 @@ describe('role files', () => {
     for (const role of roles) expect(role.jobDescription.length).toBeGreaterThan(100);
   });
 
-  it('rejects a role without frontmatter or with an unknown ladder level', () => {
+  it('rejects a role without frontmatter or with a malformed version', () => {
     expect(() => parseRole('no frontmatter', 'x')).toThrow(/frontmatter/);
-    const bad =
-      '---\nid: x1\nversion: 1.0.0\nname: X\nsummary: s\ngreeting: g\nauthority:\n  email.send: yolo\n---\nJob.';
-    expect(() => parseRole(bad, 'x')).toThrow(/authority/);
+    const bad = '---\nid: x1\nversion: one\nname: X\nsummary: s\ngreeting: g\n---\nJob.';
+    expect(() => parseRole(bad, 'x')).toThrow(/version/);
   });
 });

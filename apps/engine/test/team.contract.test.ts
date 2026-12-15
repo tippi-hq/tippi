@@ -5,21 +5,14 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
+import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
-import { InboxStore } from '../src/inbox/inbox-store.js';
 import type { ResolvedModel } from '../src/models/model-store.js';
-import { HANDOFF_SHARE } from '../src/tasks/limits.js';
-import { lowerLevel } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
-import {
-  onConflictDecided,
-  parseDecision,
-  REQUEST_TASK,
-  requestHandlers,
-} from '../src/team/requests.js';
+import { parseDecision, REQUEST_TASK, requestHandlers } from '../src/team/requests.js';
 import { teamTools } from '../src/team/tools.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
@@ -82,7 +75,7 @@ function teamModel(state: { receiverId: string; decision: string }) {
   });
 }
 
-describe('decisions and authority', () => {
+describe('decisions', () => {
   it('reads the receiver’s decision from its first word', () => {
     expect(parseDecision('DECLINE: not my job')).toEqual({
       decision: 'decline',
@@ -91,18 +84,12 @@ describe('decisions and authority', () => {
     expect(parseDecision('negotiate - next week instead').decision).toBe('negotiate');
     expect(parseDecision('Sure, happy to').decision).toBe('accept');
   });
-
-  it('caps delegated authority at the lower of the two ladders', () => {
-    expect(lowerLevel('do-quietly', 'draft')).toBe('draft');
-    expect(lowerLevel('notice', 'do-then-tell')).toBe('notice');
-  });
 });
 
 describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
   let chat: ChatStore;
-  let inbox: InboxStore;
   let service: ChatService;
   const state = { receiverId: '', decision: 'ACCEPT' };
 
@@ -114,7 +101,6 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
     chat = new ChatStore(harness.db, systemClock, harness.events);
     const roles = () => loadRoles(ROLES_DIR);
     agents = new AgentStore(harness.db, systemClock, chat, roles);
-    inbox = new InboxStore(harness.db, systemClock, harness.events, harness.tasks);
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -140,11 +126,10 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
-      inbox,
+      approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
     };
     handlers.set(CHAT_TASK, chatHandlers(deps));
     handlers.set(REQUEST_TASK, requestHandlers(deps));
-    inbox.reactions.conflict = onConflictDecided(deps);
     service = new ChatService(deps);
     harness.start();
   });
@@ -157,11 +142,9 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
   const team = async () => {
     const writer = await agents.hire(TENANT, {
       roleId: 'writer',
-      skipShadow: true,
       access: { tools: ['web', 'files'], connectors: [] },
-      budget: { tokens: 100_000 },
     });
-    const receiver = await agents.hire(TENANT, { roleId: 'finance-watcher', skipShadow: true });
+    const receiver = await agents.hire(TENANT, { roleId: 'finance-watcher' });
     state.receiverId = receiver.agent.id;
     return { writer, receiver };
   };
@@ -171,7 +154,7 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
   const lastMessage = async (sessionId: string) =>
     (await chat.listMessages(TENANT, sessionId)).at(-1)?.content;
 
-  it('asks a teammate and posts the answer, never beyond the asker’s scope or budget', async () => {
+  it('asks a teammate and posts the answer, never beyond the asker’s scope', async () => {
     const { writer } = await team();
     await service.send(TENANT, writer.session.id, {
       content: 'Plan the spring post',
@@ -186,33 +169,27 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
     const scope = JSON.parse(request.scope);
     // The receiver's own access is memory and files, plus connectors; the asker has web and files.
     expect(scope).toEqual({ tools: ['files'], connectors: [] });
-    expect(JSON.parse(request.budget).tokens).toBeLessThanOrEqual(100_000 * HANDOFF_SHARE);
   });
 
-  it('puts a refusal to the user side by side, and siding with the asker gets it done', async () => {
-    state.decision = 'DECLINE: Keywords are not my job';
+  it('brings a refusal, or a question only the user can answer, back to the chat', async () => {
     const { writer } = await team();
-    await service.send(TENANT, writer.session.id, {
-      content: 'Plan the spring post',
-      attachments: [],
-    });
+    const ask = async () => {
+      await service.send(TENANT, writer.session.id, {
+        content: 'Plan the spring post',
+        attachments: [],
+      });
+    };
+    state.decision = 'DECLINE: Keywords are not my job';
+    await ask();
     await expect
       .poll(() => lastMessage(writer.session.id), { timeout: 5000 })
       .toBe('Finance Watcher declined: Keywords are not my job');
 
-    const [conflict] = (await inbox.list(TENANT)).filter((item) => item.kind === 'conflict');
-    expect(conflict?.body).toContain('Keywords for spring?');
-    expect(conflict?.body).toContain('Keywords are not my job');
-    if (!conflict) throw new Error('no conflict');
-
-    await inbox.decide(TENANT, conflict.id, { decision: 'approve' });
+    state.decision = 'ESCALATE: Which budget should the post assume?';
+    await ask();
     await expect
-      .poll(async () => (await requestTasks()).map((task) => task.state).sort(), { timeout: 5000 })
-      .toEqual(['done', 'done']);
-    const forced = (await requestTasks()).find((task) => JSON.parse(task.input).forced === true);
-    expect(JSON.parse(forced?.result ?? 'null')).toEqual({
-      decision: 'accepted',
-      text: 'Try: spring, garden, seeds',
-    });
+      .poll(() => lastMessage(writer.session.id), { timeout: 5000 })
+      .toBe('Finance Watcher needs you to decide: Which budget should the post assume?');
+    expect((await requestTasks()).map((task) => task.state)).toEqual(['done', 'done']);
   });
 });

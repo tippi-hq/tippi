@@ -5,30 +5,28 @@ import {
   type ToolActivity,
 } from '@dotkin/protocol';
 import type { ModelMessage } from 'ai';
+import type { Approvals } from '../chat/approvals.js';
 import { cliReply } from '../chat/cli-reply.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { newId } from '../ids.js';
-import type { InboxStore } from '../inbox/inbox-store.js';
 import { estimateCost } from '../models/catalog.js';
 import { type ModelStore, UnknownAliasError } from '../models/model-store.js';
 import { releaseGate } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
-import type { AgentStore } from './agent-store.js';
 
 const MAX_TURNS = 20;
 
 export interface RunAgentDeps {
   db: Db;
   clock: Clock;
-  agents: Pick<AgentStore, 'monthlyLimitReached'>;
   models: Pick<ModelStore, 'resolve' | 'target'>;
   tools: ToolCatalog;
   grants: ToolGrants;
-  inbox: InboxStore;
+  approvals: Approvals;
   /** Engine home: workspace folders live under it. */
   home: string;
 }
@@ -38,16 +36,14 @@ export interface RunAgentOptions {
   messages: ModelMessage[];
   /** Without tools, e.g. for a decision. Default: the task's tools. */
   withTools?: boolean;
-  /** For delegated work: the agent that asked, whose authority caps this one's (MA-4). */
-  requester?: Agent;
   onDelta?(delta: string): void;
   onActivity?(activity: ToolActivity): void;
 }
 
 /**
  * Run the agent on its model for one stage: a subscription through its own CLI, anything else
- * through the agent loop. External tools pass the release gate; usage is recorded per call, and
- * the monthly limit is a hard stop (SAFE-3). A missing model is a question for the user.
+ * through the agent loop. External tools pass the release gate, and usage is recorded per call.
+ * A missing model is a question for the user.
  */
 export async function runAgent(
   deps: RunAgentDeps,
@@ -56,13 +52,8 @@ export async function runAgent(
   options: RunAgentOptions,
 ): Promise<string> {
   const { task } = context;
-  if (await deps.agents.monthlyLimitReached(task.tenantId, agent)) {
-    throw new EscalationError(
-      `${agent.name} has used this month's budget. Raise it on the agent's page to keep going.`,
-    );
-  }
   const tools = options.withTools === false ? [] : await deps.tools(task);
-  const release = releaseGate(deps, context, agent, () => deps.clock.now(), options.requester);
+  const release = releaseGate(deps, context, agent.id);
   const news = await teamNews(deps.db, task.tenantId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});

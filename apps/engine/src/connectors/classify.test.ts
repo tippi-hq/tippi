@@ -13,7 +13,15 @@ describe('connector tool classification', () => {
     });
     expect(classifyComposio('gmail', 'GMAIL_SEND_EMAIL', ['important'])).toEqual({
       changes: true,
-      actionType: 'gmail.send',
+      actionType: 'email.send',
+    });
+    expect(classifyComposio('gmail', 'GMAIL_CREATE_EMAIL_DRAFT', [])).toEqual({
+      changes: true,
+      actionType: 'email.draft',
+    });
+    expect(classifyComposio('googlecalendar', 'GOOGLECALENDAR_CREATE_EVENT', [])).toEqual({
+      changes: true,
+      actionType: 'calendar.create',
     });
     expect(classifyComposio('github', 'GITHUB_GET_AND_DELETE_BRANCH', [])).toMatchObject({
       changes: true,
@@ -26,7 +34,7 @@ describe('connector tool classification', () => {
   it('treats unknown tools as external', () => {
     expect(classifyComposio('slack', 'SLACK_CONVERSATIONS_HISTORY', [])).toEqual({
       changes: true,
-      actionType: 'slack.conversations',
+      actionType: 'message.conversations',
     });
   });
 

@@ -87,12 +87,28 @@ export function classify(
   trustVerbs: boolean,
 ): Classified {
   const parts = words(action);
-  const first = parts[0] ?? 'act';
+  // Writing a draft sends nothing, so it is trusted separately from the verb that makes it.
+  const first = parts.includes('draft') ? 'draft' : (parts[0] ?? 'act');
   const readEvidence = hints.readOnly || (trustVerbs && READ_VERBS.has(first));
   const writeEvidence = hints.writes || parts.some((part) => WRITE_WORDS.has(part));
   const changes = writeEvidence || !readEvidence;
   return { changes, actionType: changes ? `${prefix}.${first}` : null };
 }
+
+/**
+ * Roles grant authority per kind of action (`email.send`), not per app, so trust given for
+ * email covers whichever email app is connected.
+ */
+const TOOLKIT_KIND: Readonly<Record<string, string>> = {
+  gmail: 'email',
+  outlook: 'email',
+  googlecalendar: 'calendar',
+  googledrive: 'doc',
+  googledocs: 'doc',
+  notion: 'doc',
+  slack: 'message',
+  discord: 'message',
+};
 
 /** Composio tags tools with MCP-style hints on a best-effort basis; names fill the gaps. */
 export function classifyComposio(
@@ -106,7 +122,7 @@ export function classifyComposio(
     readOnly: tags.includes('readOnlyHint'),
     writes: tags.some((tag) => WRITE_HINTS.includes(tag)),
   };
-  return classify(toolkit, action, hints, true);
+  return classify(TOOLKIT_KIND[toolkit.toLowerCase()] ?? toolkit, action, hints, true);
 }
 
 /** MCP tools are internal only when the server marks them `readOnlyHint`. */

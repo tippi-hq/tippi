@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
 import { instructionsFor } from '../chat/prompt.js';
-import { transaction } from '../db/transaction.js';
+import { type Tx, transaction } from '../db/transaction.js';
 import type { StageHandlers } from '../tasks/runner.js';
 import type { StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
@@ -169,25 +169,49 @@ function newAgentTask(
   };
 }
 
-/** Start the discovery report for an agent, e.g. right after it was given new data. */
-export async function startDiscovery(
-  deps: WatchDeps,
+/** Start the discovery report for an agent (PRO-6). */
+export async function startDiscovery(tasks: TaskStore, tx: Tx, tenantId: string, agent: Agent) {
+  return tasks.create(
+    tx,
+    newAgentTask(
+      tenantId,
+      agent,
+      DISCOVER_TASK,
+      `Discovery report for ${agent.name}`,
+      'Three to five findings are in the inbox',
+    ),
+  );
+}
+
+/**
+ * An agent just got data: connectors in `keys` were granted to it or finished connecting. Start
+ * its discovery report if any of them is connected, unless one is already under way.
+ */
+export async function discoverNewData(
+  tasks: TaskStore,
+  tx: Tx,
   tenantId: string,
   agent: Agent,
-): Promise<string> {
-  return transaction(deps.db, async (tx) => {
-    const task = await deps.tasks.create(
-      tx,
-      newAgentTask(
-        tenantId,
-        agent,
-        DISCOVER_TASK,
-        `Discovery report for ${agent.name}`,
-        'Three to five findings are in the inbox',
-      ),
-    );
-    return task.id;
-  });
+  keys: readonly string[],
+): Promise<void> {
+  if (agent.status !== 'active' || keys.length === 0) return;
+  const connected = await tx.db
+    .selectFrom('connectors')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('key', 'in', keys)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (!connected) return;
+  const underway = await tx.db
+    .selectFrom('tasks')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('agent_id', '=', agent.id)
+    .where('kind', '=', DISCOVER_TASK)
+    .where('state', 'not in', [...FINAL_TASK_STATES])
+    .executeTakeFirst();
+  if (!underway) await startDiscovery(tasks, tx, tenantId, agent);
 }
 
 /**

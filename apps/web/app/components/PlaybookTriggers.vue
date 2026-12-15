@@ -96,6 +96,10 @@ const at = (time: number, timeZone: string) =>
           <UFormField label="Event">
             <UInput v-model="trigger.event" placeholder="email.received" class="w-full" />
           </UFormField>
+          <p class="text-sm text-muted sm:col-span-2">
+            Connector events start runs once the Dotkin relay is available. Until then, use a
+            schedule or Run now.
+          </p>
         </div>
         <UButton
           icon="i-lucide-trash-2"

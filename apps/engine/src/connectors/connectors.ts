@@ -58,6 +58,8 @@ export interface ConnectorDeps {
  */
 export class Connectors {
   readonly #mcp = new McpClients();
+  /** Runs after a Composio account finishes connecting, e.g. to start discovery reports. */
+  onActive: ((tenantId: string, key: string) => Promise<void>) | undefined;
 
   constructor(private readonly deps: ConnectorDeps) {}
 
@@ -139,6 +141,7 @@ export class Connectors {
         if (status === 'ACTIVE') {
           const permissions = composioPermissions(toolkit, await client.tools(toolkit));
           await this.#update(tenantId, row.id, 'active', JSON.stringify(permissions));
+          await this.onActive?.(tenantId, row.key);
         } else if (ENDED.has(status)) {
           await this.#update(tenantId, row.id, 'failed');
         }

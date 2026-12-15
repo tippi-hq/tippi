@@ -9,6 +9,7 @@ import { loadRoles } from '../src/agents/roles.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import type { Clock } from '../src/clock.js';
+import { transaction } from '../src/db/transaction.js';
 import { InboxStore } from '../src/inbox/inbox-store.js';
 import type { ResolvedModel } from '../src/models/model-store.js';
 import { Attention, inQuietHours, lastDigestTime } from '../src/proactivity/attention.js';
@@ -17,6 +18,7 @@ import { proactivityTools } from '../src/proactivity/tools.js';
 import {
   DISCOVER_TASK,
   discoverHandlers,
+  discoverNewData,
   proactivityTick,
   startDiscovery,
   WATCH_TASK,
@@ -326,7 +328,9 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
   it('writes a discovery report of findings backed by two sources', async () => {
     model = findingsModel(3);
     const { agent } = await agents.hire(TENANT, { roleId: 'finance-watcher', skipShadow: true });
-    const taskId = await startDiscovery(deps, TENANT, agent);
+    const { id: taskId } = await transaction(harness.db, (tx) =>
+      startDiscovery(harness.tasks, tx, TENANT, agent),
+    );
     await expect
       .poll(async () => (await harness.tasks.get(TENANT, taskId))?.state, { timeout: 5000 })
       .toBe('done');
@@ -335,5 +339,45 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
     const report = items.find((item) => item.kind === 'digest');
     expect(report?.title).toBe('Discovery report');
     expect(report?.body.split('\n')).toHaveLength(3);
+  });
+
+  it('starts one discovery report when an agent is granted a connected connector', async () => {
+    agents.onGranted = (tx, tenantId, agent, keys) =>
+      discoverNewData(harness.tasks, tx, tenantId, agent, keys);
+    const { agent } = await agents.hire(TENANT, {
+      roleId: 'finance-watcher',
+      skipShadow: true,
+      access: { connectors: [], tools: ['memory'] },
+    });
+    const discoveries = () =>
+      harness.db.kysely
+        .selectFrom('tasks')
+        .select('id')
+        .where('kind', '=', DISCOVER_TASK)
+        .execute();
+    await agents.update(TENANT, agent.id, { access: { connectors: ['gmail'], tools: [] } });
+    expect(await discoveries()).toHaveLength(0);
+
+    await harness.db.kysely
+      .insertInto('connectors')
+      .values({
+        id: 'connector-1',
+        tenant_id: TENANT,
+        kind: 'composio',
+        key: 'notion',
+        name: 'Notion',
+        status: 'active',
+        config: '{}',
+        secret_id: null,
+        permissions: '{"scopes":[],"tools":[]}',
+        created_at: clock.now(),
+        updated_at: clock.now(),
+      })
+      .execute();
+    await agents.update(TENANT, agent.id, {
+      access: { connectors: ['gmail', 'notion'], tools: [] },
+    });
+    await agents.update(TENANT, agent.id, { name: 'Fin' });
+    expect(await discoveries()).toHaveLength(1);
   });
 });

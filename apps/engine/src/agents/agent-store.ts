@@ -68,6 +68,10 @@ export class AgentStore {
   onHired:
     | ((tx: Tx, tenantId: string, agent: Agent, role: Role | undefined) => Promise<void>)
     | undefined;
+  /** Runs inside an update that grants the agent connectors it didn't have. */
+  onGranted:
+    | ((tx: Tx, tenantId: string, agent: Agent, connectorKeys: string[]) => Promise<void>)
+    | undefined;
 
   constructor(
     private readonly db: Db,
@@ -157,31 +161,39 @@ export class AgentStore {
   }
 
   async update(tenantId: string, id: string, change: UpdateAgent): Promise<Agent | undefined> {
-    await this.db.kysely
-      .updateTable('agents')
-      .set({
-        name: change.name,
-        job_description: change.jobDescription,
-        access: change.access && JSON.stringify(change.access),
-        authority: change.authority && JSON.stringify(change.authority),
-        budget: change.budget && JSON.stringify(change.budget),
-        monthly_limit: change.monthlyLimit && JSON.stringify(change.monthlyLimit),
-        model: change.model,
-        fallback_model: change.fallbackModel,
-        status: change.status,
-        shadow_until:
-          change.shadow === undefined
-            ? undefined
-            : change.shadow
-              ? this.clock.now() + SHADOW_MS
-              : null,
-        updated_at: this.clock.now(),
-      })
-      .where('tenant_id', '=', tenantId)
-      .where('id', '=', id)
-      .where('status', '!=', 'fired')
-      .execute();
-    return this.get(tenantId, id);
+    return transaction(this.db, async (tx) => {
+      const before = await this.get(tenantId, id, tx);
+      await tx.db
+        .updateTable('agents')
+        .set({
+          name: change.name,
+          job_description: change.jobDescription,
+          access: change.access && JSON.stringify(change.access),
+          authority: change.authority && JSON.stringify(change.authority),
+          budget: change.budget && JSON.stringify(change.budget),
+          monthly_limit: change.monthlyLimit && JSON.stringify(change.monthlyLimit),
+          model: change.model,
+          fallback_model: change.fallbackModel,
+          status: change.status,
+          shadow_until:
+            change.shadow === undefined
+              ? undefined
+              : change.shadow
+                ? this.clock.now() + SHADOW_MS
+                : null,
+          updated_at: this.clock.now(),
+        })
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', id)
+        .where('status', '!=', 'fired')
+        .execute();
+      const agent = await this.get(tenantId, id, tx);
+      const granted = (agent?.access.connectors ?? []).filter(
+        (key) => !before?.access.connectors.includes(key),
+      );
+      if (agent && granted.length > 0) await this.onGranted?.(tx, tenantId, agent, granted);
+      return agent;
+    });
   }
 
   /** Firing keeps the record, so history and usage stay readable (AGT-4). */

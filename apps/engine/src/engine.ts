@@ -17,6 +17,7 @@ import { proactivityTools } from './proactivity/tools.js';
 import {
   DISCOVER_TASK,
   discoverHandlers,
+  discoverNewData,
   proactivityTick,
   startDiscovery,
   WATCH_TASK,
@@ -230,7 +231,10 @@ export class Engine {
           why: `A standing goal of the ${role?.name} role. Confirm it, edit it on the agent's page, or turn it down.`,
         });
       }
+      await discoverNewData(tasks, tx, tenantId, agent, agent.access.connectors);
     };
+    agents.onGranted = (tx, tenantId, agent, keys) =>
+      discoverNewData(tasks, tx, tenantId, agent, keys);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const sandbox = createSandbox(config, db, events, clock, files);
     const playbookStore = new PlaybookStore(db, clock, scheduler);
@@ -251,6 +255,12 @@ export class Engine {
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
       }),
     ];
+    connectors.onActive = async (tenantId, key) => {
+      for (const agent of await agents.list(tenantId)) {
+        if (!agent.access.connectors.includes(key)) continue;
+        await transaction(db, (tx) => discoverNewData(tasks, tx, tenantId, agent, [key]));
+      }
+    };
     const tools = toolCatalog(builtInTools, (tenantId, keys) =>
       connectors.toolsFor(tenantId, keys),
     );
@@ -342,7 +352,10 @@ export class Engine {
   async discover(agentId: string): Promise<string> {
     const agent = await this.agents.get(this.tenantId, agentId);
     if (agent?.status !== 'active') throw new HireError('That agent is not working right now');
-    return startDiscovery(this.#watch, this.tenantId, agent);
+    const task = await transaction(this.db, (tx) =>
+      startDiscovery(this.#watch.tasks, tx, this.tenantId, agent),
+    );
+    return task.id;
   }
 
   /** Digests and agents' regular checks run off one system schedule. */

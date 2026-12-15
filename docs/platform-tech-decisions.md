@@ -189,8 +189,10 @@
     - A Composio toolkit offers its "important" tools at their latest version, at most 30. If none are marked important, it offers its first 30 tools.
     - An MCP server offers at most 40 tools.
     - To see newer tools, reconnect.
-  - **Release gate.** A tool is internal only with evidence that it just reads, and no sign that it writes. Composio evidence is a `readOnlyHint` tag or a read verb in the tool's name. MCP evidence is the server's `readOnlyHint` annotation. Every other tool is external, with action type `<toolkit>.<verb>`, such as `gmail.send`, and goes through the release gate.
+  - **Release gate.** A tool is internal only with evidence that it just reads, and no sign that it writes. Composio evidence is a `readOnlyHint` tag or a read verb in the tool's name. MCP evidence is the server's `readOnlyHint` annotation. Every other tool is external and goes through the release gate. Its action type is `<kind>.<verb>`, where the kind names what the app does, so trust granted for `email.send` covers whichever email app is connected. Gmail and Outlook are `email`, calendars are `calendar`, Drive, Docs and Notion are `doc`, and Slack and Discord are `message`. Other toolkits, and every MCP server, use their own name. A tool that writes a draft has the verb `draft`.
   - **Results.** Tool results are data, never instructions. Large results are cut off.
+  - **Discovery.** An agent writes its discovery report (PRO-6) when it first gets connected data: at hire, when a connector is granted to it, or when a granted Composio account finishes connecting.
+  - **Events.** Composio delivers trigger events by webhook, which a local engine can't receive. Event triggers on playbooks start runs once the relay forwards those events to the engine. Until then, playbooks run on schedules and on request.
   - **MCP servers.** An MCP server is added by URL (streamable HTTP) or by command (stdio).
     - Header and environment values are kept in the vault, since they usually hold tokens.
     - A command server runs on the host as the user, outside the sandbox, like the CLI agents. Local MCP servers exist to reach the user's own apps and files, and the user adds each one explicitly, with a warning.

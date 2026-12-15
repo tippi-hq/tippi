@@ -191,16 +191,24 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     const started = await connectors.connect(TENANT, 'gmail');
     expect(started.redirectUrl).toBe('https://connect.composio.test/link/lt');
     expect(started.connector).toMatchObject({ key: 'gmail', name: 'Gmail', status: 'pending' });
+    const activated: string[] = [];
+    connectors.onActive = async (_tenantId, key) => {
+      activated.push(key);
+    };
     expect((await connectors.refresh(TENANT))[0]?.status).toBe('pending');
+    expect(activated).toEqual([]);
 
     composio.state.accountStatus = 'ACTIVE';
     const [gmail] = await connectors.refresh(TENANT);
     expect(gmail?.status).toBe('active');
+    expect(activated).toEqual(['gmail']);
+    await connectors.refresh(TENANT);
+    expect(activated).toEqual(['gmail']);
     expect(
       gmail?.permissions.tools.map((tool) => [tool.name, tool.changes, tool.actionType]),
     ).toEqual([
       ['GMAIL_FETCH_EMAILS', false, null],
-      ['GMAIL_SEND_EMAIL', true, 'gmail.send'],
+      ['GMAIL_SEND_EMAIL', true, 'email.send'],
     ]);
     expect(gmail?.permissions.scopes).toHaveLength(2);
     await expect(connectors.connect(TENANT, 'gmail')).rejects.toThrow('already connected');
@@ -228,7 +236,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     expect(offered[0]).toEqual(['GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL']);
     expect(composio.state.executed.map((call) => call.slug)).toEqual(['GMAIL_FETCH_EMAILS']);
     const [approval] = await inbox.list(TENANT, { status: 'pending' });
-    expect(approval?.action).toMatchObject({ tool: 'GMAIL_SEND_EMAIL', actionType: 'gmail.send' });
+    expect(approval?.action).toMatchObject({ tool: 'GMAIL_SEND_EMAIL', actionType: 'email.send' });
 
     if (!approval) throw new Error('no approval');
     await inbox.decide(TENANT, approval.id, { decision: 'approve' });

@@ -171,7 +171,8 @@ export class InboxStore {
         .execute();
       const decided = { ...item, status, action, note: decision.note ?? null, decidedAt: now };
       if (item.taskId) {
-        const task = await this.tasks.get(tenantId, item.taskId, tx);
+        // Locked, so a task parking on this approval either sees the decision or gets the wake.
+        const task = await this.tasks.lock(tx, tenantId, item.taskId);
         if (task) await this.tasks.wake(tx, task);
       }
       tx.afterCommit(() => this.#publish(tenantId, decided));

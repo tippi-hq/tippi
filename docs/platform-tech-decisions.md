@@ -57,7 +57,8 @@
   - **Limit.** Codex and Antigravity can still run some of their own read-only commands on the host under their own sandboxing. Claude Code can't, because its built-in tools are off.
   - **Subscriptions as models (MOD-2).** An agent whose model alias points at a subscription writes its chat replies through that CLI in the same way.
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
-- **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills, roles and playbooks are files.
+- **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills and roles are files.
+- **Playbooks** (decided 2026-12-15, replacing "playbooks are files"). A playbook is a plain Markdown document the user edits, stored in the engine database with its triggers, so it moves with the rest of the user's data (MOVE-5). Its numbered list items are the steps, and a step that starts with `Checkpoint:` waits for the user's approval. Each run is a task, and each step a child task. Schedules use the engine scheduler, with a cron expression and an IANA time zone.
 
 ## Data
 

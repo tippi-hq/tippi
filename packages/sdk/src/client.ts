@@ -17,15 +17,20 @@ import {
   ModelAlias,
   ModelSource,
   type NewMemory,
+  type NewPlaybook,
   type NewSession,
+  Playbook,
+  PlaybookRun,
   RoleSummary,
   SandboxStatus,
   type SendMessage,
   Session,
   Task,
   type TaskState,
+  UpcomingRuns,
   type UpdateAgent,
   type UpdateMemory,
+  type UpdatePlaybook,
   Workspace,
   WorkspaceEntry,
 } from '@dotkin/protocol';
@@ -168,6 +173,23 @@ export class DotkinClient {
       this.#request(z.array(InboxItem), 'GET', `/v1/inbox${query(filter)}`),
     decide: (id: string, decision: DecideInboxItem) =>
       this.#request(InboxItem, 'POST', `/v1/inbox/${id}/decide`, decision),
+  };
+
+  playbooks = {
+    list: (filter: { agentId?: string } = {}) =>
+      this.#request(z.array(Playbook), 'GET', `/v1/playbooks${query(filter)}`),
+    get: (id: string) => this.#request(Playbook, 'GET', `/v1/playbooks/${id}`),
+    create: (input: NewPlaybook) => this.#request(Playbook, 'POST', '/v1/playbooks', input),
+    update: (id: string, change: UpdatePlaybook) =>
+      this.#request(Playbook, 'PATCH', `/v1/playbooks/${id}`, change),
+    remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/playbooks/${id}`),
+    /** "Run now" (PB-4). */
+    run: (id: string) => this.#request(PlaybookRun, 'POST', `/v1/playbooks/${id}/run`),
+    runs: (id: string, limit?: number) =>
+      this.#request(z.array(PlaybookRun), 'GET', `/v1/playbooks/${id}/runs${query({ limit })}`),
+    /** The next times a schedule fires, in epoch ms. */
+    preview: (cron: string, timeZone: string) =>
+      this.#request(UpcomingRuns, 'GET', `/v1/schedule-preview${query({ cron, timeZone })}`),
   };
 
   async #request<T extends z.ZodType>(

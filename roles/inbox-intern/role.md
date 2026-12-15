@@ -1,6 +1,6 @@
 ---
 id: inbox-intern
-version: 1.0.0
+version: 1.1.0
 name: Inbox & Calendar Intern
 summary: Keeps your inbox moving and your calendar sane, and drafts every reply for you to approve.
 icon: inbox
@@ -10,7 +10,7 @@ model:
   fallback: fast
 access:
   connectors: [gmail, googlecalendar]
-  tools: [memory, web]
+  tools: [memory, web, playbooks]
 authority:
   email.draft: do-then-tell
   email.send: draft

@@ -1,13 +1,7 @@
-import {
-  type Agent,
-  type Message,
-  type ModelSourceKind,
-  type SendMessage,
-  SubscriptionSourceKind,
-  type ToolActivity,
-} from '@dotkin/protocol';
+import type { Agent, Message, SendMessage, ToolActivity } from '@dotkin/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
+import { runAgent } from '../agents/run-agent.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -15,9 +9,8 @@ import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
 import type { InboxStore } from '../inbox/inbox-store.js';
-import { estimateCost } from '../models/catalog.js';
-import { type ModelStore, UnknownAliasError } from '../models/model-store.js';
-import { releaseApproved, releaseGate } from '../tasks/release-gate.js';
+import type { ModelStore } from '../models/model-store.js';
+import { releaseApproved } from '../tasks/release-gate.js';
 import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
@@ -27,11 +20,9 @@ import type { EngineTool } from '../tools/tool.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
 import type { ChatStore } from './chat-store.js';
-import { cliReply } from './cli-reply.js';
 import { conversation, instructionsFor } from './prompt.js';
 
 export const CHAT_TASK = 'chat';
-const MAX_TURNS = 20;
 
 const ChatInput = z.object({ messageId: z.string(), replyId: z.string() });
 
@@ -238,91 +229,26 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   const publish = (event: Parameters<EngineEvents['emit']>[0]['event']) =>
     deps.events.emit({ tenantId: task.tenantId, event });
   const tools = deps.tools.filter((tool) => task.scope.tools.includes(tool.group));
-  const instructions = instructionsFor(agent, deps.clock.now());
-  const release = releaseGate(deps, context, agent, () => deps.clock.now());
   const messages = await conversation(deps, task.tenantId, message);
-  const onDelta = (delta: string) =>
-    publish({ type: 'message.delta', messageId: replyId, sessionId: message.sessionId, delta });
-  const onActivity = (activity: ToolActivity) => {
-    activities.set(activity.callId, activity);
-    publish({
-      type: 'message.activity',
-      messageId: replyId,
-      sessionId: message.sessionId,
-      activity,
-    });
-  };
-  const recordUsage = async (
-    model: { alias: string; kind: ModelSourceKind; modelId: string },
-    usage: { inputTokens: number; outputTokens: number },
-  ) => {
-    const costMicros = estimateCost(
-      model.kind,
-      model.modelId,
-      usage.inputTokens,
-      usage.outputTokens,
-    );
-    context.addUsage({ ...usage, costMicros });
-    await deps.db.kysely
-      .insertInto('usage_records')
-      .values({
-        id: newId(),
-        tenant_id: task.tenantId,
-        agent_id: agent.id,
-        task_id: task.id,
-        alias: model.alias,
-        model_id: model.modelId,
-        input_tokens: usage.inputTokens,
-        output_tokens: usage.outputTokens,
-        cost_micros: costMicros,
-        created_at: deps.clock.now(),
-      })
-      .execute();
-  };
   let content: string;
   try {
-    const target = await askIfMissing(agent.model, (alias) =>
-      deps.models.target(task.tenantId, alias),
-    );
-    if (SubscriptionSourceKind.safeParse(target.kind).success) {
-      content = await cliReply({
-        context,
-        grants: deps.grants,
-        home: deps.home,
-        kind: SubscriptionSourceKind.parse(target.kind),
-        modelId: target.modelId,
-        instructions,
-        messages,
-        tools,
-        onDelta,
-        onActivity,
-        release,
-        onUsage: (usage) => recordUsage(target, usage),
-      });
-    } else {
-      // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
-      const { runAgentLoop } = await import('../agents/agent-loop.js');
-      const result = await runAgentLoop({
-        context,
-        models: async () => ({
-          primary: await askIfMissing(agent.model, (alias) =>
-            deps.models.resolve(task.tenantId, alias),
-          ),
-          fallback: agent.fallbackModel
-            ? await deps.models.resolve(task.tenantId, agent.fallbackModel).catch(() => undefined)
-            : undefined,
-        }),
-        instructions,
-        messages,
-        tools,
-        maxTurns: MAX_TURNS,
-        onDelta,
-        onActivity,
-        release,
-        onUsage: recordUsage,
-      });
-      content = result.text;
-    }
+    content = await runAgent(deps, context, {
+      agent,
+      instructions: instructionsFor(agent, deps.clock.now()),
+      messages,
+      tools,
+      onDelta: (delta) =>
+        publish({ type: 'message.delta', messageId: replyId, sessionId: message.sessionId, delta }),
+      onActivity: (activity) => {
+        activities.set(activity.callId, activity);
+        publish({
+          type: 'message.activity',
+          messageId: replyId,
+          sessionId: message.sessionId,
+          activity,
+        });
+      },
+    });
   } catch (error) {
     // In chat, a question for the user is the reply: their next message answers it.
     if (!(error instanceof EscalationError)) throw error;
@@ -344,18 +270,4 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
     }),
   );
   return { kind: 'advance', note: `Wrote a reply using ${activities.size} tool calls` };
-}
-
-/** A missing model is a question for the user, not a failure. */
-async function askIfMissing<T>(alias: string, lookup: (alias: string) => Promise<T>): Promise<T> {
-  try {
-    return await lookup(alias);
-  } catch (error) {
-    if (error instanceof UnknownAliasError) {
-      throw new EscalationError(
-        `I don't have a model to think with yet: "${alias}" isn't set up. Add one in Settings → Models.`,
-      );
-    }
-    throw error;
-  }
 }

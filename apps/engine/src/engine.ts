@@ -14,6 +14,10 @@ import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
+import { PLAYBOOK_SCHEDULE_JOB, PlaybookStore } from './playbooks/playbook-store.js';
+import { Playbooks } from './playbooks/playbooks.js';
+import { PLAYBOOK_RUN_TASK, playbookRunHandlers } from './playbooks/run-task.js';
+import { PLAYBOOK_STEP_TASK, playbookStepHandlers } from './playbooks/step-task.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { Scheduler } from './queue/scheduler.js';
@@ -28,6 +32,7 @@ import { TaskStore } from './tasks/task-store.js';
 import { codingTool } from './tools/coding.js';
 import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
+import { playbookTools } from './tools/playbooks.js';
 import { browserTool, shellTools } from './tools/sandbox.js';
 import { webFetch } from './tools/web-fetch.js';
 import { WorkspaceFiles } from './workspaces/files.js';
@@ -58,6 +63,7 @@ interface EngineParts {
   files: WorkspaceFiles;
   inbox: InboxStore;
   sandbox: SandboxManager;
+  playbooks: Playbooks;
 }
 
 export interface EngineOptions {
@@ -95,6 +101,8 @@ export class Engine {
   readonly files: WorkspaceFiles;
   /** Workspace sandboxes (WS-3). */
   readonly sandbox: SandboxManager;
+  /** Playbooks and their runs (PB-1..PB-6). Connectors report events to it. */
+  readonly playbooks: Playbooks;
   readonly systemJobs = new Map<string, SystemJobHandler>();
   readonly #port: { value: number };
   readonly #wake: Wake;
@@ -122,6 +130,8 @@ export class Engine {
     this.files = parts.files;
     this.sandbox = parts.sandbox;
     this.inbox = parts.inbox;
+    this.playbooks = parts.playbooks;
+    this.systemJobs.set(PLAYBOOK_SCHEDULE_JOB, parts.playbooks.onScheduledJob);
     this.#port = parts.port;
   }
 
@@ -176,11 +186,13 @@ export class Engine {
     const files = new WorkspaceFiles(db, clock, config.home);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const sandbox = createSandbox(config, db, events, clock, files);
+    const playbookStore = new PlaybookStore(db, clock, scheduler);
     const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
     const tools = [
       webFetch,
       ...sandboxTools,
       ...memoryTools(memory),
+      ...playbookTools(playbookStore),
       browserTool(sandbox, events),
       codingTool({
         grants,
@@ -206,6 +218,9 @@ export class Engine {
     };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
+    const playbookDeps = { ...chatDeps, store: playbookStore };
+    handlers.set(PLAYBOOK_RUN_TASK, playbookRunHandlers(playbookDeps));
+    handlers.set(PLAYBOOK_STEP_TASK, playbookStepHandlers(playbookDeps));
     return new Engine({
       config,
       install,
@@ -229,6 +244,7 @@ export class Engine {
       port,
       files,
       sandbox,
+      playbooks: new Playbooks(playbookDeps),
     });
   }
 

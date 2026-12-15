@@ -1,6 +1,6 @@
 ---
 id: writer
-version: 1.0.0
+version: 1.1.0
 name: Writer
 summary: Researches, outlines and drafts articles and posts in your voice, with every claim sourced.
 icon: pen
@@ -10,7 +10,7 @@ model:
   fallback: fast
 access:
   connectors: [googledrive, notion]
-  tools: [memory, web, files]
+  tools: [memory, web, files, playbooks]
 authority:
   doc.create: do-then-tell
   post.publish: draft

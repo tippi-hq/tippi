@@ -24,6 +24,8 @@ export interface Database {
   inbox_items: InboxItemRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
+  playbooks: PlaybookRow;
+  playbook_runs: PlaybookRunRow;
 }
 
 export interface ArtifactVersionRow {
@@ -297,4 +299,34 @@ export interface InboxItemRow {
   note: string | null;
   created_at: number;
   decided_at: number | null;
+}
+
+export interface PlaybookRow {
+  id: string;
+  tenant_id: string;
+  agent_id: string;
+  title: string;
+  /** Markdown; its numbered list items are the steps. */
+  document: string;
+  /** JSON array of triggers. */
+  triggers: string;
+  enabled: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PlaybookRunRow {
+  /** The run's task. */
+  task_id: string;
+  tenant_id: string;
+  playbook_id: string;
+  /** Title and document as they were when the run started. */
+  title: string;
+  document: string;
+  /** JSON connector event that started the run, if one did. */
+  event: string | null;
+  /** Output of the steps finished so far. */
+  output: string | null;
+  created_at: number;
+  updated_at: number;
 }

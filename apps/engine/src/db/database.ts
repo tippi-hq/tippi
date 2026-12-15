@@ -6,6 +6,7 @@ import * as agentsChatModels from './migrations/0002-agents-chat-models.js';
 import * as workspaceFiles from './migrations/0003-workspace-files.js';
 import * as inbox from './migrations/0004-inbox.js';
 import * as memory from './migrations/0005-memory.js';
+import * as playbooks from './migrations/0007-playbooks.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -27,6 +28,7 @@ const migrations: Record<string, Migration> = {
   '0003-workspace-files': workspaceFiles,
   '0004-inbox': inbox,
   '0005-memory': memory,
+  '0007-playbooks': playbooks,
 };
 
 const INT8_OID = 20;

@@ -163,7 +163,7 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
                       @click="decide(item, 'approve')"
                     />
                     <UButton
-                      v-if="edits[item.id] === undefined"
+                      v-if="item.action && edits[item.id] === undefined"
                       label="Edit"
                       icon="i-lucide-pencil"
                       color="neutral"

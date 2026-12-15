@@ -8,9 +8,11 @@
     "dev": "nuxt dev",
     "build": "nuxt generate",
     "typecheck": "nuxt typecheck",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@comark/nuxt": "0.10.1",
     "@dotkin/protocol": "workspace:*",
     "@dotkin/sdk": "workspace:*",
     "@iconify-json/lucide": "1.2.166",

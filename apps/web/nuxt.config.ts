@@ -11,7 +11,7 @@ export default defineNuxtConfig({
   ssr: false,
   devtools: { enabled: false },
   telemetry: false,
-  modules: ['@nuxt/ui'],
+  modules: ['@nuxt/ui', '@comark/nuxt'],
   css: ['~/assets/css/main.css'],
   app: {
     head: {

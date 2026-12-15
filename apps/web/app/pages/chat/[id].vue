@@ -189,15 +189,20 @@ onMounted(load);
                     :error="part.state === 'failed'"
                     disabled
                   />
-                  <p v-if="entry.message.content" class="whitespace-pre-wrap">{{ entry.message.content }}</p>
+                  <ChatMarkdown
+                    v-if="entry.message.author === 'agent' && entry.message.content"
+                    :value="entry.message.content"
+                    :streaming="entry.message.status === 'streaming'"
+                  />
+                  <p v-else-if="entry.message.content" class="whitespace-pre-wrap">{{ entry.message.content }}</p>
+                  <UChatShimmer
+                    v-else-if="entry.message.status === 'streaming' && entry.message.parts.length === 0"
+                    text="Thinking…"
+                  />
                   <MessageAttachments
                     v-if="session"
                     :workspace-id="session.workspaceId"
                     :attachments="entry.message.attachments"
-                  />
-                  <UChatShimmer
-                    v-else-if="entry.message.status === 'streaming' && entry.message.parts.length === 0"
-                    text="Thinking…"
                   />
                   <p v-if="entry.message.status === 'stopped'" class="text-sm text-muted">Stopped.</p>
                   <p v-if="entry.message.status === 'failed'" class="text-sm text-error">

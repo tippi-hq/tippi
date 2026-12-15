@@ -25,3 +25,6 @@ export function useEngineEvents(listener: Listener): void {
   listeners.add(listener);
   onScopeDispose(() => listeners.delete(listener));
 }
+
+/** Inside the Mac or iOS shell, which shows notifications natively. */
+export const isInShell = (): boolean => navigator.userAgent.includes('DotkinShell');

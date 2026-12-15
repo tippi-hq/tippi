@@ -18,6 +18,8 @@ final class EngineProcess {
     /// Where the engine reaches the sandbox host. Nil if it could not start: the engine then runs
     /// without sandboxes.
     var sandbox: SandboxEndpoint?
+    /// Called each time an engine is ready, with where to reach it.
+    var onReady: ((_ origin: URL, _ token: String) -> Void)?
 
     private var process: Process?
     private var quickFailures = 0
@@ -106,6 +108,7 @@ final class EngineProcess {
         }
         logger.info("engine ready on port \(ready.port)")
         state = .ready(url: url, origin: origin, token: token)
+        onReady?(origin, token)
     }
 
     private func exited(status: Int32, after seconds: TimeInterval) {

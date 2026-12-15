@@ -24,6 +24,7 @@ export interface Database {
   inbox_items: InboxItemRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
+  goals: GoalRow;
 }
 
 export interface ArtifactVersionRow {
@@ -294,9 +295,22 @@ export interface InboxItemRow {
   action: string | null;
   /** Identifies the action within its task, so a replayed turn asks only once. */
   action_key: string | null;
+  /** What the item is about: a proposed goal's ID, or a finding's dedupe key. */
+  ref: string | null;
   status: string;
   urgent: number;
   note: string | null;
   created_at: number;
   decided_at: number | null;
+}
+
+export interface GoalRow {
+  id: string;
+  tenant_id: string;
+  agent_id: string;
+  text: string;
+  /** proposed | active | retired */
+  status: string;
+  created_at: number;
+  updated_at: number;
 }

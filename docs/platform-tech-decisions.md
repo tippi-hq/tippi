@@ -140,7 +140,7 @@
   - background engine service
   - Apple Containerization
   - computer use
-  - notifications
+  - notifications: the shell listens on the engine's events socket and shows its `notification` events. The engine decides what may interrupt (approvals and urgent items, outside quiet hours); everything else waits for the digests.
 
   Its only dependency on our servers is the relay (push and Composio), which can be swapped out.
   - **UI is served by the connected engine:** the local engine on `127.0.0.1` (random port, per-launch token, origin check), or the cloud. The UI always matches the engine's version.

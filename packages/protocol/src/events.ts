@@ -30,6 +30,13 @@ export const ServerEvent = z.discriminatedUnion('type', [
     data: z.string(),
   }),
   z.object({ type: z.literal('inbox'), item: InboxItem }),
+  /** Something worth interrupting the user for, outside quiet hours (PRO-4). Shells show it natively. */
+  z.object({
+    type: z.literal('notification'),
+    title: z.string(),
+    body: z.string(),
+    itemId: Id.nullable(),
+  }),
   z.object({ type: z.literal('sandbox.state'), workspaceId: Id, state: SandboxState }),
   /** The sandbox browser's page after an action, for the live browser view (WS-4). */
   z.object({

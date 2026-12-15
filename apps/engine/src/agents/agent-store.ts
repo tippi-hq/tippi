@@ -64,6 +64,11 @@ export function agentFromRow(row: AgentRow): Agent {
 
 /** Hire, edit, pause and fire agents (AGT-1). */
 export class AgentStore {
+  /** Runs inside the hire's transaction, e.g. to propose the role's standing goals. */
+  onHired:
+    | ((tx: Tx, tenantId: string, agent: Agent, role: Role | undefined) => Promise<void>)
+    | undefined;
+
   constructor(
     private readonly db: Db,
     private readonly clock: Clock,
@@ -124,7 +129,9 @@ export class AgentStore {
         attachments: [],
         status: 'complete',
       });
-      return { agent: agentFromRow(row), session };
+      const agent = agentFromRow(row);
+      await this.onHired?.(tx, tenantId, agent, role);
+      return { agent, session };
     });
   }
 

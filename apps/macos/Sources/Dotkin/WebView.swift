@@ -10,7 +10,10 @@ struct WebView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(origin: origin) }
 
     func makeNSView(context: Context) -> WKWebView {
-        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let configuration = WKWebViewConfiguration()
+        // The web UI leaves notifications to the shell when it sees this.
+        configuration.applicationNameForUserAgent = "DotkinShell"
+        let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true

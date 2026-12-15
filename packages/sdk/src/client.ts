@@ -4,9 +4,11 @@ import {
   AgentUsage,
   ArtifactVersion,
   Attachment,
+  AttentionSettings,
   AvailableModel,
   type DecideInboxItem,
   DetectedSource,
+  Goal,
   Health,
   type HireAgent,
   InboxItem,
@@ -16,6 +18,7 @@ import {
   Message,
   ModelAlias,
   ModelSource,
+  type NewGoal,
   type NewMemory,
   type NewSession,
   RoleSummary,
@@ -25,6 +28,7 @@ import {
   Task,
   type TaskState,
   type UpdateAgent,
+  type UpdateGoal,
   type UpdateMemory,
   Workspace,
   WorkspaceEntry,
@@ -161,6 +165,24 @@ export class DotkinClient {
     update: (id: string, change: UpdateMemory) =>
       this.#request(Memory, 'PATCH', `/v1/memories/${id}`, change),
     delete: (id: string) => this.#request(NoContent, 'DELETE', `/v1/memories/${id}`),
+  };
+
+  goals = {
+    list: (agentId: string) => this.#request(z.array(Goal), 'GET', `/v1/agents/${agentId}/goals`),
+    add: (agentId: string, goal: NewGoal) =>
+      this.#request(Goal, 'POST', `/v1/agents/${agentId}/goals`, goal),
+    update: (id: string, change: UpdateGoal) =>
+      this.#request(Goal, 'PATCH', `/v1/goals/${id}`, change),
+  };
+
+  /** Start an agent's discovery report on the data it can reach (PRO-6). */
+  discover = (agentId: string) =>
+    this.#request(z.object({ taskId: z.string() }), 'POST', `/v1/agents/${agentId}/discover`);
+
+  attention = {
+    get: () => this.#request(AttentionSettings, 'GET', '/v1/settings/attention'),
+    set: (settings: AttentionSettings) =>
+      this.#request(AttentionSettings, 'PUT', '/v1/settings/attention', settings),
   };
 
   inbox = {

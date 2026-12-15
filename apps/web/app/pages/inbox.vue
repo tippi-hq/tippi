@@ -9,6 +9,7 @@ const toast = useToast();
 const { agents, refresh: refreshAgents } = useAgents();
 
 const view = ref(NEEDS_YOU);
+const settingsOpen = ref(false);
 const items = ref<InboxItem[]>([]);
 const loading = ref(false);
 const tabs = [
@@ -23,6 +24,7 @@ const kindLabels: Record<InboxKind, string> = {
   finding: 'Worth knowing',
   digest: 'Digest',
   conflict: 'Conflict',
+  goal: 'Proposed goal',
 };
 
 const shown = computed(() =>
@@ -116,7 +118,17 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="Inbox" />
+      <UDashboardNavbar title="Inbox">
+        <template #right>
+          <UButton
+            label="Digests and quiet hours"
+            icon="i-lucide-bell"
+            color="neutral"
+            variant="outline"
+            @click="settingsOpen = true"
+          />
+        </template>
+      </UDashboardNavbar>
       <UDashboardToolbar>
         <UTabs v-model="view" :items="tabs" :content="false" size="sm" />
       </UDashboardToolbar>
@@ -206,6 +218,15 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
                       @click="decide(item, 'reject')"
                     />
                   </template>
+                  <template v-else-if="item.kind === 'goal'">
+                    <UButton label="Confirm goal" icon="i-lucide-target" @click="decide(item, 'approve')" />
+                    <UButton
+                      label="Turn down"
+                      color="neutral"
+                      variant="outline"
+                      @click="decide(item, 'reject')"
+                    />
+                  </template>
                   <UButton
                     v-else
                     label="Dismiss"
@@ -223,6 +244,7 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
           </li>
         </ul>
       </div>
+      <AttentionSettings v-model:open="settingsOpen" />
     </template>
   </UDashboardPanel>
 </template>

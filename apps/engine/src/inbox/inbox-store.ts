@@ -27,6 +27,7 @@ export interface NewInboxItem {
   evidence?: InboxItem['evidence'];
   action?: InboxItem['action'];
   actionKey?: string;
+  ref?: string;
   status?: InboxItem['status'];
   urgent?: boolean;
 }
@@ -53,6 +54,7 @@ function itemFromRow(row: InboxItemRow): InboxItem {
     evidence: parseJson(z.array(Evidence), row.evidence, 'inbox_items.evidence'),
     action:
       row.action === null ? null : parseJson(ProposedAction, row.action, 'inbox_items.action'),
+    ref: row.ref,
     status: InboxStatus.parse(row.status),
     urgent: row.urgent === 1,
     note: row.note,
@@ -61,8 +63,17 @@ function itemFromRow(row: InboxItemRow): InboxItem {
   };
 }
 
+/** What else changes, in the same transaction, when an item of a kind is decided. */
+export type InboxReactions = Partial<
+  Record<InboxItem['kind'], (tx: Tx, tenantId: string, item: InboxItem) => Promise<void>>
+>;
+
 /** The user's inbox (SAFE-1). Deciding an approval wakes the task waiting on it. */
 export class InboxStore {
+  readonly reactions: InboxReactions = {};
+  /** Told about each new item once it is committed, e.g. to decide whether to interrupt. */
+  onAdded: ((tenantId: string, item: InboxItem) => void) | undefined;
+
   constructor(
     private readonly db: Db,
     private readonly clock: Clock,
@@ -83,6 +94,7 @@ export class InboxStore {
       evidence: JSON.stringify(item.evidence ?? []),
       action: item.action ? JSON.stringify(item.action) : null,
       action_key: item.actionKey ?? null,
+      ref: item.ref ?? null,
       status: item.status ?? 'pending',
       urgent: item.urgent ? 1 : 0,
       note: null,
@@ -91,7 +103,10 @@ export class InboxStore {
     };
     await tx.db.insertInto('inbox_items').values(row).execute();
     const added = itemFromRow(row);
-    tx.afterCommit(() => this.#publish(item.tenantId, added));
+    tx.afterCommit(() => {
+      this.#publish(item.tenantId, added);
+      this.onAdded?.(item.tenantId, added);
+    });
     return added;
   }
 
@@ -147,8 +162,8 @@ export class InboxStore {
       const item = await this.get(tenantId, id, tx);
       if (!item) throw new InboxError('Not found', 'not-found');
       if (item.status !== 'pending') throw new InboxError('Already decided', 'conflict');
-      if (decision.decision !== 'dismiss' && item.kind !== 'approval') {
-        throw new InboxError('Only approvals can be approved or rejected', 'conflict');
+      if (decision.decision !== 'dismiss' && item.kind !== 'approval' && item.kind !== 'goal') {
+        throw new InboxError('Only approvals and goals can be approved or rejected', 'conflict');
       }
       const status: InboxItem['status'] =
         decision.decision === 'approve'
@@ -170,6 +185,7 @@ export class InboxStore {
         .where('id', '=', id)
         .execute();
       const decided = { ...item, status, action, note: decision.note ?? null, decidedAt: now };
+      await this.reactions[item.kind]?.(tx, tenantId, decided);
       if (item.taskId) {
         const task = await this.tasks.get(tenantId, item.taskId, tx);
         if (task) await this.tasks.wake(tx, task);
@@ -177,6 +193,53 @@ export class InboxStore {
       tx.afterCommit(() => this.#publish(tenantId, decided));
       return decided;
     });
+  }
+
+  /** Items of one agent about one thing (`ref`), newest first. */
+  async byRef(tenantId: string, agentId: string, ref: string, tx?: Tx): Promise<InboxItem[]> {
+    const rows = await (tx ? tx.db : this.db.kysely)
+      .selectFrom('inbox_items')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('agent_id', '=', agentId)
+      .where('ref', '=', ref)
+      .orderBy('created_at', 'desc')
+      .execute();
+    return rows.map(itemFromRow);
+  }
+
+  /** Items created since `since`, oldest first, for digests. */
+  async since(tenantId: string, since: number): Promise<InboxItem[]> {
+    const rows = await this.db.kysely
+      .selectFrom('inbox_items')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('created_at', '>', since)
+      .orderBy('created_at')
+      .execute();
+    return rows.map(itemFromRow);
+  }
+
+  /** Refresh a finding's evidence after a re-check, or close it (PRO-7). */
+  async update(
+    tx: Tx,
+    tenantId: string,
+    id: string,
+    change: { evidence?: InboxItem['evidence']; status?: InboxItem['status']; note?: string },
+  ): Promise<void> {
+    await tx.db
+      .updateTable('inbox_items')
+      .set({
+        evidence: change.evidence && JSON.stringify(change.evidence),
+        status: change.status,
+        note: change.note,
+        decided_at: change.status ? this.clock.now() : undefined,
+      })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .execute();
+    const updated = await this.get(tenantId, id, tx);
+    if (updated) tx.afterCommit(() => this.#publish(tenantId, updated));
   }
 
   /** Mark an approved action as carried out. */

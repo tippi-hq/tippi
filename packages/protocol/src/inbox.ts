@@ -5,7 +5,15 @@ import { Id, Timestamp } from './ids.js';
  * Everything an agent brings to the user (SAFE-1, PRO-2..4): actions waiting for approval,
  * things it did and told, what it would have done in its shadow week, findings and digests.
  */
-export const InboxKind = z.enum(['approval', 'done', 'shadow', 'finding', 'digest', 'conflict']);
+export const InboxKind = z.enum([
+  'approval',
+  'done',
+  'shadow',
+  'finding',
+  'digest',
+  'conflict',
+  'goal',
+]);
 export type InboxKind = z.infer<typeof InboxKind>;
 
 export const InboxStatus = z.enum(['pending', 'approved', 'rejected', 'dismissed', 'done']);
@@ -40,6 +48,8 @@ export const InboxItem = z.object({
   why: z.string(),
   evidence: z.array(Evidence),
   action: ProposedAction.nullable(),
+  /** What the item is about, by kind: the proposed goal's ID, or a finding's dedupe key. */
+  ref: z.string().nullable(),
   status: InboxStatus,
   urgent: z.boolean(),
   note: z.string().nullable(),

@@ -38,6 +38,10 @@ async function countPending() {
 }
 useEngineEvents((event) => {
   if (event.type === 'inbox') void countPending();
+  // The Mac shell shows these natively; in a browser, a toast is the interruption.
+  if (event.type === 'notification' && !isInShell()) {
+    toast.add({ title: event.title, description: event.body, icon: 'i-lucide-bell' });
+  }
 });
 
 async function togglePauseAll(paused: boolean) {

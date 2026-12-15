@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { AgentStore } from './agents/agent-store.js';
+import { AgentStore, HireError } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
@@ -7,8 +7,25 @@ import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
 import { type Db, openDatabase } from './db/database.js';
+import { transaction } from './db/transaction.js';
 import { EngineEvents } from './events.js';
 import { InboxStore } from './inbox/inbox-store.js';
+import { Attention } from './proactivity/attention.js';
+import { GoalStore } from './proactivity/goals.js';
+import { proactivityTools } from './proactivity/tools.js';
+import {
+  DISCOVER_TASK,
+  discoverHandlers,
+  proactivityTick,
+  startDiscovery,
+  WATCH_TASK,
+  type WatchDeps,
+  watchHandlers,
+} from './proactivity/watch.js';
+
+/** System job (and schedule name) for digests and agents' regular checks. */
+const PROACTIVITY_JOB = 'proactivity.tick';
+
 import { type Install, loadInstall } from './install.js';
 import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
@@ -57,6 +74,9 @@ interface EngineParts {
   port: { value: number };
   files: WorkspaceFiles;
   inbox: InboxStore;
+  goals: GoalStore;
+  attention: Attention;
+  watch: WatchDeps;
   sandbox: SandboxManager;
 }
 
@@ -87,6 +107,9 @@ export class Engine {
   readonly chatService: ChatService;
   readonly memory: MemoryStore;
   readonly inbox: InboxStore;
+  readonly goals: GoalStore;
+  readonly attention: Attention;
+  readonly #watch: WatchDeps;
   /** Role templates, read once and cached. */
   readonly roles: () => Promise<readonly Role[]>;
   /** Tools lent to CLI agents over MCP, per task. */
@@ -122,6 +145,10 @@ export class Engine {
     this.files = parts.files;
     this.sandbox = parts.sandbox;
     this.inbox = parts.inbox;
+    this.goals = parts.goals;
+    this.attention = parts.attention;
+    this.#watch = parts.watch;
+    this.systemJobs.set(PROACTIVITY_JOB, (job) => proactivityTick(this.#watch, job.tenantId));
     this.#port = parts.port;
   }
 
@@ -174,6 +201,18 @@ export class Engine {
       options.embedder ?? localEmbedder(join(config.home, 'models'), clock),
     );
     const files = new WorkspaceFiles(db, clock, config.home);
+    const goals = new GoalStore(db, clock, inbox);
+    const attention = new Attention(db, clock, events, inbox);
+    agents.onHired = async (tx, tenantId, agent, role) => {
+      for (const goal of role?.standingGoals ?? []) {
+        await goals.propose(tx, {
+          tenantId,
+          agentId: agent.id,
+          text: goal,
+          why: `A standing goal of the ${role?.name} role. Confirm it, edit it on the agent's page, or turn it down.`,
+        });
+      }
+    };
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const sandbox = createSandbox(config, db, events, clock, files);
     const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
@@ -181,6 +220,7 @@ export class Engine {
       webFetch,
       ...sandboxTools,
       ...memoryTools(memory),
+      ...proactivityTools({ db, clock, inbox, goals }),
       browserTool(sandbox, events),
       codingTool({
         grants,
@@ -206,6 +246,9 @@ export class Engine {
     };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
+    const watchDeps = { ...chatDeps, goals, attention };
+    handlers.set(WATCH_TASK, watchHandlers(watchDeps));
+    handlers.set(DISCOVER_TASK, discoverHandlers(watchDeps));
     return new Engine({
       config,
       install,
@@ -224,6 +267,9 @@ export class Engine {
       chatService,
       memory,
       inbox,
+      goals,
+      attention,
+      watch: watchDeps,
       roles,
       grants,
       port,
@@ -256,7 +302,35 @@ export class Engine {
       worker.start();
       this.#workers.push(worker);
     }
+    await this.#ensureProactivitySchedule();
     this.scheduler.start();
+  }
+
+  /** Start the discovery report for an agent (PRO-6). */
+  async discover(agentId: string): Promise<string> {
+    const agent = await this.agents.get(this.tenantId, agentId);
+    if (agent?.status !== 'active') throw new HireError('That agent is not working right now');
+    return startDiscovery(this.#watch, this.tenantId, agent);
+  }
+
+  /** Digests and agents' regular checks run off one system schedule. */
+  async #ensureProactivitySchedule(): Promise<void> {
+    const existing = await this.db.kysely
+      .selectFrom('schedules')
+      .select('id')
+      .where('tenant_id', '=', this.tenantId)
+      .where('name', '=', PROACTIVITY_JOB)
+      .executeTakeFirst();
+    if (existing) return;
+    await transaction(this.db, (tx) =>
+      this.scheduler.create(tx, {
+        tenantId: this.tenantId,
+        name: PROACTIVITY_JOB,
+        cron: '*/5 * * * *',
+        timeZone: 'UTC',
+        target: { lane: 'system', payload: { type: PROACTIVITY_JOB } },
+      }),
+    );
   }
 
   async stop(): Promise<void> {

@@ -4,7 +4,6 @@ import { transaction } from '../src/db/transaction.js';
 import { type NewJob, RetryableError } from '../src/queue/job.js';
 import { Queue } from '../src/queue/queue.js';
 import { RateLimiter } from '../src/queue/rate-limit.js';
-import { nextRunAt, Scheduler } from '../src/queue/scheduler.js';
 import { createWake, type Wake } from '../src/queue/wake.js';
 import { LaneWorker } from '../src/queue/worker.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -164,29 +163,6 @@ describe.each(DATABASE_KINDS)('queue contract (%s)', (kind) => {
     expect(await db.kysely.selectFrom('jobs').selectAll().execute()).toEqual([]);
   });
 
-  it('fires each due schedule once and collapses missed runs into one', async () => {
-    const scheduler = new Scheduler(db, queue, clock);
-    await transaction(db, (tx) =>
-      scheduler.create(tx, {
-        tenantId: 't1',
-        name: 'weekly',
-        cron: '0 9 * * 1',
-        timeZone: 'Europe/London',
-        target: { lane: 'system', payload: { playbookId: 'p1' } },
-      }),
-    );
-    expect(await scheduler.tick()).toBe(0);
-    // Three weeks of downtime: one catch-up run, not three.
-    clock.time = T0 + 21 * 24 * 3600_000 + 3600_000;
-    expect(await scheduler.tick()).toBe(1);
-    expect(await scheduler.tick()).toBe(0);
-    const jobs = await db.kysely.selectFrom('jobs').selectAll().execute();
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]?.kind).toBe('cron');
-    const schedule = await db.kysely.selectFrom('schedules').selectAll().executeTakeFirstOrThrow();
-    expect(Number(schedule.next_run_at)).toBe(Date.UTC(2026, 1, 2, 9, 0, 0));
-  });
-
   it('shares token buckets and reports how long to wait', async () => {
     const limiter = new RateLimiter(db, clock);
     const spec = { capacity: 2, refillPerSecond: 1 };
@@ -195,12 +171,5 @@ describe.each(DATABASE_KINDS)('queue contract (%s)', (kind) => {
     expect(await limiter.take('anthropic', spec)).toEqual({ ok: false, waitMs: 1000 });
     clock.time = T0 + 1000;
     expect(await limiter.take('anthropic', spec)).toEqual({ ok: true });
-  });
-});
-
-describe('nextRunAt', () => {
-  it('honours the time zone', () => {
-    // 09:00 in New York on a winter Monday is 14:00 UTC.
-    expect(nextRunAt('0 9 * * 1', 'America/New_York', T0)).toBe(Date.UTC(2026, 0, 5, 14, 0, 0));
   });
 });

@@ -9,7 +9,6 @@ const toast = useToast();
 const { agents, refresh: refreshAgents } = useAgents();
 
 const view = ref(NEEDS_YOU);
-const settingsOpen = ref(false);
 const items = ref<InboxItem[]>([]);
 const loading = ref(false);
 const tabs = [
@@ -118,17 +117,7 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="Inbox">
-        <template #right>
-          <UButton
-            label="Digests and quiet hours"
-            icon="i-lucide-bell"
-            color="neutral"
-            variant="outline"
-            @click="settingsOpen = true"
-          />
-        </template>
-      </UDashboardNavbar>
+      <UDashboardNavbar title="Inbox" />
       <UDashboardToolbar>
         <UTabs v-model="view" :items="tabs" :content="false" size="sm" />
       </UDashboardToolbar>
@@ -253,7 +242,6 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
           </li>
         </ul>
       </div>
-      <AttentionSettings v-model:open="settingsOpen" />
     </template>
   </UDashboardPanel>
 </template>

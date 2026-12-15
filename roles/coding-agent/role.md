@@ -22,8 +22,6 @@ budget:
 greeting: >-
   Hi! I'm your coding agent. Point me at a repository and an issue, or describe what you want
   built, and I'll come back with a plan before I write any code.
-standingGoals:
-  - Every pull request I open has passing tests and a clear description.
 accepts:
   - kind: assign
     what: Implement, fix or review a change in a repository

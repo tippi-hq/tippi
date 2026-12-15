@@ -11,6 +11,7 @@ import * as playbooks from './migrations/0007-playbooks.js';
 import * as agentLimits from './migrations/0008-agent-limits.js';
 import * as proactivity from './migrations/0009-proactivity.js';
 import * as team from './migrations/0010-team.js';
+import * as removePlaybooksProactivity from './migrations/0011-remove-playbooks-proactivity.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -37,6 +38,7 @@ const migrations: Record<string, Migration> = {
   '0010-team': team,
   '0006-connectors': connectors,
   '0007-playbooks': playbooks,
+  '0011-remove-playbooks-proactivity': removePlaybooksProactivity,
 };
 
 const INT8_OID = 20;

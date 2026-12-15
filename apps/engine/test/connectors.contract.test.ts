@@ -191,19 +191,11 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     const started = await connectors.connect(TENANT, 'gmail');
     expect(started.redirectUrl).toBe('https://connect.composio.test/link/lt');
     expect(started.connector).toMatchObject({ key: 'gmail', name: 'Gmail', status: 'pending' });
-    const activated: string[] = [];
-    connectors.onActive = async (_tenantId, key) => {
-      activated.push(key);
-    };
     expect((await connectors.refresh(TENANT))[0]?.status).toBe('pending');
-    expect(activated).toEqual([]);
 
     composio.state.accountStatus = 'ACTIVE';
     const [gmail] = await connectors.refresh(TENANT);
     expect(gmail?.status).toBe('active');
-    expect(activated).toEqual(['gmail']);
-    await connectors.refresh(TENANT);
-    expect(activated).toEqual(['gmail']);
     expect(
       gmail?.permissions.tools.map((tool) => [tool.name, tool.changes, tool.actionType]),
     ).toEqual([

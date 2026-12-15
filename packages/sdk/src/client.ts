@@ -5,7 +5,6 @@ import {
   AgentUsage,
   ArtifactVersion,
   Attachment,
-  AttentionSettings,
   AvailableModel,
   ComposioSetup,
   Connector,
@@ -13,7 +12,6 @@ import {
   type ConnectToolkit,
   type DecideInboxItem,
   DetectedSource,
-  Goal,
   Health,
   type HireAgent,
   InboxItem,
@@ -23,12 +21,8 @@ import {
   Message,
   ModelAlias,
   ModelSource,
-  type NewGoal,
   type NewMemory,
-  type NewPlaybook,
   type NewSession,
-  Playbook,
-  PlaybookRun,
   RoleSummary,
   SandboxStatus,
   type SendMessage,
@@ -37,11 +31,8 @@ import {
   Task,
   type TaskState,
   Toolkit,
-  UpcomingRuns,
   type UpdateAgent,
-  type UpdateGoal,
   type UpdateMemory,
-  type UpdatePlaybook,
   Workspace,
   WorkspaceEntry,
 } from '@dotkin/protocol';
@@ -179,24 +170,6 @@ export class DotkinClient {
     delete: (id: string) => this.#request(NoContent, 'DELETE', `/v1/memories/${id}`),
   };
 
-  goals = {
-    list: (agentId: string) => this.#request(z.array(Goal), 'GET', `/v1/agents/${agentId}/goals`),
-    add: (agentId: string, goal: NewGoal) =>
-      this.#request(Goal, 'POST', `/v1/agents/${agentId}/goals`, goal),
-    update: (id: string, change: UpdateGoal) =>
-      this.#request(Goal, 'PATCH', `/v1/goals/${id}`, change),
-  };
-
-  /** Start an agent's discovery report on the data it can reach (PRO-6). */
-  discover = (agentId: string) =>
-    this.#request(z.object({ taskId: z.string() }), 'POST', `/v1/agents/${agentId}/discover`);
-
-  attention = {
-    get: () => this.#request(AttentionSettings, 'GET', '/v1/settings/attention'),
-    set: (settings: AttentionSettings) =>
-      this.#request(AttentionSettings, 'PUT', '/v1/settings/attention', settings),
-  };
-
   inbox = {
     list: (filter: { status?: InboxStatus; agentId?: string; limit?: number } = {}) =>
       this.#request(z.array(InboxItem), 'GET', `/v1/inbox${query(filter)}`),
@@ -223,23 +196,6 @@ export class DotkinClient {
       this.#request(ConnectStarted, 'POST', '/v1/connectors/composio/connect', input),
     addMcpServer: (input: AddMcpServer) =>
       this.#request(Connector, 'POST', '/v1/connectors/mcp', input),
-  };
-
-  playbooks = {
-    list: (filter: { agentId?: string } = {}) =>
-      this.#request(z.array(Playbook), 'GET', `/v1/playbooks${query(filter)}`),
-    get: (id: string) => this.#request(Playbook, 'GET', `/v1/playbooks/${id}`),
-    create: (input: NewPlaybook) => this.#request(Playbook, 'POST', '/v1/playbooks', input),
-    update: (id: string, change: UpdatePlaybook) =>
-      this.#request(Playbook, 'PATCH', `/v1/playbooks/${id}`, change),
-    remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/playbooks/${id}`),
-    /** "Run now" (PB-4). */
-    run: (id: string) => this.#request(PlaybookRun, 'POST', `/v1/playbooks/${id}/run`),
-    runs: (id: string, limit?: number) =>
-      this.#request(z.array(PlaybookRun), 'GET', `/v1/playbooks/${id}/runs${query({ limit })}`),
-    /** The next times a schedule fires, in epoch ms. */
-    preview: (cron: string, timeZone: string) =>
-      this.#request(UpcomingRuns, 'GET', `/v1/schedule-preview${query({ cron, timeZone })}`),
   };
 
   async #request<T extends z.ZodType>(

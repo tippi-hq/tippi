@@ -153,42 +153,6 @@ describe('engine API v1', () => {
     expect(badServer.statusCode).toBe(400);
   });
 
-  it('saves playbooks, previews their schedules and runs them on request', async () => {
-    const { agent } = (await inject('POST', '/v1/agents', auth, { roleId: 'writer' })).json();
-    const schedule = { kind: 'schedule', cron: '0 9 * * 1', timeZone: 'Europe/London' };
-    const created = await inject('POST', '/v1/playbooks', auth, {
-      agentId: agent.id,
-      title: 'Weekly summary',
-      document: '1. Collect\n2. Checkpoint: look it over\n3. Send',
-      triggers: [schedule],
-    });
-    expect(created.statusCode).toBe(201);
-    const playbook = created.json();
-    expect(playbook).toMatchObject({ enabled: true, nextRunAt: expect.any(Number) });
-    expect(playbook.steps.map((step: { checkpoint: boolean }) => step.checkpoint)).toEqual([
-      false,
-      true,
-      false,
-    ]);
-    expect((await inject('GET', `/v1/playbooks?agentId=${agent.id}`)).json()).toHaveLength(1);
-
-    const preview = await inject('GET', '/v1/schedule-preview?cron=0%209%20*%20*%201&timeZone=UTC');
-    expect(preview.json().runs).toHaveLength(5);
-    expect((await inject('GET', '/v1/schedule-preview?cron=0%209&timeZone=UTC')).statusCode).toBe(
-      400,
-    );
-    const badZone = { triggers: [{ ...schedule, timeZone: 'Mars/Olympus' }] };
-    expect((await inject('PATCH', `/v1/playbooks/${playbook.id}`, auth, badZone)).statusCode).toBe(
-      400,
-    );
-
-    const run = await inject('POST', `/v1/playbooks/${playbook.id}/run`);
-    expect(run.json()).toMatchObject({ playbookId: playbook.id, task: { kind: 'playbook.run' } });
-    expect((await inject('GET', `/v1/playbooks/${playbook.id}/runs`)).json()).toHaveLength(1);
-    expect((await inject('DELETE', `/v1/playbooks/${playbook.id}`)).statusCode).toBe(204);
-    expect((await inject('GET', `/v1/playbooks/${playbook.id}`)).statusCode).toBe(404);
-  });
-
   it('streams events over the socket only with the token', async () => {
     const url = `ws://${host}/v1/events`;
     const refused = new WebSocket(url);

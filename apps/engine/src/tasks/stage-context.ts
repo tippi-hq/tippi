@@ -19,7 +19,7 @@ export class EscalationError extends Error {
 export interface EffectSpec<T> {
   /** Unique within the task's stage, e.g. `send:reply`. Done at most once per task. */
   key: string;
-  /** Action type, e.g. `email.send`, used for approvals and the proactivity ladder. */
+  /** Action type, e.g. `email.send`, used for approvals. */
   kind: string;
   /** What is about to happen, recorded before it happens. IDs and parameters, no secrets. */
   intent: unknown;

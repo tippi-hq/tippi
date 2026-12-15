@@ -20,7 +20,7 @@ import { isFinal, type StoredTask, type TaskStore, toTaskDto } from './task-stor
 
 export type StageHandlers = Record<Stage, (context: StageContext) => Promise<StageOutcome>>;
 
-/** Finds the handlers for a task kind (chat, playbook, watch…). */
+/** Finds the handlers for a task kind (chat, request…). */
 export type HandlerRegistry = (kind: string) => StageHandlers | undefined;
 
 /** Whether a wait is already over, checked under the task lock before parking the task. */

@@ -9,7 +9,6 @@ export interface Database {
   side_effects: SideEffectRow;
   jobs: JobRow;
   dead_jobs: DeadJobRow;
-  schedules: ScheduleRow;
   rate_buckets: RateBucketRow;
   settings: SettingRow;
   workspaces: WorkspaceRow;
@@ -24,11 +23,8 @@ export interface Database {
   inbox_items: InboxItemRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
-  goals: GoalRow;
   announcements: AnnouncementRow;
   connectors: ConnectorRow;
-  playbooks: PlaybookRow;
-  playbook_runs: PlaybookRunRow;
 }
 
 export interface ArtifactVersionRow {
@@ -260,22 +256,6 @@ export interface DeadJobRow extends JobRow {
   died_at: number;
 }
 
-export interface ScheduleRow {
-  id: string;
-  tenant_id: string;
-  agent_id: string | null;
-  name: string;
-  cron: string;
-  time_zone: string;
-  next_run_at: number;
-  /** What each run creates, as JSON. */
-  target: string;
-  enabled: number;
-  last_run_at: number | null;
-  created_at: number;
-  updated_at: number;
-}
-
 export interface RateBucketRow {
   key: string;
   tokens: number;
@@ -308,31 +288,6 @@ export interface InboxItemRow {
   decided_at: number | null;
 }
 
-export interface GoalRow {
-  id: string;
-  tenant_id: string;
-  agent_id: string;
-  text: string;
-  /** proposed | active | retired */
-  status: string;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface PlaybookRow {
-  id: string;
-  tenant_id: string;
-  agent_id: string;
-  title: string;
-  /** Markdown; its numbered list items are the steps. */
-  document: string;
-  /** JSON array of triggers. */
-  triggers: string;
-  enabled: number;
-  created_at: number;
-  updated_at: number;
-}
-
 export interface AnnouncementRow {
   id: string;
   tenant_id: string;
@@ -355,22 +310,6 @@ export interface ConnectorRow {
   secret_id: string | null;
   /** JSON: the tools it declares, as the user granted them (CON-4). */
   permissions: string;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface PlaybookRunRow {
-  /** The run's task. */
-  task_id: string;
-  tenant_id: string;
-  playbook_id: string;
-  /** Title and document as they were when the run started. */
-  title: string;
-  document: string;
-  /** JSON connector event that started the run, if one did. */
-  event: string | null;
-  /** Output of the steps finished so far. */
-  output: string | null;
   created_at: number;
   updated_at: number;
 }

@@ -10,7 +10,7 @@ model:
   fallback: fast
 access:
   connectors: [gmail, googledrive]
-  tools: [memory, files, playbooks]
+  tools: [memory, files]
 authority:
   email.draft: do-then-tell
   email.send: draft
@@ -23,10 +23,6 @@ greeting: >-
   Hi! I'm your finance watcher. I'll start by finding invoices and receipts in your email and
   drive, then show you anything overdue, duplicated or about to renew. I won't pay or send
   anything without you.
-standingGoals:
-  - No invoice we sent is overdue for more than 7 days without a reminder drafted.
-  - No subscription renews without a heads-up a week before.
-  - No bill is paid twice.
 accepts:
   - kind: ask
     what: What a customer owes, or what we spend on a vendor

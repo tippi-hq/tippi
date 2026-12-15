@@ -64,15 +64,6 @@ export function agentFromRow(row: AgentRow): Agent {
 
 /** Hire, edit, pause and fire agents (AGT-1). */
 export class AgentStore {
-  /** Runs inside the hire's transaction, e.g. to propose the role's standing goals. */
-  onHired:
-    | ((tx: Tx, tenantId: string, agent: Agent, role: Role | undefined) => Promise<void>)
-    | undefined;
-  /** Runs inside an update that grants the agent connectors it didn't have. */
-  onGranted:
-    | ((tx: Tx, tenantId: string, agent: Agent, connectorKeys: string[]) => Promise<void>)
-    | undefined;
-
   constructor(
     private readonly db: Db,
     private readonly clock: Clock,
@@ -134,7 +125,6 @@ export class AgentStore {
         status: 'complete',
       });
       const agent = agentFromRow(row);
-      await this.onHired?.(tx, tenantId, agent, role);
       return { agent, session };
     });
   }
@@ -162,7 +152,6 @@ export class AgentStore {
 
   async update(tenantId: string, id: string, change: UpdateAgent): Promise<Agent | undefined> {
     return transaction(this.db, async (tx) => {
-      const before = await this.get(tenantId, id, tx);
       await tx.db
         .updateTable('agents')
         .set({
@@ -187,12 +176,7 @@ export class AgentStore {
         .where('id', '=', id)
         .where('status', '!=', 'fired')
         .execute();
-      const agent = await this.get(tenantId, id, tx);
-      const granted = (agent?.access.connectors ?? []).filter(
-        (key) => !before?.access.connectors.includes(key),
-      );
-      if (agent && granted.length > 0) await this.onGranted?.(tx, tenantId, agent, granted);
-      return agent;
+      return this.get(tenantId, id, tx);
     });
   }
 

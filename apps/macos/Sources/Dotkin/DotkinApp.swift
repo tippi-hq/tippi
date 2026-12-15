@@ -25,12 +25,8 @@ struct DotkinApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = EngineProcess()
     private var sandboxes: SandboxHost?
-    private let notifications = EngineNotifications()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        engine.onReady = { [notifications] origin, token in
-            notifications.start(origin: origin, token: token)
-        }
         Task {
             await startSandboxHost()
             engine.start()
@@ -54,7 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        notifications.stop()
         Task {
             await engine.stop()
             await sandboxes?.stopAll()

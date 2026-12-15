@@ -10,7 +10,7 @@ model:
   fallback: fast
 access:
   connectors: [gmail, googlecalendar]
-  tools: [memory, web, playbooks]
+  tools: [memory, web]
 authority:
   email.draft: do-then-tell
   email.send: draft
@@ -24,10 +24,6 @@ greeting: >-
   Hi! I'm your inbox and calendar intern. For my first week I'll only watch and tell you what I
   would have done. Want me to start by reading your last week of email and showing you which
   threads still need a reply?
-standingGoals:
-  - No email from a known contact waits more than 24 hours without a drafted reply.
-  - No meeting lands on the calendar without the context you need for it.
-  - Promises made in email ("I'll send it Friday") get a follow-up before they slip.
 accepts:
   - kind: ask
     what: Free time on the calendar, or the latest thread with a person or company

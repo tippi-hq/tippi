@@ -47,15 +47,4 @@ describe('crash recovery (TASK-11, J11)', () => {
     });
     expect(lines(join(dir, 'outside-world.log'))).toHaveLength(1);
   });
-
-  it('resumes a playbook run at the step it was on, repeating nothing (PB-2)', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dotkin-crash-'));
-    expect(runProcess('playbook-process.ts', [dir]).signal).toBe('SIGKILL');
-    const restarted = runProcess('playbook-process.ts', [dir]);
-    expect(JSON.parse(restarted.output)).toMatchObject({ state: 'done' });
-    expect(JSON.parse(restarted.output).output).toContain('Did step 2.');
-    expect(lines(join(dir, 'outside-world.log'))).toEqual(['step 1', 'step 2']);
-    // Step 1's two model calls happened before the crash and were not made again.
-    expect(lines(join(dir, 'model-calls.log'))).toEqual(['1', '1', '2', '2']);
-  });
 });

@@ -154,7 +154,6 @@ onMounted(load);
           />
         </section>
 
-        <AgentGoals :agent-id="agent.id" />
         <AgentLadder :agent="agent" @change="saveLadder" />
         <AgentLimits :agent="agent" :usage="usage" @change="saveLimits" />
 

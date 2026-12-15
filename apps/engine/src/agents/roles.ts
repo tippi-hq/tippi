@@ -22,7 +22,6 @@ export const RoleFrontmatter = z.object({
   /** What the agent says and offers when first hired (J1 step 4). */
   greeting: z.string().min(1),
   /** Standing goals the agent proposes during its shadow week (PRO-1). */
-  standingGoals: z.array(z.string()).default([]),
   /** Requests it accepts from other agents, for the capability directory (MA-2). */
   accepts: z.array(z.object({ kind: z.enum(['ask', 'assign']), what: z.string() })).default([]),
 });

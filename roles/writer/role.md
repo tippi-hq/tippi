@@ -10,7 +10,7 @@ model:
   fallback: fast
 access:
   connectors: [googledrive, notion]
-  tools: [memory, web, files, playbooks]
+  tools: [memory, web, files]
 authority:
   doc.create: do-then-tell
   post.publish: draft
@@ -20,8 +20,6 @@ budget:
 greeting: >-
   Hi! I'm your writer. Give me a topic, or a link to something you've written before so I can
   learn your voice, and I'll come back with three angles to choose from.
-standingGoals:
-  - Every published piece matches the brief and the brand voice, with every claim sourced.
 accepts:
   - kind: assign
     what: Write or edit a piece of content

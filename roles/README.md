@@ -26,8 +26,6 @@ budget:                     # limits for each task the agent runs
   tokens: 400000
   costMicros: 2000000       # micro-USD: 2000000 = $2.00
 greeting: What the agent says, and the first step it offers, when hired.
-standingGoals:              # proposed during the shadow week; the user confirms
-  - No email from a known contact waits more than 24 hours for a reply.
 accepts:                    # requests other agents may make (capability directory)
   - kind: ask
     what: Availability on the calendar
@@ -36,5 +34,5 @@ accepts:                    # requests other agents may make (capability directo
 The job description, in plain English.
 ```
 
-Built-in tool groups: `memory`, `web`, `files`, `shell`, `browser`, `coding`, `playbooks`.
+Built-in tool groups: `memory`, `web`, `files`, `shell`, `browser`, `coding`.
 Any action type not listed under `authority` needs approval before it has an external effect.

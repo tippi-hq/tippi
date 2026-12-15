@@ -1,3 +1,7 @@
 packages:
   - apps/*
   - packages/*
+
+overrides:
+  # See apps/engine/stubs/sharp/index.js.
+  sharp: link:./apps/engine/stubs/sharp

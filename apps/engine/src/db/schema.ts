@@ -21,6 +21,8 @@ export interface Database {
   model_aliases: ModelAliasRow;
   usage_records: UsageRecordRow;
   artifact_versions: ArtifactVersionRow;
+  memories: MemoryRow;
+  memory_vectors: MemoryVectorRow;
 }
 
 export interface ArtifactVersionRow {
@@ -136,6 +138,30 @@ export interface UsageRecordRow {
   input_tokens: number;
   output_tokens: number;
   cost_micros: number;
+  created_at: number;
+}
+
+export interface MemoryRow {
+  id: string;
+  tenant_id: string;
+  /** Null: shared by every agent of the tenant. */
+  agent_id: string | null;
+  kind: string;
+  subject: string | null;
+  content: string;
+  /** JSON: the task that saved it, or that the user wrote or edited it. */
+  source: string;
+  created_at: number;
+  updated_at: number;
+}
+
+/**
+ * A memory's embedding, tagged with its model so vectors can be rebuilt. The `embedding`
+ * column is database-specific (a blob or a pgvector) and is only touched in memory/search-sql.ts.
+ */
+export interface MemoryVectorRow {
+  memory_id: string;
+  model: string;
   created_at: number;
 }
 

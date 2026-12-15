@@ -9,6 +9,7 @@ import { transaction } from '../src/db/transaction.js';
 import { Engine } from '../src/engine.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
+import { fakeEmbedder } from './fake-embedder.js';
 
 const PORT = 4999;
 const host = `127.0.0.1:${PORT}`;
@@ -20,7 +21,10 @@ describe('engine API v1', () => {
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'dotkin-server-'));
-    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }), { keychain: memoryKeychain() });
+    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }), {
+      keychain: memoryKeychain(),
+      embedder: fakeEmbedder().embedder,
+    });
     app = await createServer(engine, PORT);
     await app.listen(PORT, '127.0.0.1');
     auth = { host, authorization: `Bearer ${engine.config.token}` };
@@ -32,7 +36,7 @@ describe('engine API v1', () => {
   });
 
   const inject = (
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     url: string,
     headers: Record<string, string> = auth,
     payload?: object,
@@ -90,6 +94,47 @@ describe('engine API v1', () => {
     const messages = await inject('GET', `/v1/sessions/${session.id}/messages`);
     expect(messages.json()).toEqual([expect.objectContaining({ author: 'agent' })]);
     expect((await inject('POST', '/v1/agents', auth, { roleId: 'nope' })).statusCode).toBe(400);
+  });
+
+  it('lets the user view, search, add, edit and delete memories', async () => {
+    const { agent } = (await inject('POST', '/v1/agents', auth, { roleId: 'writer' })).json();
+    const added = await inject('POST', '/v1/memories', auth, {
+      agentId: agent.id,
+      kind: 'preference',
+      subject: 'Sarah',
+      content: 'Prefers morning meetings',
+    });
+    expect(added.statusCode).toBe(201);
+    const memory = added.json();
+    expect(memory).toMatchObject({ agentId: agent.id, source: { userEdited: true } });
+
+    const search = await inject('GET', `/v1/memories?agentId=${agent.id}&q=early%20calls`);
+    expect(search.json()).toEqual([expect.objectContaining({ id: memory.id })]);
+    expect((await inject('GET', '/v1/memories?q=sarah')).json()).toHaveLength(1);
+
+    const shared = await inject('PATCH', `/v1/memories/${memory.id}`, auth, { agentId: null });
+    expect(shared.json()).toMatchObject({ agentId: null, content: 'Prefers morning meetings' });
+
+    expect((await inject('DELETE', `/v1/memories/${memory.id}`)).statusCode).toBe(204);
+    expect((await inject('DELETE', `/v1/memories/${memory.id}`)).statusCode).toBe(404);
+    expect((await inject('GET', '/v1/memories')).json()).toEqual([]);
+  });
+
+  it('validates memory input', async () => {
+    const valid = { agentId: null, kind: 'fact', content: 'A fact' };
+    expect(
+      (await inject('POST', '/v1/memories', auth, { ...valid, content: ' ' })).statusCode,
+    ).toBe(400);
+    expect(
+      (await inject('POST', '/v1/memories', auth, { ...valid, kind: 'secret' })).statusCode,
+    ).toBe(400);
+    const unknownAgent = { ...valid, agentId: '01ARZ3NDEKTSV4RRFFQ69G5FAV' };
+    expect((await inject('POST', '/v1/memories', auth, unknownAgent)).statusCode).toBe(400);
+    expect((await inject('GET', '/v1/memories?limit=0')).statusCode).toBe(400);
+    expect(
+      (await inject('PATCH', '/v1/memories/01ARZ3NDEKTSV4RRFFQ69G5FAV', auth, { content: 'x' }))
+        .statusCode,
+    ).toBe(404);
   });
 
   it('streams events over the socket only with the token', async () => {

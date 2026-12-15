@@ -18,6 +18,7 @@ const agentItems = computed<NavigationMenuItem[]>(() =>
 
 const appItems: NavigationMenuItem[] = [
   { label: 'Tasks', icon: 'i-lucide-list-checks', to: '/tasks' },
+  { label: 'Memory', icon: 'i-lucide-brain', to: '/memory' },
   { label: 'Models', icon: 'i-lucide-cpu', to: '/setup' },
 ];
 

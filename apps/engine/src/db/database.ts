@@ -4,6 +4,7 @@ import pg from 'pg';
 import * as foundations from './migrations/0001-foundations.js';
 import * as agentsChatModels from './migrations/0002-agents-chat-models.js';
 import * as workspaceFiles from './migrations/0003-workspace-files.js';
+import * as memory from './migrations/0005-memory.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -23,6 +24,7 @@ const migrations: Record<string, Migration> = {
   '0001-foundations': foundations,
   '0002-agents-chat-models': agentsChatModels,
   '0003-workspace-files': workspaceFiles,
+  '0005-memory': memory,
 };
 
 const INT8_OID = 20;

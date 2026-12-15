@@ -79,6 +79,13 @@ onMounted(load);
     <template #header>
       <UDashboardNavbar :title="agent?.name ?? 'Agent'">
         <template #right>
+          <UButton
+            label="Memory"
+            icon="i-lucide-brain"
+            color="neutral"
+            variant="outline"
+            :to="`/memory?agent=${agentId}`"
+          />
           <UButton label="New chat" icon="i-lucide-message-square-plus" @click="newChat" />
         </template>
       </UDashboardNavbar>

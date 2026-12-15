@@ -85,6 +85,18 @@
   Every provider uses the same root filesystem and guest agent. Self-hosters can bring any VPS.
 - **Our cloud:** Firecracker on dedicated hosting. Naveen owns the provider choice.
 - **Mac sandbox:** the Mac shell hosts the Containerization framework and exposes a small local API to the engine. This is OS integration, so it is allowed in Swift; sandbox policy stays in the engine.
+  - **Sandbox host API** (decided 2026-12-15). The shell serves it on `127.0.0.1` at a random port, with a random bearer token, and passes both to the engine as `DOTKIN_SANDBOX_URL` and `DOTKIN_SANDBOX_TOKEN`. The sandbox ID is the workspace ID. The workspace folder is mounted at the fixed path `/workspace`.
+
+    | Call | Does |
+    | --- | --- |
+    | `GET /v1/health` | `{ready, detail?}`: whether the kernel and init image are in place |
+    | `PUT /v1/sandboxes/{id}` `{image, workspacePath, cpus, memoryMiB}` | Starts or resumes the sandbox. Idempotent. Returns `{state}` |
+    | `GET /v1/sandboxes/{id}` | `{state}`: `running`, `paused` or `stopped`; 404 if unknown |
+    | `POST /v1/sandboxes/{id}/pause` | Pauses it. Its root filesystem persists |
+    | `DELETE /v1/sandboxes/{id}` | Stops it and deletes its root filesystem |
+    | `POST /v1/sandboxes/{id}/exec` `{argv, cwd, env}` | Runs a process. The response streams NDJSON lines `{stdout}` / `{stderr}` (base64), then `{exitCode}`. Closing the connection kills the process |
+
+    The engine's Docker provider implements the same calls for development and Linux.
 - **Base image:** built from a Dockerfile in this repo and published to GHCR, versioned and kept forever.
 - **Environment:** a spec plus lockfiles plus install folders in the workspace. No per-user images, only 1–3 versioned base images.
 - **Package cache:** content-addressed and shared across users in the cloud.

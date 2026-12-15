@@ -1,0 +1,72 @@
+name: base-image
+
+# Publishes the sandbox base image. Versions are kept forever, so a version is never overwritten.
+on:
+  push:
+    tags: ["base-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, for example 1.0.0
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve version and image
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#base-v}}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$version' is not a version like 1.0.0"
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dotkin-base"
+            echo "sha=${GITHUB_SHA::12}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite a published version
+        env:
+          REF: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+        # Before the first publish the package does not exist yet, and GHCR answers "denied".
+        run: |
+          if output=$(docker buildx imagetools inspect "$REF" 2>&1); then
+            echo "::error::$REF already exists. Base images are kept forever; publish a new version."
+            exit 1
+          elif ! grep -qiE 'not found|denied|forbidden' <<< "$output"; then
+            echo "$output"
+            exit 1
+          fi
+
+      - name: Smoke test
+        run: apps/guest/smoke.sh
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/guest
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}

@@ -89,7 +89,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
       };
       options.onActivity({ ...activity, state: 'running' });
       const output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
-        runTool(engineTool, call.toolName, call.input, toolContextOf(context)),
+        runTool(engineTool, call.toolName, call.input, toolContextOf(context, options.onActivity)),
       );
       options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
       results.content.push({

@@ -45,7 +45,12 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
       run: async (tool, input, call) => {
         const activity = { type: 'tool' as const, ...call };
         options.onActivity({ ...activity, state: 'running' });
-        const output = await runTool(tool, tool.name, input, toolContextOf(context));
+        const output = await runTool(
+          tool,
+          tool.name,
+          input,
+          toolContextOf(context, options.onActivity),
+        );
         options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
         return output;
       },

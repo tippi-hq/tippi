@@ -1,3 +1,4 @@
+import type { ToolActivity } from '@dotkin/protocol';
 import type { z } from 'zod';
 
 export interface ToolContext {
@@ -7,6 +8,8 @@ export interface ToolContext {
   workspaceId: string | null;
   sessionId: string | null;
   signal: AbortSignal;
+  /** Shows a long tool's own steps in the chat (e.g. a coding agent's tool calls). */
+  progress?(activity: ToolActivity): void;
 }
 
 /**

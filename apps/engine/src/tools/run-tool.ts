@@ -1,3 +1,4 @@
+import type { ToolActivity } from '@dotkin/protocol';
 import { z } from 'zod';
 import type { StageContext } from '../tasks/stage-context.js';
 import type { EngineTool, ToolContext } from './tool.js';
@@ -31,9 +32,13 @@ export async function runTool(
 }
 
 /** What a tool may know about the task running it. */
-export function toolContextOf(context: StageContext): ToolContext {
+export function toolContextOf(
+  context: StageContext,
+  progress?: (activity: ToolActivity) => void,
+): ToolContext {
   const { task } = context;
   return {
+    progress,
     tenantId: task.tenantId,
     agentId: task.agentId,
     taskId: task.id,

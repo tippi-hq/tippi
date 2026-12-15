@@ -14,6 +14,8 @@ const prompt = ref('');
 const sending = ref(false);
 /** Files picked for the next message; uploaded when it is sent (CHAT-3). */
 const files = ref<File[]>([]);
+/** The workspace pane opens by itself when the sandbox starts working (J4). */
+const paneOpen = ref(false);
 
 const streamingReply = computed(() =>
   messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
@@ -38,6 +40,12 @@ function upsert(message: Message) {
 const FINAL_STATES = ['done', 'failed', 'expired', 'discarded'];
 
 function onEvent(event: ServerEvent) {
+  if (
+    (event.type === 'sandbox.output' || event.type === 'browser.frame') &&
+    event.workspaceId === session.value?.workspaceId
+  ) {
+    paneOpen.value = true;
+  }
   // A reply's stopped or failed status comes from its task, so re-read when one ends.
   if (
     event.type === 'task' &&
@@ -134,6 +142,14 @@ onMounted(load);
             label="Shadow week"
           />
           <UButton
+            icon="i-lucide-panel-right"
+            color="neutral"
+            variant="ghost"
+            :aria-pressed="paneOpen"
+            aria-label="Workspace: terminal, browser and files"
+            @click="paneOpen = !paneOpen"
+          />
+          <UButton
             v-if="agent"
             icon="i-lucide-user-cog"
             color="neutral"
@@ -209,6 +225,18 @@ onMounted(load);
           </UChatPrompt>
         </div>
       </div>
+    </template>
+  </UDashboardPanel>
+  <UDashboardPanel
+    v-if="paneOpen && session"
+    id="workspace-pane"
+    resizable
+    :default-size="35"
+    :min-size="25"
+    :ui="{ body: 'p-0 sm:p-0' }"
+  >
+    <template #body>
+      <WorkspacePane :workspace-id="session.workspaceId" @close="paneOpen = false" />
     </template>
   </UDashboardPanel>
 </template>

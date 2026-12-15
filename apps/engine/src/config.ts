@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
+/** The published base image (apps/guest); versions are kept forever. */
+const BASE_IMAGE = 'ghcr.io/sparq-ai/dotkin-base:1.0.0';
+
 const Env = z.object({
   DOTKIN_HOME: z.string().min(1).optional(),
   DOTKIN_DATABASE_URL: z.url().optional(),
@@ -13,6 +16,9 @@ const Env = z.object({
   DOTKIN_WEB_DIR: z.string().min(1).optional(),
   DOTKIN_ROLES_DIR: z.string().min(1).optional(),
   DOTKIN_PARENT_PID: z.coerce.number().int().positive().optional(),
+  DOTKIN_SANDBOX_URL: z.url().optional(),
+  DOTKIN_SANDBOX_TOKEN: z.string().min(16).optional(),
+  DOTKIN_SANDBOX_IMAGE: z.string().min(1).default(BASE_IMAGE),
 });
 
 export interface EngineConfig {
@@ -29,6 +35,8 @@ export interface EngineConfig {
   rolesDir: string;
   /** The app that started the engine. The engine stops when it is gone, even after a crash. */
   parentPid: number | undefined;
+  /** The Mac shell's sandbox host; without it the engine uses Docker if present. */
+  sandbox: { url: string | undefined; token: string | undefined; image: string };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
@@ -48,5 +56,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
       vars.DOTKIN_WEB_DIR ?? fileURLToPath(new URL('../../web/.output/public', import.meta.url)),
     rolesDir: vars.DOTKIN_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
     parentPid: vars.DOTKIN_PARENT_PID,
+    sandbox: {
+      url: vars.DOTKIN_SANDBOX_URL,
+      token: vars.DOTKIN_SANDBOX_TOKEN,
+      image: vars.DOTKIN_SANDBOX_IMAGE,
+    },
   };
 }

@@ -32,3 +32,22 @@ export type ArtifactVersion = z.infer<typeof ArtifactVersion>;
 
 export const Workspace = z.object({ id: Id, name: z.string(), createdAt: Timestamp });
 export type Workspace = z.infer<typeof Workspace>;
+
+export const SandboxState = z.enum(['running', 'paused', 'stopped', 'missing', 'unavailable']);
+export type SandboxState = z.infer<typeof SandboxState>;
+
+export const SandboxStatus = z.object({ state: SandboxState, provider: z.string().nullable() });
+export type SandboxStatus = z.infer<typeof SandboxStatus>;
+
+/** The user runs a command in the workspace sandbox from the terminal pane. */
+export const RunCommand = z.object({ command: z.string().min(1).max(10_000) });
+
+/** Installs and services recorded in the workspace, so they are rebuilt anywhere (WS-5, WS-6). */
+export const EnvironmentSpec = z.object({
+  version: z.literal(1),
+  installs: z.array(
+    z.object({ manager: z.enum(['apt', 'npm', 'pip']), packages: z.array(z.string()) }),
+  ),
+  services: z.array(z.object({ name: z.string(), command: z.string(), cwd: z.string() })),
+});
+export type EnvironmentSpec = z.infer<typeof EnvironmentSpec>;

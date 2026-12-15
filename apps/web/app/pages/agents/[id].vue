@@ -11,6 +11,8 @@ const agent = ref<Agent>();
 const usage = ref<AgentUsage>();
 const sessions = ref<Session[]>([]);
 const aliases = ref<ModelAlias[]>([]);
+/** Select items can't have an empty value; '-' can never be an alias name. */
+const NO_FALLBACK = '-';
 const edit = reactive({ name: '', jobDescription: '', model: '', fallbackModel: '' });
 const confirmFire = ref(false);
 
@@ -25,7 +27,7 @@ async function load() {
   edit.name = agent.value.name;
   edit.jobDescription = agent.value.jobDescription;
   edit.model = agent.value.model;
-  edit.fallbackModel = agent.value.fallbackModel ?? '';
+  edit.fallbackModel = agent.value.fallbackModel ?? NO_FALLBACK;
 }
 
 async function act(action: () => Promise<unknown>, done: string) {
@@ -45,7 +47,7 @@ const save = () =>
         name: edit.name,
         jobDescription: edit.jobDescription,
         model: edit.model,
-        fallbackModel: edit.fallbackModel || null,
+        fallbackModel: edit.fallbackModel === NO_FALLBACK ? null : edit.fallbackModel,
       }),
     'Saved',
   );
@@ -154,7 +156,7 @@ onMounted(load);
             <UFormField label="Fallback model">
               <USelect
                 v-model="edit.fallbackModel"
-                :items="['', ...aliases.map((alias) => alias.alias)]"
+                :items="[{ label: 'None', value: NO_FALLBACK }, ...aliases.map((alias) => alias.alias)]"
                 class="w-full"
               />
             </UFormField>

@@ -9,6 +9,7 @@ import { FilesController } from './files.controller.js';
 import { HealthController } from './health.controller.js';
 import { MemoryController } from './memory.controller.js';
 import { ModelsController } from './models.controller.js';
+import { SandboxController } from './sandbox.controller.js';
 import { TasksController } from './tasks.controller.js';
 
 @Module({})
@@ -25,6 +26,7 @@ export function appModule(engine: Engine): DynamicModule {
       ModelsController,
       ChatController,
       FilesController,
+      SandboxController,
       MemoryController,
     ],
     providers: [

@@ -52,6 +52,10 @@
   - Timestamps are stored as epoch milliseconds.
   - One contract test suite runs against both backends.
 - **CLI agents:** Claude Code, Codex and Antigravity run as ACP workers for coding and specialised tasks.
+  - **How they run** (decided 2026-12-15). Each CLI runs on the host as the user's own install, with the user's own sign-in, so no credentials ever enter a sandbox (WS-9). The engine drives it over ACP: our small adapter for Claude Code (`claude -p` with its built-in tools turned off), the bundled `codex-acp`, and `agy acp`.
+  - **Tools.** The CLI gets the task's engine tools, lent for one prompt over an MCP endpoint (`/mcp`) with a one-off grant token. For coding, those are the sandbox shell and the workspace file tools, so commands and edits happen in the workspace sandbox (WS-7). Tool permission requests for the CLI's own tools are refused.
+  - **Limit.** Codex and Antigravity can still run some of their own read-only commands on the host under their own sandboxing. Claude Code can't, because its built-in tools are off.
+  - **Subscriptions as models (MOD-2).** An agent whose model alias points at a subscription writes its chat replies through that CLI in the same way.
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
 - **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills, roles and playbooks are files.
 

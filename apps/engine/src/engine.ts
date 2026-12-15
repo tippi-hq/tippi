@@ -18,12 +18,16 @@ import { Queue } from './queue/queue.js';
 import { Scheduler } from './queue/scheduler.js';
 import { createWake, type Wake } from './queue/wake.js';
 import { type JobContext, LaneWorker } from './queue/worker.js';
+import type { SandboxManager } from './sandbox/manager.js';
+import { createSandbox, subscriptionsOf } from './sandbox/setup.js';
 import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
 import { type StageHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
+import { codingTool } from './tools/coding.js';
 import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
+import { browserTool, shellTools } from './tools/sandbox.js';
 import { webFetch } from './tools/web-fetch.js';
 import { WorkspaceFiles } from './workspaces/files.js';
 
@@ -51,6 +55,7 @@ interface EngineParts {
   grants: ToolGrants;
   port: { value: number };
   files: WorkspaceFiles;
+  sandbox: SandboxManager;
 }
 
 export interface EngineOptions {
@@ -85,6 +90,8 @@ export class Engine {
   readonly grants: ToolGrants;
   /** Workspace folders on this machine (WS-2). */
   readonly files: WorkspaceFiles;
+  /** Workspace sandboxes (WS-3). */
+  readonly sandbox: SandboxManager;
   readonly systemJobs = new Map<string, SystemJobHandler>();
   readonly #port: { value: number };
   readonly #wake: Wake;
@@ -110,6 +117,7 @@ export class Engine {
     this.roles = parts.roles;
     this.grants = parts.grants;
     this.files = parts.files;
+    this.sandbox = parts.sandbox;
     this.#port = parts.port;
   }
 
@@ -157,6 +165,20 @@ export class Engine {
     );
     const files = new WorkspaceFiles(db, clock, config.home);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
+    const sandbox = createSandbox(config, db, events, clock, files);
+    const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
+    const tools = [
+      webFetch,
+      ...sandboxTools,
+      ...memoryTools(memory),
+      browserTool(sandbox, events),
+      codingTool({
+        grants,
+        home: config.home,
+        lend: () => sandboxTools,
+        subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
+      }),
+    ];
     const chatDeps = {
       db,
       clock,
@@ -166,7 +188,7 @@ export class Engine {
       chat,
       agents,
       models,
-      tools: [webFetch, ...fileTools(files), ...memoryTools(memory)],
+      tools,
       files,
       grants,
       home: config.home,
@@ -194,6 +216,7 @@ export class Engine {
       grants,
       port,
       files,
+      sandbox,
     });
   }
 
@@ -227,6 +250,7 @@ export class Engine {
   async stop(): Promise<void> {
     await this.scheduler.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
+    this.sandbox.stopAll();
     await this.memory.close();
     await this.#wake.close();
     await this.db.close();

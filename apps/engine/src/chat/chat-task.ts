@@ -6,7 +6,6 @@ import {
   SubscriptionSourceKind,
   type ToolActivity,
 } from '@dotkin/protocol';
-import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';

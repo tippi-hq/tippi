@@ -16,6 +16,7 @@ import {
   type NewMemory,
   type NewSession,
   RoleSummary,
+  SandboxStatus,
   type SendMessage,
   Session,
   Task,
@@ -50,6 +51,7 @@ const Hired = z.object({ agent: Agent, session: Session });
 const Sent = z.object({ message: Message, reply: Message });
 const Paused = z.object({ paused: z.boolean() });
 const NoContent = z.undefined();
+const RunResult = z.object({ exitCode: z.number(), output: z.string() });
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -135,6 +137,12 @@ export class DotkinClient {
       new URL(`/v1/workspaces/${id}/versions/${versionId}`, this.baseUrl).toString(),
     remove: (id: string, path: string) =>
       this.#request(NoContent, 'DELETE', `/v1/workspaces/${id}/content${query({ path })}`),
+    sandbox: (id: string) => this.#request(SandboxStatus, 'GET', `/v1/workspaces/${id}/sandbox`),
+    /** Run a command as the user, from the terminal pane. Output streams as events. */
+    run: (id: string, command: string) =>
+      this.#request(RunResult, 'POST', `/v1/workspaces/${id}/sandbox/run`, { command }),
+    pauseSandbox: (id: string) =>
+      this.#request(NoContent, 'POST', `/v1/workspaces/${id}/sandbox/pause`),
   };
 
   messages = {

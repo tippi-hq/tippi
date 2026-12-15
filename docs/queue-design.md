@@ -29,7 +29,7 @@ The database is the queue. This doc covers the Postgres adapter. The SQLite adap
 
 Index: a partial index on (lane, priority, run_at) for jobs without a lease. A unique dedupe_key among active jobs.
 
-**`schedules`:** cron expression, time zone, next_run_at, what to create, and the missed-run policy.
+**`schedules`:** *(deferred after v1; migration 0011 dropped the table)* cron expression, time zone, next_run_at, what to create, and the missed-run policy.
 
 **`dead_jobs`:** jobs that used up their retries. To be partitioned by month on Postgres once volume calls for it (a plain table in v1).
 
@@ -53,6 +53,8 @@ Index: a partial index on (lane, priority, run_at) for jobs without a lease. A u
 - **Waiting tasks:** a deadline becomes a `wake` job at that time. A signal such as an approval inserts an immediate `wake` with dedupe_key `wake:<task_id>`, so duplicate wakes collapse into one.
 
 ## Cron
+
+*Deferred after v1 (decided 2026-12-15), along with playbooks. v1 has no scheduler loop; this is the design for when schedules return.*
 
 - A scheduler loop on any node claims due schedules with `SKIP LOCKED`. It inserts the job and advances next_run_at in the same transaction, so each run fires exactly once.
 - **Missed runs:** run once on catch-up, never once per missed tick.

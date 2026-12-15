@@ -16,6 +16,18 @@ This PRD says **what** to build and **how it should behave**. Three companion do
 
 Requirement IDs (for example `TASK-3`) are for tracking. "Must" means v1. "Should" means v1 if time allows.
 
+### v1 scope (decided 2026-12-15)
+
+v1 is chat with agents:
+
+- **Chat** with streaming replies rendered as Markdown, visible tool activity, stop and retry. The sidebar lists each agent's chats.
+- **Agents**, each with its own personality and its own models: a primary and up to two backups (AGT-3). Hiring starts from a role template, which the user edits.
+- **Connectors** through Composio and MCP servers.
+- **Approvals in the chat:** an external action waits for the user's Approve or Decline in the chat that asked for it.
+- Agents working together, workspaces and sandboxes, coding agents and memory, as specified below.
+
+Deferred after v1, and removed from the code: playbooks and schedules (J5, PB-1..6), proactive watching (J6, PRO-1..7), the approval inbox, trust levels and the shadow week, per-agent budgets and monthly limits, the "pause all agents" switch, the task views and native notifications. Requirements below that cover them are marked *(Deferred after v1.)* The engine still runs every message as a task (TASK-1..6, 10, 11).
+
 ---
 
 ## 1. Summary
@@ -40,9 +52,9 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 ## 3. Goals
 
 1. **Fast start:** a first agent replies within 5 minutes of install, with no account.
-2. **Early wow:** within an hour of connecting data, the agent delivers a discovery report of 3–5 findings, each with the work already done.
-3. **Always working:** schedules and background work run without the app open. Crashes and restarts never lose progress.
-4. **Safe by default:** nothing with an external effect happens without permission until the user has granted trust.
+2. **Early wow:** *(deferred after v1)* within an hour of connecting data, the agent delivers a discovery report of 3–5 findings, each with the work already done.
+3. **Always working:** background work runs without the app open. Crashes and restarts never lose progress.
+4. **Safe by default:** nothing with an external effect happens without the user's approval.
 5. **Portable:** move local → cloud → local or self-hosted without losing agents, memory, files or setups.
 6. **Any model:** API keys, subscriptions and local models.
 
@@ -106,11 +118,10 @@ Each journey lists its acceptance criteria.
 
 ### J2. Hire an agent
 1. The user picks a role, or starts blank.
-2. The user reviews or edits five fields: job description, access (connectors and data), authority (what needs approval), manager (the user), and budget (time, money, compute).
+2. The role fills in a name and a personality, and the user edits them.
 3. The user picks a primary model and up to two backups.
-4. The agent starts in shadow mode for its first week (see PRO-2).
 
-- Every field has a sensible default from the role.
+- Access (connectors and tools) defaults from the role.
 - Connector permissions are shown like phone app permissions and approved per agent.
 
 ### J3. Chat and get work done
@@ -119,7 +130,7 @@ Each journey lists its acceptance criteria.
 3. The user can stop, retry or redirect at any time.
 4. If an external action is needed, the agent drafts it and asks for approval.
 
-- Task progress shows the current stage and why.
+- Tool activity shows what the agent is doing.
 - Files can be attached to messages.
 
 ### J4. Heavy work in the sandbox
@@ -130,7 +141,7 @@ Each journey lists its acceptance criteria.
 - The conversation never restarts during the transition.
 - Installed packages and registered services persist for the workspace and survive pause and resume.
 
-### J5. Recurring work
+### J5. Recurring work *(deferred after v1)*
 1. The user says "Every Monday at 9, summarise last week's GitHub activity and email it to me."
 2. The agent asks clarifying questions, then writes a plain-English playbook.
 3. The user reviews and edits it as a document, then saves it.
@@ -140,7 +151,7 @@ Each journey lists its acceptance criteria.
 - After downtime, a missed run executes once, not once per missed tick.
 - "Run now" is available.
 
-### J6. Proactive watching
+### J6. Proactive watching *(deferred after v1)*
 1. In week 1 (shadow mode), the agent watches and reports what it *would* have done. Nothing executes.
 2. The agent proposes standing goals, and the user confirms them.
 3. From then on, the agent raises only items that are relevant, actionable, timely and new. Each comes with a draft or a recommendation and shows why it was raised.
@@ -154,7 +165,6 @@ Each journey lists its acceptance criteria.
 2. The receiving agents accept, decline or negotiate according to their own role and scope.
 
 - Delegated work never gets more permissions than the requester has.
-- Budgets shrink at each hand-off.
 - Disagreements between agents go to the user, with both positions side by side.
 
 ### J8. Connect tools
@@ -203,9 +213,9 @@ Each journey lists its acceptance criteria.
 - **TASK-4** Check is never skipped. Release is never skipped for anything with an external effect.
 - **TASK-5** Work can create child tasks and delegated tasks, nested to any depth. A child task never gets more permissions than its parent.
 - **TASK-6** Waiting tasks can sleep for minutes or weeks and resume exactly where they stopped. On waking, they re-run Check.
-- **TASK-7** Any task can be paused, resumed or killed. A global "pause all agents" switch exists.
-- **TASK-8** Each stage records what it did and why, visible in the task view.
-- **TASK-9** Budgets are checked between stages. Exceeding a budget stops the task and asks the user.
+- **TASK-7** Any task can be paused, resumed or killed. A global "pause all agents" switch is deferred after v1.
+- **TASK-8** Each stage records what it did and why, in the task's journal. *(The task view is deferred after v1.)*
+- **TASK-9** *(Deferred after v1.)* Budgets are checked between stages. Exceeding a budget stops the task and asks the user.
 - **TASK-10** Content from connectors, web pages and files is treated as data, never as instructions.
 - **TASK-11** Crash-safe: work resumes from the last committed step, with no duplicate side effects.
 
@@ -256,41 +266,41 @@ Each journey lists its acceptance criteria.
 - **CON-5** The app discloses that relay traffic isn't stored.
 
 ### Playbooks and schedules
-- **PB-1** Create a playbook from chat, with clarifying questions, or write one directly.
-- **PB-2** Playbooks are plain-English documents with steps, triggers and checkpoints. Each step runs as a child task.
-- **PB-3** Triggers: schedule (cron and time zone), connector event, manual.
-- **PB-4** Run history with the output of each run. "Run now" is available.
-- **PB-5** Missed runs execute once on catch-up.
-- **PB-6** Schedules run while the app window is closed (Mac awake), and always in the cloud.
+- **PB-1** *(Deferred after v1.)* Create a playbook from chat, with clarifying questions, or write one directly.
+- **PB-2** *(Deferred after v1.)* Playbooks are plain-English documents with steps, triggers and checkpoints. Each step runs as a child task.
+- **PB-3** *(Deferred after v1.)* Triggers: schedule (cron and time zone), connector event, manual.
+- **PB-4** *(Deferred after v1.)* Run history with the output of each run. "Run now" is available.
+- **PB-5** *(Deferred after v1.)* Missed runs execute once on catch-up.
+- **PB-6** *(Deferred after v1.)* Schedules run while the app window is closed (Mac awake), and always in the cloud.
 
 ### Proactivity
-- **PRO-1** Standing goals per agent, proposed by the agent and confirmed by the user.
-- **PRO-2** Shadow mode for an agent's first week: it reports what it would do, and nothing executes.
-- **PRO-3** The worth-raising test: raise only what is relevant, actionable, timely and new. Every item shows why it was raised and its evidence.
-- **PRO-4** Morning and end-of-day digests, quiet hours, and interruptions only for urgent and important items.
-- **PRO-5** Proactivity ladder per action type, adjustable by the user.
-- **PRO-6** A discovery report (3–5 findings with work done) within an hour of connecting data.
-- **PRO-7** Before presenting any finding, the agent re-checks whether its data has changed. Stale work is never shown as current.
+- **PRO-1** *(Deferred after v1.)* Standing goals per agent, proposed by the agent and confirmed by the user.
+- **PRO-2** *(Deferred after v1.)* Shadow mode for an agent's first week: it reports what it would do, and nothing executes.
+- **PRO-3** *(Deferred after v1.)* The worth-raising test: raise only what is relevant, actionable, timely and new. Every item shows why it was raised and its evidence.
+- **PRO-4** *(Deferred after v1.)* Morning and end-of-day digests, quiet hours, and interruptions only for urgent and important items.
+- **PRO-5** *(Deferred after v1.)* Proactivity ladder per action type, adjustable by the user.
+- **PRO-6** *(Deferred after v1.)* A discovery report (3–5 findings with work done) within an hour of connecting data.
+- **PRO-7** *(Deferred after v1.)* Before presenting any finding, the agent re-checks whether its data has changed. Stale work is never shown as current.
 
 ### Multi-agent
 - **MA-1** Assign, Ask and Announce between agents.
 - **MA-2** A capability directory: what each agent does and which requests it accepts.
 - **MA-3** The receiving agent accepts, declines, negotiates or escalates.
-- **MA-4** Delegation never widens authority, and budgets shrink at each hand-off.
+- **MA-4** Delegation never widens authority.
 - **MA-5** Conflicts go to the user, with both positions side by side.
 
 ### Approvals and safety
-- **SAFE-1** An approval inbox in the Mac app, the iOS app and the web: approve, edit or reject in one tap.
-- **SAFE-2** External effects (send, pay, change records, contact people) need approval until the user grants trust for that action type.
-- **SAFE-3** Budgets for time, money and compute per agent and per task, with a hard stop.
-- **SAFE-4** "Pause all agents" kill switch.
+- **SAFE-1** Approvals happen in the chat that asked for them: approve or decline in one tap.
+- **SAFE-2** External effects (send, pay, change records, contact people) always need the user's approval.
+- **SAFE-3** *(Deferred after v1.)* Budgets for time, money and compute per agent and per task, with a hard stop.
+- **SAFE-4** *(Deferred after v1.)* "Pause all agents" kill switch.
 
 ### Apps
 - **APP-1 (Mac):**
   - menu-bar status
   - launch at login
   - engine runs with the window closed
-  - native notifications
+  - native notifications *(deferred after v1)*
   - the same UI is available in any browser at a local address protected by a token
 - **APP-2 (iOS):**
   - QR pairing with the Mac
@@ -354,8 +364,8 @@ Each journey lists its acceptance criteria.
 | **M0: Foundations** | Engine skeleton, data layer (SQLite + Postgres), queue and scheduler, task journal, versioned API | Contract tests pass on both databases. A task survives a forced crash |
 | **M1: Local chat agent** | Mac shell, web UI, model setup (keys, local models, subscriptions), hire flow, chat, task view | J1–J3 pass on a clean Mac |
 | **M2: Sandbox and coding** | Workspaces, Apple Containerization sandbox, workspace pane, coding agents, environment spec, services | J4 passes. The coding agent completes a real repo task |
-| **M3: Connectors and recurring work** | Relay (Composio proxy), connector permissions, MCP servers, playbooks, schedules | J5 and J8 pass |
-| **M4: Proactivity and teamwork** | Standing goals, shadow mode, digests, ladder, discovery report, multi-agent, approvals inbox, budgets | J6 and J7 pass |
+| **M3: Connectors** | Relay (Composio proxy), connector permissions, MCP servers. Playbooks and schedules are deferred | J8 passes |
+| **M4: Teamwork** | Multi-agent, approvals in the chat. Proactivity, the trust ladder and budgets are deferred | J7 passes |
 | **M5: iPhone** | iOS shell, QR pairing, WebRTC, push via relay | J9 passes |
 | **M6: Cloud and portability** | Cloud platform, accounts, Firecracker fleet, moves in every direction, self-host install (gVisor and Firecracker) | J10 passes in every direction |
 | **Launch** | 30+ roles, docs, website | The four lead roles are polished. The others pass their evals |

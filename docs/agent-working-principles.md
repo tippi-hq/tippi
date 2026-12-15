@@ -4,6 +4,8 @@ As of 2026-12-14 · Naveen Gupta
 
 Living doc: https://claude.ai/artifact/LeAFJfuoNAsmR8eZ9wwNdj
 
+**v1 builds a subset** (decided 2026-12-15; see the v1 scope in `prd-v1.md`). In v1, Release for anything with an external effect is always the user's approval in the chat. The proactive intern, the proactivity ladder, the shadow week, autonomous and speculative work, and budgets are deferred after v1.
+
 ## Vision
 
 We are building WordPress for AI agents: an open-source agent platform that SMBs and enterprises own, simple enough for non-technical teams and open enough to plug in any data or system.
@@ -63,7 +65,7 @@ Every unit of agent work is a task: a chat reply, punching an invoice and watchi
 | Frame | What are we doing, and what counts as done? | Human-owned, agent-drafted |
 | Work | How do we do it? Plan, act, create child tasks, delegate, wait at checkpoints, adjust | Agent |
 | Check | Is it right, and is the data still fresh? | Agent or independent reviewer |
-| Release | May it go out? | Trust ladder or human |
+| Release | May it go out? | Trust ladder or human (v1: always the user, in the chat) |
 
 Trigger is a field in the task anatomy, not a stage: every task starts at Frame. Planning is part of Work, not a stage of its own.
 
@@ -200,7 +202,7 @@ When agents disagree (Sales wants a discount, Finance says no), the conflict goe
 
 Writer asks SEO for keywords, assigns the header image to Design, asks Sales for objections, publishes through the release gate, then announces "published". Social creates a promo task on its own, and Analytics reports 30-day performance back into Writer's learning. Five agents, two human touches.
 
-## Proactive intern
+## Proactive intern *(deferred after v1)*
 
 The agent behaves like a good intern: it notices things, shows up with work already started, and earns more freedom over time. Chat is one channel, not the operating mode.
 
@@ -240,7 +242,7 @@ A payment reminder can reach step 4 while a refund stays at step 2.
 | Overreach | Ladder plus declared scope |
 | Stale nudges | Re-check before raising |
 
-## Autonomous high-value work
+## Autonomous high-value work *(deferred after v1)*
 
 Proactive means the agent understands the data and does high-value work without being asked, then wows the user with results drawn from several data streams.
 
@@ -276,7 +278,7 @@ Every finding has the same shape: **a finding + evidence from more than one stre
 - **Re-check before presenting,** since the data may have changed.
 - **Compute budget** for work done ahead of time.
 
-## Speculative work
+## Speculative work *(deferred after v1)*
 
 The agent does the work before it knows the approach is right. Cheap compute makes being wrong cheap; only the user's attention is expensive.
 

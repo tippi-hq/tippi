@@ -41,12 +41,12 @@
 - Ready in under 1 s locally, under 2 s on a server. NestJS boot time is measured in CI against this.
 - Strict TypeScript, schema validation at boundaries, few pinned dependencies.
 - **API layer:** NestJS handles transport and wiring only. The task loop, journal, queue, sandbox, memory and policies are plain TypeScript with no Nest imports. Validation uses Zod schemas from the shared protocol package.
-- **Outer loop (ours):** tasks, the four stages, Waiting, scheduling, budgets, approvals, delegation, tenancy.
-- **Inner loop (Vercel AI SDK `ToolLoopAgent`):** model calls, tools, streaming, retries, fallback.
+- **Outer loop (ours):** tasks, the four stages, Waiting, approvals, delegation, tenancy.
+- **Inner loop (Vercel AI SDK `ToolLoopAgent`):** model calls, tools, streaming, retries. Moving to an agent's backup model is ours (see Models).
 - **Our inner-loop policies:** compaction, offloading large outputs, prompt caching, loading tools per task, evals per role.
 - **Durability:** an append-only journal per task. Each model turn and tool call is committed before acting, so a crash resumes from the last step. Side effects record intent and result, using idempotency keys.
 - **Queue and scheduler:** the database is the queue, through our own thin layer. No Redis. See `queue-design.md`.
-  - Shared logic: wake times, cron, priorities, retries with backoff, leases with heartbeats, deduplication, rate limits.
+  - Shared logic: wake times, priorities, retries with backoff, leases with heartbeats, deduplication, rate limits. Schedules (cron) are deferred after v1 along with playbooks.
   - Two small adapters handle claiming and wake-ups:
     - Postgres: `SKIP LOCKED` and LISTEN/NOTIFY.
     - SQLite: one writer and in-process events.
@@ -60,7 +60,7 @@
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
   - **Each agent has its own models** (decided 2026-12-15, replacing the shared `smart` and `fast` aliases). An agent has a primary model and up to two backups, each a source the user set up and a model it offers. When a model call fails (an outage, a rejected key, a CLI that isn't signed in), the agent moves to the next model. Turns already committed are replayed from the journal, so a switch never repeats work or effects. Removing a source removes it from every agent; an agent with no model left asks the user to pick one.
 - **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills and roles are files.
-- **Playbooks** (decided 2026-12-15, replacing "playbooks are files"). A playbook is a plain Markdown document the user edits, stored in the engine database with its triggers, so it moves with the rest of the user's data (MOVE-5). Its numbered list items are the steps, and a step that starts with `Checkpoint:` waits for the user's approval. Each run is a task, and each step a child task. Schedules use the engine scheduler, with a cron expression and an IANA time zone.
+- **Playbooks, schedules and proactive watching** are deferred after v1 (decided 2026-12-15) and their code is removed. Migration 0011 drops their tables.
 
 ## Data
 
@@ -143,12 +143,12 @@
   - background engine service
   - Apple Containerization
   - computer use
-  - notifications: the shell listens on the engine's events socket and shows its `notification` events. The engine decides what may interrupt (approvals and urgent items, outside quiet hours); everything else waits for the digests.
+  - notifications: deferred after v1 (decided 2026-12-15). Approvals wait in the chat.
 
   Its only dependency on our servers is the relay (push and Composio), which can be swapped out.
   - **UI is served by the connected engine:** the local engine on `127.0.0.1` (random port, per-launch token, origin check), or the cloud. The UI always matches the engine's version.
   - The local UI is also usable in any browser.
-- **iOS:** thin Swift shell, client only (chat, approvals, notifications, task views).
+- **iOS:** thin Swift shell, client only (chat, with approvals in it).
   - **UI is bundled in the app.** Signed over-the-air UI updates may come later.
   - Reaches the Mac over WebRTC (public STUN, optional relay run by the user) and the cloud directly.
 - **One transport layer in the UI** covers HTTP/WebSocket and the WebRTC data channel.
@@ -191,10 +191,8 @@
     - A Composio toolkit offers its "important" tools at their latest version, at most 30. If none are marked important, it offers its first 30 tools.
     - An MCP server offers at most 40 tools.
     - To see newer tools, reconnect.
-  - **Release gate.** A tool is internal only with evidence that it just reads, and no sign that it writes. Composio evidence is a `readOnlyHint` tag or a read verb in the tool's name. MCP evidence is the server's `readOnlyHint` annotation. Every other tool is external and goes through the release gate. Its action type is `<kind>.<verb>`, where the kind names what the app does, so trust granted for `email.send` covers whichever email app is connected. Gmail and Outlook are `email`, calendars are `calendar`, Drive, Docs and Notion are `doc`, and Slack and Discord are `message`. Other toolkits, and every MCP server, use their own name. A tool that writes a draft has the verb `draft`.
+  - **Release gate.** A tool is internal only with evidence that it just reads, and no sign that it writes. Composio evidence is a `readOnlyHint` tag or a read verb in the tool's name. MCP evidence is the server's `readOnlyHint` annotation. Every other tool is external and goes through the release gate: it waits for the user's Approve or Decline in the chat (decided 2026-12-15, replacing the approval inbox and per-action trust). An approval is asked once per action, so a re-run never asks twice or acts twice. Its action type is `<kind>.<verb>`, where the kind names what the app does. Gmail and Outlook are `email`, calendars are `calendar`, Drive, Docs and Notion are `doc`, and Slack and Discord are `message`. Other toolkits, and every MCP server, use their own name. A tool that writes a draft has the verb `draft`.
   - **Results.** Tool results are data, never instructions. Large results are cut off.
-  - **Discovery.** An agent writes its discovery report (PRO-6) when it first gets connected data: at hire, when a connector is granted to it, or when a granted Composio account finishes connecting.
-  - **Events.** Composio delivers trigger events by webhook, which a local engine can't receive. Event triggers on playbooks start runs once the relay forwards those events to the engine. Until then, playbooks run on schedules and on request.
   - **MCP servers.** An MCP server is added by URL (streamable HTTP) or by command (stdio).
     - Header and environment values are kept in the vault, since they usually hold tokens.
     - A command server runs on the host as the user, outside the sandbox, like the CLI agents. Local MCP servers exist to reach the user's own apps and files, and the user adds each one explicitly, with a warning.
@@ -206,11 +204,13 @@
 - **In:**
   - single user
   - 30+ role templates
-  - plain-English playbooks
+  - chat, with approvals in it
+  - agents with their own personality and models
+  - connectors through Composio and MCP
   - the app as the only channel
   - multi-agent requests
   - desktop computer use
-  - proactive watching
+- **Deferred** (decided 2026-12-15): plain-English playbooks and schedules, proactive watching, the trust ladder and shadow week, budgets and monthly limits, the pause-all switch, task views, native notifications.
 - **On hold:** task records.
 - **Out:**
   - taste ledger and learning

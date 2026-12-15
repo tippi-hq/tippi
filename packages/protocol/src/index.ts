@@ -5,3 +5,4 @@ export * from './events.js';
 export * from './ids.js';
 export * from './models.js';
 export * from './task.js';
+export * from './workspace.js';

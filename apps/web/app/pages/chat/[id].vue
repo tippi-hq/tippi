@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Agent, Message, ServerEvent, Session } from '@dotkin/protocol';
+import type { Agent, Attachment, Message, ServerEvent, Session } from '@dotkin/protocol';
 
 const route = useRoute();
 const sessionId = computed(() => String(route.params.id));
@@ -12,6 +12,8 @@ const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
 const prompt = ref('');
 const sending = ref(false);
+/** Files picked for the next message; uploaded when it is sent (CHAT-3). */
+const files = ref<File[]>([]);
 
 const streamingReply = computed(() =>
   messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
@@ -71,17 +73,19 @@ async function act(action: () => Promise<unknown>) {
 }
 
 async function send() {
-  const content = prompt.value.trim();
+  const content = prompt.value.trim() || (files.value.length ? 'See the attached files.' : '');
   if (!content) return;
   sending.value = true;
   await act(async () => {
-    const { message, reply } = await dotkin.sessions.send(sessionId.value, {
-      content,
-      attachments: [],
-    });
+    const attachments: Attachment[] = [];
+    for (const file of files.value) {
+      attachments.push(await dotkin.sessions.upload(sessionId.value, file, file.name));
+    }
+    const { message, reply } = await dotkin.sessions.send(sessionId.value, { content, attachments });
     upsert(message);
     upsert(reply);
     prompt.value = '';
+    files.value = [];
   });
   sending.value = false;
 }
@@ -166,6 +170,11 @@ onMounted(load);
                   disabled
                 />
                 <p v-if="message.content" class="whitespace-pre-wrap">{{ message.content }}</p>
+                <MessageAttachments
+                  v-if="session"
+                  :workspace-id="session.workspaceId"
+                  :attachments="message.attachments"
+                />
                 <UChatShimmer
                   v-else-if="message.status === 'streaming' && message.parts.length === 0"
                   text="Thinking…"
@@ -182,9 +191,20 @@ onMounted(load);
         <div class="mx-auto w-full max-w-3xl px-4 pb-4">
           <UChatPrompt
             v-model="prompt"
+            v-model:files="files"
+            :attachment="{ removable: true }"
             :disabled="agent?.status !== 'active'"
             @submit="send"
           >
+            <template #footer="{ open }">
+              <UButton
+                icon="i-lucide-paperclip"
+                color="neutral"
+                variant="ghost"
+                aria-label="Attach files"
+                @click="open()"
+              />
+            </template>
             <UChatPromptSubmit :status="status" @stop="stop" />
           </UChatPrompt>
         </div>

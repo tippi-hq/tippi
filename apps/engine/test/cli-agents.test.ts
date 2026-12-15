@@ -102,6 +102,8 @@ describe('tool grants', () => {
             tenantId: 't',
             agentId: null,
             taskId: 'x',
+            workspaceId: null,
+            sessionId: null,
             signal: new AbortController().signal,
           }),
         };

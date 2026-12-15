@@ -13,7 +13,7 @@ import { z } from 'zod';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
-import { runTool, ToolOutput, toolLabel } from '../tools/run-tool.js';
+import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 
 export interface LoopModels {
@@ -89,12 +89,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
       };
       options.onActivity({ ...activity, state: 'running' });
       const output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
-        runTool(engineTool, call.toolName, call.input, {
-          tenantId: context.task.tenantId,
-          agentId: context.task.agentId,
-          taskId: context.task.id,
-          signal: context.signal,
-        }),
+        runTool(engineTool, call.toolName, call.input, toolContextOf(context)),
       );
       options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
       results.content.push({

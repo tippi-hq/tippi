@@ -157,13 +157,14 @@ export class ChatStore {
     tx: Tx,
     tenantId: string,
     id: string,
-    change: Partial<Pick<Message, 'content' | 'parts' | 'status' | 'taskId'>>,
+    change: Partial<Pick<Message, 'content' | 'parts' | 'status' | 'taskId' | 'attachments'>>,
   ): Promise<void> {
     await tx.db
       .updateTable('messages')
       .set({
         content: change.content,
         parts: change.parts && JSON.stringify(change.parts),
+        attachments: change.attachments && JSON.stringify(change.attachments),
         status: change.status,
         task_id: change.taskId,
         updated_at: this.clock.now(),

@@ -24,6 +24,8 @@ const UI_POLICY = [
   "form-action 'self'",
 ].join('; ');
 
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
 /** Build the HTTP server. `port` is the port it will listen on, needed for the Host check. */
 export async function createServer(engine: Engine, port: number): Promise<NestFastifyApplication> {
   const adapter = new FastifyAdapter({ trustProxy: false, bodyLimit: 1024 * 1024 });
@@ -49,6 +51,12 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
     }
   });
   engine.listeningOn(port);
+  // Uploads and file writes send raw bytes; only those routes accept large bodies.
+  fastify.addContentTypeParser(
+    'application/octet-stream',
+    { parseAs: 'buffer', bodyLimit: MAX_UPLOAD_BYTES },
+    (_request, body, done) => done(null, body),
+  );
   // CLI agents reach the tools lent to them here; each request carries its own grant token.
   fastify.route({
     method: ['GET', 'POST', 'DELETE'],

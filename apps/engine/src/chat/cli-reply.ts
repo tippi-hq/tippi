@@ -7,7 +7,7 @@ import { CliAgentError } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
-import { runTool } from '../tools/run-tool.js';
+import { runTool, toolContextOf } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 import { sessionPath, workspaceDir } from '../workspaces/paths.js';
 
@@ -45,12 +45,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
       run: async (tool, input, call) => {
         const activity = { type: 'tool' as const, ...call };
         options.onActivity({ ...activity, state: 'running' });
-        const output = await runTool(tool, tool.name, input, {
-          tenantId: task.tenantId,
-          agentId: task.agentId,
-          taskId: task.id,
-          signal: context.signal,
-        });
+        const output = await runTool(tool, tool.name, input, toolContextOf(context));
         options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
         return output;
       },

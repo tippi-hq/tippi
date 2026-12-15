@@ -2,6 +2,8 @@ import {
   type AddModelSource,
   Agent,
   AgentUsage,
+  ArtifactVersion,
+  Attachment,
   AvailableModel,
   DetectedSource,
   Health,
@@ -17,6 +19,8 @@ import {
   Task,
   type TaskState,
   type UpdateAgent,
+  Workspace,
+  WorkspaceEntry,
 } from '@dotkin/protocol';
 import { z } from 'zod';
 
@@ -106,6 +110,28 @@ export class DotkinClient {
     messages: (id: string) => this.#request(z.array(Message), 'GET', `/v1/sessions/${id}/messages`),
     send: (id: string, input: SendMessage) =>
       this.#request(Sent, 'POST', `/v1/sessions/${id}/messages`, input),
+    /** Upload a file to attach to the next message (CHAT-3). */
+    upload: (id: string, file: Blob, name: string) =>
+      this.#request(Attachment, 'POST', `/v1/sessions/${id}/uploads${query({ name })}`, file),
+  };
+
+  workspaces = {
+    list: () => this.#request(z.array(Workspace), 'GET', '/v1/workspaces'),
+    files: (id: string, path = '') =>
+      this.#request(z.array(WorkspaceEntry), 'GET', `/v1/workspaces/${id}/files${query({ path })}`),
+    /** URL of a file's bytes, for previews and downloads (same-origin, cookie-authenticated). */
+    contentUrl: (id: string, path: string) =>
+      new URL(`/v1/workspaces/${id}/content${query({ path })}`, this.baseUrl).toString(),
+    versions: (id: string, path: string) =>
+      this.#request(
+        z.array(ArtifactVersion),
+        'GET',
+        `/v1/workspaces/${id}/versions${query({ path })}`,
+      ),
+    versionUrl: (id: string, versionId: string) =>
+      new URL(`/v1/workspaces/${id}/versions/${versionId}`, this.baseUrl).toString(),
+    remove: (id: string, path: string) =>
+      this.#request(NoContent, 'DELETE', `/v1/workspaces/${id}/content${query({ path })}`),
   };
 
   messages = {
@@ -121,11 +147,14 @@ export class DotkinClient {
   ): Promise<z.infer<T>> {
     const headers: Record<string, string> = {};
     if (this.#token) headers.authorization = `Bearer ${this.#token}`;
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    const raw = body instanceof Blob;
+    if (body !== undefined) {
+      headers['content-type'] = raw ? 'application/octet-stream' : 'application/json';
+    }
     const response = await this.#fetch(new URL(path, this.baseUrl), {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
       credentials: 'same-origin',
     });
     const text = await response.text();

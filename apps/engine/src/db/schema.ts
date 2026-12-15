@@ -20,6 +20,20 @@ export interface Database {
   model_sources: ModelSourceRow;
   model_aliases: ModelAliasRow;
   usage_records: UsageRecordRow;
+  artifact_versions: ArtifactVersionRow;
+}
+
+export interface ArtifactVersionRow {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  /** Path in the workspace, under `artifacts/`. */
+  path: string;
+  version: number;
+  size: number;
+  sha256: string;
+  task_id: string | null;
+  created_at: number;
 }
 
 export interface WorkspaceRow {

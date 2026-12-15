@@ -19,7 +19,9 @@ import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
 import { type StageHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
+import { fileTools } from './tools/files.js';
 import { webFetch } from './tools/web-fetch.js';
+import { WorkspaceFiles } from './workspaces/files.js';
 
 /** Handles jobs that are not task steps, such as schedule runs, by `payload.type`. */
 export type SystemJobHandler = (job: Job, context: JobContext) => Promise<void>;
@@ -43,6 +45,7 @@ interface EngineParts {
   roles: () => Promise<readonly Role[]>;
   grants: ToolGrants;
   port: { value: number };
+  files: WorkspaceFiles;
 }
 
 export interface EngineOptions {
@@ -72,6 +75,8 @@ export class Engine {
   readonly roles: () => Promise<readonly Role[]>;
   /** Tools lent to CLI agents over MCP, per task. */
   readonly grants: ToolGrants;
+  /** Workspace folders on this machine (WS-2). */
+  readonly files: WorkspaceFiles;
   readonly systemJobs = new Map<string, SystemJobHandler>();
   readonly #port: { value: number };
   readonly #wake: Wake;
@@ -95,6 +100,7 @@ export class Engine {
     this.chatService = parts.chatService;
     this.roles = parts.roles;
     this.grants = parts.grants;
+    this.files = parts.files;
     this.#port = parts.port;
   }
 
@@ -135,6 +141,7 @@ export class Engine {
     };
     const chat = new ChatStore(db, clock, events);
     const agents = new AgentStore(db, clock, chat, roles);
+    const files = new WorkspaceFiles(db, clock, config.home);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const chatDeps = {
       db,
@@ -145,7 +152,8 @@ export class Engine {
       chat,
       agents,
       models,
-      tools: [webFetch],
+      tools: [webFetch, ...fileTools(files)],
+      files,
       grants,
       home: config.home,
     };
@@ -170,6 +178,7 @@ export class Engine {
       roles,
       grants,
       port,
+      files,
     });
   }
 

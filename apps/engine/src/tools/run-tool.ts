@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { StageContext } from '../tasks/stage-context.js';
 import type { EngineTool, ToolContext } from './tool.js';
 
 export const ToolOutput = z.union([
@@ -27,6 +28,19 @@ export async function runTool(
     context.signal.throwIfAborted();
     return { ok: false, error: error instanceof Error ? error.message : 'Tool failed' };
   }
+}
+
+/** What a tool may know about the task running it. */
+export function toolContextOf(context: StageContext): ToolContext {
+  const { task } = context;
+  return {
+    tenantId: task.tenantId,
+    agentId: task.agentId,
+    taskId: task.id,
+    workspaceId: task.workspaceId,
+    sessionId: task.sessionId,
+    signal: context.signal,
+  };
 }
 
 /** The one-line activity label for a call, falling back to the tool name. */

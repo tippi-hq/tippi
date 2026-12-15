@@ -4,6 +4,8 @@ export interface ToolContext {
   tenantId: string;
   agentId: string | null;
   taskId: string;
+  workspaceId: string | null;
+  sessionId: string | null;
   signal: AbortSignal;
 }
 

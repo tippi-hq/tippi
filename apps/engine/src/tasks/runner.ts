@@ -35,7 +35,6 @@ export interface TaskRunnerDeps {
   waitChecks?: Partial<Record<WaitReason['kind'], WaitCheck>>;
 }
 
-const PAUSE_ALL_KEY = 'agents.paused';
 const StageEnter = z.object({ pass: z.number().int().positive() });
 
 /** Runs one stage of a task per job, then commits the outcome, the journal and the next job together. */
@@ -62,7 +61,6 @@ export class TaskRunner {
     if (!taskId) throw new Error(`Job ${job.id} has no task`);
     let task = await tasks.get(job.tenantId, taskId);
     if (!task || isFinal(task) || task.pausedAt !== null) return;
-    if (await this.isPausedGlobally(job.tenantId)) return;
 
     if (task.expiresAt !== null && clock.now() >= task.expiresAt) {
       await jobContext.complete((tx) => this.#finish(tx, job.tenantId, taskId, 'expired'));
@@ -181,43 +179,6 @@ export class TaskRunner {
       this.#finish(tx, tenantId, taskId, 'discarded'),
     );
     for (const id of killed) this.#running.get(id)?.abort();
-  }
-
-  async isPausedGlobally(tenantId: string): Promise<boolean> {
-    const row = await this.deps.db.kysely
-      .selectFrom('settings')
-      .select('value')
-      .where('tenant_id', '=', tenantId)
-      .where('key', '=', PAUSE_ALL_KEY)
-      .executeTakeFirst();
-    return row?.value === 'true';
-  }
-
-  /** The "pause all agents" switch (TASK-7, SAFE-4). Resuming re-queues every live task. */
-  async setPausedGlobally(tenantId: string, paused: boolean): Promise<void> {
-    const now = this.deps.clock.now();
-    await transaction(this.deps.db, async (tx) => {
-      await tx.db
-        .insertInto('settings')
-        .values({ tenant_id: tenantId, key: PAUSE_ALL_KEY, value: String(paused), updated_at: now })
-        .onConflict((conflict) =>
-          conflict
-            .columns(['tenant_id', 'key'])
-            .doUpdateSet({ value: String(paused), updated_at: now }),
-        )
-        .execute();
-      if (paused) return;
-      const live = await tx.db
-        .selectFrom('tasks')
-        .select(['id', 'agent_id'])
-        .where('tenant_id', '=', tenantId)
-        .where('state', 'in', ['created', 'running', 'waiting'])
-        .where('paused_at', 'is', null)
-        .execute();
-      for (const row of live) {
-        await this.deps.tasks.enqueueRun(tx, { id: row.id, agentId: row.agent_id, tenantId }, now);
-      }
-    });
   }
 
   /** Stage passes number each entry into a stage. A wait does not end a pass, so waking replays it. */

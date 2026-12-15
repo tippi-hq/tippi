@@ -1,13 +1,13 @@
 <script setup lang="ts">
-// First run goes model → hire → chat (J1, J2); afterwards, straight to the first agent.
+// First run goes model → hire → chat (J1, J2); afterwards, straight to the latest chat.
 const dotkin = useDotkin();
-const { agents, refresh } = useAgents();
+const { sessions, refresh } = useSessions();
 
 onMounted(async () => {
   if ((await dotkin.models.sources()).length === 0) return navigateTo('/setup', { replace: true });
   await refresh();
-  const first = agents.value[0];
-  return navigateTo(first ? `/agents/${first.id}` : '/hire', { replace: true });
+  const latest = sessions.value[0];
+  return navigateTo(latest ? `/chat/${latest.id}` : '/hire', { replace: true });
 });
 </script>
 

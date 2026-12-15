@@ -19,6 +19,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { UNTITLED } from '../chat/chat-store.js';
 import { transaction } from '../db/transaction.js';
 import type { Engine } from '../engine.js';
 import { ENGINE } from './engine.token.js';
@@ -47,7 +48,7 @@ export class ChatController {
         tenantId: this.engine.tenantId,
         workspaceId: agent.workspaceId,
         agentId: agent.id,
-        title: input.title ?? 'New chat',
+        title: input.title ?? UNTITLED,
       }),
     );
   }

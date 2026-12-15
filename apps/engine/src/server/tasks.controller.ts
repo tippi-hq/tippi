@@ -70,23 +70,6 @@ export class TasksController {
     await this.engine.runner.kill(this.engine.tenantId, (await this.#find(id)).id);
   }
 
-  @Get('agents/paused')
-  async pausedAll(): Promise<{ paused: boolean }> {
-    return { paused: await this.engine.runner.isPausedGlobally(this.engine.tenantId) };
-  }
-
-  @Post('agents/pause')
-  @HttpCode(204)
-  async pauseAll(): Promise<void> {
-    await this.engine.runner.setPausedGlobally(this.engine.tenantId, true);
-  }
-
-  @Post('agents/resume')
-  @HttpCode(204)
-  async resumeAll(): Promise<void> {
-    await this.engine.runner.setPausedGlobally(this.engine.tenantId, false);
-  }
-
   async #find(id: string): Promise<StoredTask> {
     const task = await this.engine.tasks.get(this.engine.tenantId, parseInput(Id, id));
     if (!task) throw new NotFoundException();

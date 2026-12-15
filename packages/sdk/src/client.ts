@@ -58,7 +58,6 @@ export interface ClientOptions {
 const ErrorBody = z.object({ error: z.string().optional(), message: z.string().optional() });
 const Hired = z.object({ agent: Agent, session: Session });
 const Sent = z.object({ message: Message, reply: Message });
-const Paused = z.object({ paused: z.boolean() });
 const NoContent = z.undefined();
 const RunResult = z.object({ exitCode: z.number(), output: z.string() });
 
@@ -100,9 +99,6 @@ export class DotkinClient {
       this.#request(Agent, 'PATCH', `/v1/agents/${id}`, change),
     fire: (id: string) => this.#request(NoContent, 'DELETE', `/v1/agents/${id}`),
     usage: (id: string) => this.#request(AgentUsage, 'GET', `/v1/agents/${id}/usage`),
-    paused: () => this.#request(Paused, 'GET', '/v1/agents/paused'),
-    pauseAll: () => this.#request(NoContent, 'POST', '/v1/agents/pause'),
-    resumeAll: () => this.#request(NoContent, 'POST', '/v1/agents/resume'),
   };
 
   models = {

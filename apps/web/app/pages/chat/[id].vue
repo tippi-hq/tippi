@@ -124,19 +124,9 @@ function stop() {
 }
 
 function actions(message: Message) {
-  if (message.author !== 'agent' || !message.taskId) return [];
-  const details = {
-    label: 'Task details',
-    icon: 'i-lucide-list-tree',
-    to: `/tasks/${message.taskId}`,
-  };
-  if (message.status === 'streaming') return [details];
-  const retry = {
-    label: 'Retry',
-    icon: 'i-lucide-rotate-ccw',
-    onClick: () => act(() => dotkin.messages.retry(message.id).then(upsert)),
-  };
-  return [retry, details];
+  if (message.author !== 'agent' || !message.taskId || message.status === 'streaming') return [];
+  const retry = () => act(() => dotkin.messages.retry(message.id).then(upsert));
+  return [{ label: 'Retry', icon: 'i-lucide-rotate-ccw', onClick: retry }];
 }
 
 useEngineEvents(onEvent);
@@ -211,7 +201,7 @@ onMounted(load);
                   />
                   <p v-if="entry.message.status === 'stopped'" class="text-sm text-muted">Stopped.</p>
                   <p v-if="entry.message.status === 'failed'" class="text-sm text-error">
-                    This reply failed. Retry, or open the task for details.
+                    This reply failed. Retry it, or check the agent’s models.
                   </p>
                 </div>
               </template>

@@ -13,6 +13,7 @@ import * as proactivity from './migrations/0009-proactivity.js';
 import * as team from './migrations/0010-team.js';
 import * as removePlaybooksProactivity from './migrations/0011-remove-playbooks-proactivity.js';
 import * as approvalsInChat from './migrations/0012-approvals-in-chat.js';
+import * as removePauseAll from './migrations/0013-remove-pause-all.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -41,6 +42,7 @@ const migrations: Record<string, Migration> = {
   '0007-playbooks': playbooks,
   '0011-remove-playbooks-proactivity': removePlaybooksProactivity,
   '0012-approvals-in-chat': approvalsInChat,
+  '0013-remove-pause-all': removePauseAll,
 };
 
 const INT8_OID = 20;

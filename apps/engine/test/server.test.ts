@@ -170,7 +170,10 @@ describe('engine API v1', () => {
       socket.on('message', (data) => resolve(JSON.parse(String(data)))),
     );
     await inject('POST', '/v1/agents', auth, { roleId: 'writer' });
-    expect(await received).toMatchObject({ type: 'message', message: { author: 'agent' } });
+    expect(await received).toMatchObject({
+      type: 'session',
+      session: { title: 'Getting started with Writer' },
+    });
     socket.close();
   });
 });

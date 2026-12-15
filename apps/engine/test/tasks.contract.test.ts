@@ -199,7 +199,7 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
     expect(sent).toHaveLength(1);
   });
 
-  it('pauses, resumes and kills tasks, including the global switch', async () => {
+  it('pauses, resumes and kills tasks', async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -211,11 +211,29 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
         return { kind: 'advance', note: 'ok' };
       },
     });
-    await harness.runner.setPausedGlobally('tenant', true);
-    const held = await create({ kind: 'simple' });
+    let finishPaused = () => {};
+    const pausedGate = new Promise<void>((resolve) => {
+      finishPaused = resolve;
+    });
+    let entered = () => {};
+    const working = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    handlers.set('pausable', {
+      ...simple,
+      work: async () => {
+        entered();
+        await pausedGate;
+        return { kind: 'advance', note: 'ok' };
+      },
+    });
+    const held = await create({ kind: 'pausable' });
+    await working;
+    await harness.runner.pause('tenant', held.id);
+    finishPaused();
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect((await harness.tasks.get('tenant', held.id))?.state).toBe('created');
-    await harness.runner.setPausedGlobally('tenant', false);
+    expect((await harness.tasks.get('tenant', held.id))?.state).toBe('running');
+    await harness.runner.resume('tenant', held.id);
     expect((await settled(held.id)).state).toBe('done');
 
     const slow = await create({ kind: 'slow' });

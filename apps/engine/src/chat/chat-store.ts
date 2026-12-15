@@ -18,6 +18,17 @@ import { newId } from '../ids.js';
 const Parts = z.array(MessagePart);
 const Attachments = z.array(Attachment);
 
+/** A new chat's title until its first message names it. */
+export const UNTITLED = 'New chat';
+const TITLE_LENGTH = 60;
+
+/** The first line of the user's first message, shortened: the chat's name in the sidebar. */
+export function titleFrom(content: string): string {
+  const line = content.trim().split('\n')[0]?.replace(/\s+/g, ' ') ?? '';
+  if (line.length <= TITLE_LENGTH) return line || UNTITLED;
+  return `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…`;
+}
+
 /** How many earlier messages a reply sees: the conversation is shared context (CHAT-1). */
 const HISTORY_LIMIT = 50;
 
@@ -101,7 +112,9 @@ export class ChatStore {
       updated_at: now,
     };
     await tx.db.insertInto('sessions').values(row).execute();
-    return sessionFromRow(row);
+    const created = sessionFromRow(row);
+    this.#publishSession(tx, session.tenantId, created);
+    return created;
   }
 
   async listSessions(tenantId: string, agentId?: string): Promise<Session[]> {
@@ -148,6 +161,16 @@ export class ChatStore {
       .set({ updated_at: now })
       .where('id', '=', message.sessionId)
       .execute();
+    if (message.author === 'user') {
+      await tx.db
+        .updateTable('sessions')
+        .set({ title: titleFrom(message.content) })
+        .where('id', '=', message.sessionId)
+        .where('title', '=', UNTITLED)
+        .execute();
+    }
+    const session = await this.getSession(message.tenantId, message.sessionId, tx);
+    if (session) this.#publishSession(tx, message.tenantId, session);
     const created = messageFromRow({ ...row, task_state: null });
     this.#publish(tx, message.tenantId, created);
     return created;
@@ -212,6 +235,10 @@ export class ChatStore {
       .leftJoin('tasks', 'tasks.id', 'messages.task_id')
       .selectAll('messages')
       .select('tasks.state as task_state');
+  }
+
+  #publishSession(tx: Tx, tenantId: string, session: Session): void {
+    tx.afterCommit(() => this.events.emit({ tenantId, event: { type: 'session', session } }));
   }
 
   #publish(tx: Tx, tenantId: string, message: Message): void {

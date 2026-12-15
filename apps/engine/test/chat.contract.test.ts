@@ -7,10 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
-import { ChatStore } from '../src/chat/chat-store.js';
+import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
+import { transaction } from '../src/db/transaction.js';
 import { type ResolvedModel, UnknownAliasError } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { toolCatalog } from '../src/tools/catalog.js';
@@ -152,6 +153,29 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const totals = await agents.usage(TENANT, agent.id);
     expect(totals).toMatchObject({ inputTokens: 2000, outputTokens: 400, tasks: 2 });
     expect(totals.costMicros).toBeGreaterThan(0);
+  });
+
+  it('names a new chat after its first message', async () => {
+    const { agent } = await agents.hire(TENANT, { roleId: 'writer' });
+    const session = await transaction(harness.db, (tx) =>
+      chat.createSession(tx, {
+        tenantId: TENANT,
+        workspaceId: agent.workspaceId,
+        agentId: agent.id,
+        title: UNTITLED,
+      }),
+    );
+    const sent = await service.send(TENANT, session.id, {
+      content: '  Plan the launch\nfor next week',
+      attachments: [],
+    });
+    await reply(sent.reply.id, 'complete');
+    await service.send(TENANT, session.id, { content: 'Something else', attachments: [] });
+    expect((await chat.getSession(TENANT, session.id))?.title).toBe('Plan the launch');
+    expect(events).toContainEqual({
+      type: 'session',
+      session: expect.objectContaining({ id: session.id, title: 'Plan the launch' }),
+    });
   });
 
   it('stops a reply mid-stream, then retries it in place', async () => {

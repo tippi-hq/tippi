@@ -41,7 +41,8 @@ export default async function setup(project: TestProject) {
   await waitForPostgres(url);
   project.provide('postgresUrl', url);
   return () => {
-    execFileSync('docker', ['rm', '-f', container]);
+    // -v: the image declares a data volume, which `rm -f` would otherwise leave behind.
+    execFileSync('docker', ['rm', '-f', '-v', container]);
   };
 }
 

@@ -59,7 +59,7 @@ async function save() {
         <section v-if="changing.length" class="flex flex-col gap-1">
           <h3 class="font-medium">Can change things, after asking you</h3>
           <p class="text-muted">
-            These go through approvals: an agent asks first until you trust it with them.
+            An agent asks you in the chat before each one.
           </p>
           <ul class="list-disc ps-5">
             <li v-for="tool in changing" :key="tool.name">{{ tool.title }}</li>

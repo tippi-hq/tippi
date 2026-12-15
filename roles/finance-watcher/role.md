@@ -1,6 +1,6 @@
 ---
 id: finance-watcher
-version: 1.1.0
+version: 1.1.1
 name: Finance Watcher
 summary: Watches invoices, payments and spend, and flags what's overdue, odd or about to renew.
 icon: banknote

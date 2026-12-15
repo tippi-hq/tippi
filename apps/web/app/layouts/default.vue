@@ -24,6 +24,7 @@ const appItems = computed<NavigationMenuItem[]>(() => [
     to: '/inbox',
     badge: pending.value > 0 ? String(pending.value) : undefined,
   },
+  { label: 'Playbooks', icon: 'i-lucide-book-open-check', to: '/playbooks' },
   { label: 'Tasks', icon: 'i-lucide-list-checks', to: '/tasks' },
   { label: 'Memory', icon: 'i-lucide-brain', to: '/memory' },
   { label: 'Connectors', icon: 'i-lucide-plug', to: '/connectors' },

@@ -39,8 +39,12 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
   const { task } = context;
   const reply = await context.step('cli:reply', Reply, async () => {
     const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
-    if (!task.workspaceId || !task.sessionId) throw new Error('Chat task without a session');
-    const cwd = join(workspaceDir(options.home, task.workspaceId), sessionPath(task.sessionId));
+    if (!task.workspaceId) throw new Error('Task without a workspace');
+    // Tasks outside a chat, such as playbook steps, work at the workspace root.
+    const cwd = join(
+      workspaceDir(options.home, task.workspaceId),
+      task.sessionId ? sessionPath(task.sessionId) : '',
+    );
     await mkdir(cwd, { recursive: true });
     const grant = options.grants.grant({
       tools: options.tools,

@@ -25,7 +25,10 @@ import {
   ModelSource,
   type NewGoal,
   type NewMemory,
+  type NewPlaybook,
   type NewSession,
+  Playbook,
+  PlaybookRun,
   RoleSummary,
   SandboxStatus,
   type SendMessage,
@@ -34,9 +37,11 @@ import {
   Task,
   type TaskState,
   Toolkit,
+  UpcomingRuns,
   type UpdateAgent,
   type UpdateGoal,
   type UpdateMemory,
+  type UpdatePlaybook,
   Workspace,
   WorkspaceEntry,
 } from '@dotkin/protocol';
@@ -218,6 +223,23 @@ export class DotkinClient {
       this.#request(ConnectStarted, 'POST', '/v1/connectors/composio/connect', input),
     addMcpServer: (input: AddMcpServer) =>
       this.#request(Connector, 'POST', '/v1/connectors/mcp', input),
+  };
+
+  playbooks = {
+    list: (filter: { agentId?: string } = {}) =>
+      this.#request(z.array(Playbook), 'GET', `/v1/playbooks${query(filter)}`),
+    get: (id: string) => this.#request(Playbook, 'GET', `/v1/playbooks/${id}`),
+    create: (input: NewPlaybook) => this.#request(Playbook, 'POST', '/v1/playbooks', input),
+    update: (id: string, change: UpdatePlaybook) =>
+      this.#request(Playbook, 'PATCH', `/v1/playbooks/${id}`, change),
+    remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/playbooks/${id}`),
+    /** "Run now" (PB-4). */
+    run: (id: string) => this.#request(PlaybookRun, 'POST', `/v1/playbooks/${id}/run`),
+    runs: (id: string, limit?: number) =>
+      this.#request(z.array(PlaybookRun), 'GET', `/v1/playbooks/${id}/runs${query({ limit })}`),
+    /** The next times a schedule fires, in epoch ms. */
+    preview: (cron: string, timeZone: string) =>
+      this.#request(UpcomingRuns, 'GET', `/v1/schedule-preview${query({ cron, timeZone })}`),
   };
 
   async #request<T extends z.ZodType>(

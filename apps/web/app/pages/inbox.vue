@@ -195,7 +195,7 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
                       @click="decide(item, 'approve')"
                     />
                     <UButton
-                      v-if="edits[item.id] === undefined && item.agentId"
+                      v-if="item.action && edits[item.id] === undefined && item.agentId"
                       label="Approve and always allow"
                       icon="i-lucide-shield-check"
                       color="neutral"
@@ -203,7 +203,7 @@ async function decide(item: InboxItem, decision: 'approve' | 'reject' | 'dismiss
                       @click="approveAndTrust(item)"
                     />
                     <UButton
-                      v-if="edits[item.id] === undefined"
+                      v-if="item.action && edits[item.id] === undefined"
                       label="Edit"
                       icon="i-lucide-pencil"
                       color="neutral"

@@ -36,5 +36,5 @@ accepts:                    # requests other agents may make (capability directo
 The job description, in plain English.
 ```
 
-Built-in tool groups: `memory`, `web`, `files`, `shell`, `browser`, `coding`.
+Built-in tool groups: `memory`, `web`, `files`, `shell`, `browser`, `coding`, `playbooks`.
 Any action type not listed under `authority` needs approval before it has an external effect.

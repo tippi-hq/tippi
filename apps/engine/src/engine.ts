@@ -34,6 +34,10 @@ import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
+import { PLAYBOOK_SCHEDULE_JOB, PlaybookStore } from './playbooks/playbook-store.js';
+import { Playbooks } from './playbooks/playbooks.js';
+import { PLAYBOOK_RUN_TASK, playbookRunHandlers } from './playbooks/run-task.js';
+import { PLAYBOOK_STEP_TASK, playbookStepHandlers } from './playbooks/step-task.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { Scheduler } from './queue/scheduler.js';
@@ -49,6 +53,7 @@ import { toolCatalog } from './tools/catalog.js';
 import { codingTool } from './tools/coding.js';
 import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
+import { playbookTools } from './tools/playbooks.js';
 import { browserTool, shellTools } from './tools/sandbox.js';
 import { webFetch } from './tools/web-fetch.js';
 import { WorkspaceFiles } from './workspaces/files.js';
@@ -83,6 +88,7 @@ interface EngineParts {
   watch: WatchDeps;
   sandbox: SandboxManager;
   connectors: Connectors;
+  playbooks: Playbooks;
 }
 
 export interface EngineOptions {
@@ -125,6 +131,8 @@ export class Engine {
   readonly sandbox: SandboxManager;
   /** Composio toolkits and MCP servers (J8). */
   readonly connectors: Connectors;
+  /** Playbooks and their runs (PB-1..PB-6). Connectors report events to it. */
+  readonly playbooks: Playbooks;
   readonly systemJobs = new Map<string, SystemJobHandler>();
   readonly #port: { value: number };
   readonly #wake: Wake;
@@ -157,6 +165,8 @@ export class Engine {
     this.#watch = parts.watch;
     this.systemJobs.set(PROACTIVITY_JOB, (job) => proactivityTick(this.#watch, job.tenantId));
     this.connectors = parts.connectors;
+    this.playbooks = parts.playbooks;
+    this.systemJobs.set(PLAYBOOK_SCHEDULE_JOB, parts.playbooks.onScheduledJob);
     this.#port = parts.port;
   }
 
@@ -223,6 +233,7 @@ export class Engine {
     };
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const sandbox = createSandbox(config, db, events, clock, files);
+    const playbookStore = new PlaybookStore(db, clock, scheduler);
     const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
     const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
     const builtInTools = [
@@ -231,6 +242,7 @@ export class Engine {
       ...memoryTools(memory),
       ...proactivityTools({ db, clock, inbox, goals }),
       ...teamTools({ db, clock, agents, roles }),
+      ...playbookTools(playbookStore),
       browserTool(sandbox, events),
       codingTool({
         grants,
@@ -264,6 +276,9 @@ export class Engine {
     handlers.set(DISCOVER_TASK, discoverHandlers(watchDeps));
     handlers.set(REQUEST_TASK, requestHandlers(chatDeps));
     inbox.reactions.conflict = onConflictDecided(chatDeps);
+    const playbookDeps = { ...chatDeps, store: playbookStore };
+    handlers.set(PLAYBOOK_RUN_TASK, playbookRunHandlers(playbookDeps));
+    handlers.set(PLAYBOOK_STEP_TASK, playbookStepHandlers(playbookDeps));
     return new Engine({
       config,
       install,
@@ -291,6 +306,7 @@ export class Engine {
       files,
       sandbox,
       connectors,
+      playbooks: new Playbooks(playbookDeps),
     });
   }
 

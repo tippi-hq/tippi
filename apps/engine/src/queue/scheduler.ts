@@ -27,6 +27,22 @@ export function nextRunAt(cron: string, timeZone: string, after: number): number
   return CronExpressionParser.parse(cron, { currentDate: after, tz: timeZone }).next().getTime();
 }
 
+/** The next `count` fire times after `after`, for previews. Throws on a bad expression. */
+export function upcomingRuns(
+  cron: string,
+  timeZone: string,
+  after: number,
+  count: number,
+): number[] {
+  const runs: number[] = [];
+  let from = after;
+  for (let i = 0; i < count; i++) {
+    from = nextRunAt(cron, timeZone, from);
+    runs.push(from);
+  }
+  return runs;
+}
+
 const MAX_IDLE_MS = 1000;
 
 export class Scheduler {
@@ -60,6 +76,15 @@ export class Scheduler {
       })
       .execute();
     return id;
+  }
+
+  /** Delete every schedule a feature created under `name`. */
+  async removeNamed(tx: Tx, tenantId: string, name: string): Promise<void> {
+    await tx.db
+      .deleteFrom('schedules')
+      .where('tenant_id', '=', tenantId)
+      .where('name', '=', name)
+      .execute();
   }
 
   /**

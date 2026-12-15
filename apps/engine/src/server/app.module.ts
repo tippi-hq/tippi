@@ -11,6 +11,7 @@ import { HealthController } from './health.controller.js';
 import { InboxController } from './inbox.controller.js';
 import { MemoryController } from './memory.controller.js';
 import { ModelsController } from './models.controller.js';
+import { PlaybooksController } from './playbooks.controller.js';
 import { ProactivityController } from './proactivity.controller.js';
 import { SandboxController } from './sandbox.controller.js';
 import { TasksController } from './tasks.controller.js';
@@ -34,6 +35,7 @@ export function appModule(engine: Engine): DynamicModule {
       InboxController,
       ProactivityController,
       ConnectorsController,
+      PlaybooksController,
     ],
     providers: [
       { provide: ENGINE, useValue: engine },

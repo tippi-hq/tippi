@@ -1,6 +1,6 @@
 ---
 id: finance-watcher
-version: 1.0.0
+version: 1.1.0
 name: Finance Watcher
 summary: Watches invoices, payments and spend, and flags what's overdue, odd or about to renew.
 icon: banknote
@@ -10,7 +10,7 @@ model:
   fallback: fast
 access:
   connectors: [gmail, googledrive]
-  tools: [memory, files]
+  tools: [memory, files, playbooks]
 authority:
   email.draft: do-then-tell
   email.send: draft

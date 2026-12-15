@@ -12,8 +12,11 @@
   - **APIs:** NestJS with the Fastify adapter, for the engine, the cloud platform and the relay.
   - **Web UI:** Nuxt and Vue 3, in SPA mode with a static build.
 - **Stack details** (decided 2026-12-15):
-  - **Tooling:** pnpm workspaces, Biome, Vitest, Zod, Node 24 LTS, TypeScript 7.
-  - **UI components:** Nuxt UI.
+  - **Tooling:** pnpm workspaces, Biome, Vitest, Zod, Node 24 LTS (24.15 or later, which Nuxt requires), TypeScript 7.
+    - The web UI is type-checked with `vue-tsc`, which needs TypeScript's JavaScript API. TypeScript 7 doesn't have one, so `apps/web` alone pins TypeScript 6 for type checking.
+    - Biome lints and formats `.vue` files too (its Vue template support is turned on), so there is no ESLint.
+  - **UI components:** Nuxt UI. Icons are bundled at build time, and the engine serves the UI with a content security policy that allows only its own origin. The UI makes no requests to fonts, icon or other CDNs.
+  - **Live events:** a `/v1/events` WebSocket served with `ws`, because Node includes only a WebSocket client. It sits behind the same Host, Origin and token checks as the HTTP API.
   - **Data layer:** Kysely. Locally the engine uses Node's built-in `node:sqlite` (no native addon, so it packs into one binary) with sqlite-vec and FTS5.
 - Thin native Swift shells for macOS and iOS, embedding the shared web UI.
 

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Nuxt links dist to its build output; a link is not matched by dist/.
+apps/web/dist
 .output/
 .nuxt/
 .data/

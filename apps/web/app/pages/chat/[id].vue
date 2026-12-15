@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import type { Agent, Message, ServerEvent, Session } from '@dotkin/protocol';
+
+const route = useRoute();
+const sessionId = computed(() => String(route.params.id));
+const dotkin = useDotkin();
+const toast = useToast();
+const connected = useEngineConnected();
+
+const session = ref<Session>();
+const agent = ref<Agent>();
+const messages = ref<Message[]>([]);
+const prompt = ref('');
+const sending = ref(false);
+
+const streamingReply = computed(() =>
+  messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
+);
+const status = computed(() => {
+  if (sending.value) return 'submitted';
+  return streamingReply.value ? 'streaming' : 'ready';
+});
+
+async function load() {
+  messages.value = await dotkin.sessions.messages(sessionId.value);
+  session.value ??= (await dotkin.sessions.list()).find((each) => each.id === sessionId.value);
+  if (session.value && !agent.value) agent.value = await dotkin.agents.get(session.value.agentId);
+}
+
+function upsert(message: Message) {
+  const index = messages.value.findIndex((each) => each.id === message.id);
+  if (index === -1) messages.value.push(message);
+  else messages.value[index] = message;
+}
+
+const FINAL_STATES = ['done', 'failed', 'expired', 'discarded'];
+
+function onEvent(event: ServerEvent) {
+  // A reply's stopped or failed status comes from its task, so re-read when one ends.
+  if (
+    event.type === 'task' &&
+    event.task.sessionId === sessionId.value &&
+    FINAL_STATES.includes(event.task.state)
+  ) {
+    load();
+    return;
+  }
+  if (event.type === 'message' && event.message.sessionId === sessionId.value) {
+    upsert(event.message);
+    return;
+  }
+  if (event.type !== 'message.delta' && event.type !== 'message.activity') return;
+  if (event.sessionId !== sessionId.value) return;
+  const target = messages.value.find((message) => message.id === event.messageId);
+  if (target?.status !== 'streaming') return;
+  if (event.type === 'message.delta') {
+    target.content += event.delta;
+    return;
+  }
+  const index = target.parts.findIndex((part) => part.callId === event.activity.callId);
+  if (index === -1) target.parts.push(event.activity);
+  else target.parts[index] = event.activity;
+}
+
+async function act(action: () => Promise<unknown>) {
+  try {
+    await action();
+  } catch (error) {
+    toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
+  }
+}
+
+async function send() {
+  const content = prompt.value.trim();
+  if (!content) return;
+  sending.value = true;
+  await act(async () => {
+    const { message, reply } = await dotkin.sessions.send(sessionId.value, {
+      content,
+      attachments: [],
+    });
+    upsert(message);
+    upsert(reply);
+    prompt.value = '';
+  });
+  sending.value = false;
+}
+
+function stop() {
+  const reply = streamingReply.value;
+  if (reply) return act(() => dotkin.messages.stop(reply.id));
+}
+
+function actions(message: Message) {
+  if (message.author !== 'agent' || !message.taskId) return [];
+  const details = {
+    label: 'Task details',
+    icon: 'i-lucide-list-tree',
+    to: `/tasks/${message.taskId}`,
+  };
+  if (message.status === 'streaming') return [details];
+  const retry = {
+    label: 'Retry',
+    icon: 'i-lucide-rotate-ccw',
+    onClick: () => act(() => dotkin.messages.retry(message.id).then(upsert)),
+  };
+  return [retry, details];
+}
+
+useEngineEvents(onEvent);
+// Events missed while disconnected are read again, never assumed.
+watch(connected, (isConnected) => isConnected && load());
+watch(sessionId, () => {
+  session.value = undefined;
+  agent.value = undefined;
+  load();
+});
+onMounted(load);
+</script>
+
+<template>
+  <UDashboardPanel :ui="{ body: 'p-0 sm:p-0' }">
+    <template #header>
+      <UDashboardNavbar :title="agent?.name ?? 'Chat'">
+        <template #right>
+          <UBadge
+            v-if="agent?.shadowUntil && agent.shadowUntil > Date.now()"
+            color="info"
+            variant="subtle"
+            label="Shadow week"
+          />
+          <UButton
+            v-if="agent"
+            icon="i-lucide-user-cog"
+            color="neutral"
+            variant="ghost"
+            :to="`/agents/${agent.id}`"
+            aria-label="Agent settings"
+          />
+        </template>
+      </UDashboardNavbar>
+    </template>
+
+    <template #body>
+      <div class="flex h-full flex-col">
+        <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
+          <UChatMessage
+            v-for="message in messages"
+            :id="message.id"
+            :key="message.id"
+            :role="message.author === 'user' ? 'user' : 'assistant'"
+            :side="message.author === 'user' ? 'right' : 'left'"
+            :variant="message.author === 'user' ? 'soft' : 'naked'"
+            :parts="[]"
+            :actions="actions(message)"
+          >
+            <template #content>
+              <div class="flex flex-col gap-2">
+                <UChatTool
+                  v-for="part in message.parts"
+                  :key="part.callId"
+                  :text="part.label"
+                  icon="i-lucide-wrench"
+                  :loading="part.state === 'running'"
+                  :error="part.state === 'failed'"
+                  disabled
+                />
+                <p v-if="message.content" class="whitespace-pre-wrap">{{ message.content }}</p>
+                <UChatShimmer
+                  v-else-if="message.status === 'streaming' && message.parts.length === 0"
+                  text="Thinking…"
+                />
+                <p v-if="message.status === 'stopped'" class="text-sm text-muted">Stopped.</p>
+                <p v-if="message.status === 'failed'" class="text-sm text-error">
+                  This reply failed. Retry, or open the task for details.
+                </p>
+              </div>
+            </template>
+          </UChatMessage>
+        </div>
+
+        <div class="mx-auto w-full max-w-3xl px-4 pb-4">
+          <UChatPrompt
+            v-model="prompt"
+            :disabled="agent?.status !== 'active'"
+            @submit="send"
+          >
+            <UChatPromptSubmit :status="status" @stop="stop" />
+          </UChatPrompt>
+        </div>
+      </div>
+    </template>
+  </UDashboardPanel>
+</template>

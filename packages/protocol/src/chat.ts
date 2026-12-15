@@ -58,3 +58,4 @@ export const SendMessage = z.object({
 export type SendMessage = z.infer<typeof SendMessage>;
 
 export const NewSession = z.object({ agentId: Id, title: z.string().max(200).optional() });
+export type NewSession = z.infer<typeof NewSession>;

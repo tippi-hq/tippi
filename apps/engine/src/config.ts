@@ -22,8 +22,8 @@ export interface EngineConfig {
   port: number;
   /** Per-launch token every API request must carry. */
   token: string;
-  /** Static web UI build to serve, if any. */
-  webDir: string | undefined;
+  /** Static web UI build to serve. Defaults to the repo's build; the app bundle sets it. */
+  webDir: string;
   /** Role templates (`<id>/role.md`). Defaults to the repo's `roles/`; the app bundle sets it. */
   rolesDir: string;
 }
@@ -41,7 +41,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
     host: vars.DOTKIN_HOST,
     port: vars.DOTKIN_PORT,
     token: vars.DOTKIN_TOKEN ?? randomBytes(32).toString('base64url'),
-    webDir: vars.DOTKIN_WEB_DIR,
+    webDir:
+      vars.DOTKIN_WEB_DIR ?? fileURLToPath(new URL('../../web/.output/public', import.meta.url)),
     rolesDir: vars.DOTKIN_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
   };
 }

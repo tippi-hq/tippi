@@ -14,6 +14,21 @@ export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravi
 export const ModelSourceKind = z.union([ApiKeySourceKind, LocalSourceKind, SubscriptionSourceKind]);
 export type ModelSourceKind = z.infer<typeof ModelSourceKind>;
 
+/** Display names for each kind of source. */
+export const SOURCE_NAMES: Record<ModelSourceKind, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  google: 'Google',
+  openrouter: 'OpenRouter',
+  'openai-compatible': 'OpenAI-compatible',
+  ollama: 'Ollama',
+  lmstudio: 'LM Studio',
+  llamacpp: 'llama.cpp',
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
 export const ModelSource = z.object({
   id: Id,
   kind: ModelSourceKind,

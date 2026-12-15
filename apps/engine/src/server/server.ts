@@ -5,6 +5,22 @@ import type { Engine } from '../engine.js';
 import { appModule } from './app.module.js';
 import { decide, SESSION_COOKIE } from './auth.js';
 import { attachEventsSocket, requestFacts } from './events-socket.js';
+import { staticUi } from './static-ui.js';
+
+/**
+ * The UI talks only to its own engine: no fonts, icons or scripts from anywhere else. Nuxt's
+ * small inline boot scripts need 'unsafe-inline'.
+ */
+const UI_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
 
 /** Build the HTTP server. `port` is the port it will listen on, needed for the Host check. */
 export async function createServer(engine: Engine, port: number): Promise<NestFastifyApplication> {
@@ -29,6 +45,18 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
         .redirect('/', 302);
       return reply;
     }
+  });
+  const serve = staticUi(engine.config.webDir);
+  fastify.get('/*', async (request, reply) => {
+    const path = new URL(request.url, 'http://local').pathname;
+    const file = path.startsWith('/v1/') ? undefined : await serve(path);
+    if (!file) return reply.code(404).send({ error: 'not found' });
+    return reply
+      .header('content-type', file.type)
+      .header('cache-control', file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', UI_POLICY)
+      .send(file.body);
   });
   const app = await NestFactory.create<NestFastifyApplication>(appModule(engine), adapter, {
     logger: ['error', 'warn'],

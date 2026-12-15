@@ -9,7 +9,8 @@ Status: early development. See [`docs/prd-v1.md`](docs/prd-v1.md) for scope and
 
 ## Develop
 
-Requires Node 24, pnpm 10 and Docker (for the Postgres contract tests).
+Requires Node 24.15 or later (`nvm use` reads `.nvmrc`), pnpm 10 and Docker (for the Postgres
+contract tests).
 
 ```sh
 pnpm install
@@ -18,13 +19,22 @@ pnpm test        # runs every storage and queue test on SQLite and Postgres
 pnpm lint
 ```
 
-Run the engine locally:
+Run the engine with the web UI:
 
 ```sh
+pnpm build
 pnpm --filter @dotkin/engine start
 ```
 
 It prints one JSON line with the URL to open, including its per-launch token.
+
+To work on the UI with hot reload, start the engine on a fixed port and token, then run Nuxt,
+which forwards `/v1` to it:
+
+```sh
+DOTKIN_PORT=4100 DOTKIN_TOKEN=<any 32+ characters> pnpm --filter @dotkin/engine start
+DOTKIN_TOKEN=<the same token> pnpm --filter @dotkin/web dev
+```
 
 ## License
 

@@ -4,6 +4,7 @@ import {
   type ModelAlias,
   type ModelSource,
   ModelSourceKind,
+  SOURCE_NAMES,
 } from '@dotkin/protocol';
 import type { LanguageModel } from 'ai';
 import type { Clock } from '../clock.js';
@@ -12,7 +13,7 @@ import type { ModelSourceRow } from '../db/schema.js';
 import { transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { Vault } from '../secrets/vault.js';
-import { DEFAULT_BASE_URLS, defaultAliases, SOURCE_NAMES } from './catalog.js';
+import { DEFAULT_BASE_URLS, defaultAliases } from './catalog.js';
 import { listModels } from './discovery.js';
 import { languageModel, type SourceConnection } from './providers.js';
 

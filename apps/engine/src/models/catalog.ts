@@ -28,20 +28,6 @@ export const DEFAULT_BASE_URLS: Partial<Record<ModelSourceKind, string>> = {
   llamacpp: 'http://127.0.0.1:8080/v1',
 };
 
-export const SOURCE_NAMES: Record<ModelSourceKind, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  google: 'Google',
-  openrouter: 'OpenRouter',
-  'openai-compatible': 'OpenAI-compatible',
-  ollama: 'Ollama',
-  lmstudio: 'LM Studio',
-  llamacpp: 'llama.cpp',
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-};
-
 /** Aliases set up automatically when the first source is added, so hiring needs no model choice. */
 export function defaultAliases(
   kind: ModelSourceKind,

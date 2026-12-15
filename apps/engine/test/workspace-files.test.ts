@@ -94,11 +94,11 @@ describe('file routes', () => {
     expect(served.headers['content-type']).toMatch(/^text\/plain/);
     expect(served.headers['content-security-policy']).toContain('sandbox');
 
-    const escape = await app.inject({
+    const outside = await app.inject({
       method: 'GET',
       url: `/v1/workspaces/${agent.workspaceId}/content?path=..%2F..%2Fengine.db`,
       headers,
     });
-    expect(escape.statusCode).toBe(400);
+    expect(outside.statusCode).toBe(400);
   });
 });

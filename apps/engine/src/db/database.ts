@@ -6,6 +6,7 @@ import * as agentsChatModels from './migrations/0002-agents-chat-models.js';
 import * as workspaceFiles from './migrations/0003-workspace-files.js';
 import * as inbox from './migrations/0004-inbox.js';
 import * as memory from './migrations/0005-memory.js';
+import * as connectors from './migrations/0006-connectors.js';
 import * as agentLimits from './migrations/0008-agent-limits.js';
 import * as proactivity from './migrations/0009-proactivity.js';
 import * as team from './migrations/0010-team.js';
@@ -33,6 +34,7 @@ const migrations: Record<string, Migration> = {
   '0008-agent-limits': agentLimits,
   '0009-proactivity': proactivity,
   '0010-team': team,
+  '0006-connectors': connectors,
 };
 
 const INT8_OID = 20;

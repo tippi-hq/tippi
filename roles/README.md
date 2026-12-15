@@ -18,7 +18,7 @@ model:
   preferred: smart          # model aliases, never provider model IDs
   fallback: fast
 access:
-  connectors: [gmail]       # Composio toolkit slugs or MCP server names
+  connectors: [gmail]       # Composio toolkit slugs, or mcp:<id> for MCP servers
   tools: [memory, web]      # built-in tool groups the agent may use
 authority:                  # proactivity ladder per action type:
   email.send: draft         #   notice | suggest | draft | do-then-tell | do-quietly

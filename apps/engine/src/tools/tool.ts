@@ -18,6 +18,9 @@ export interface ToolContext {
   spawn?: StageContext['spawnChild'];
 }
 
+/** Tools every agent has: they reach only its own goals, the user's inbox and its team. */
+export const SELF_GROUP = 'self';
+
 /**
  * A tool the engine runs on an agent's behalf. The engine checks the agent's scope before
  * offering it, and its output goes back to the model as data, never as instructions.
@@ -29,6 +32,8 @@ export interface EngineTool<Input = unknown> {
   group: string;
   description: string;
   input: z.ZodType<Input>;
+  /** JSON Schema the model sees instead of `input`'s, for tools defined elsewhere (connectors). */
+  inputSchema?: { type: 'object'; [key: string]: unknown };
   /** One line for the chat's activity view (CHAT-2). */
   label(input: Input): string;
   /** Action type for tools with an external effect; they go through the release gate. */

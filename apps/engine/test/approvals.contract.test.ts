@@ -14,6 +14,7 @@ import { systemClock } from '../src/clock.js';
 import { InboxStore } from '../src/inbox/inbox-store.js';
 import type { ResolvedModel } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
+import { toolCatalog } from '../src/tools/catalog.js';
 import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -126,7 +127,7 @@ describe.each(DATABASE_KINDS)('release gate (%s)', (kind) => {
           modelId: 'claude-haiku-5-5',
         }),
       },
-      tools: [sendNote],
+      tools: toolCatalog([sendNote]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),

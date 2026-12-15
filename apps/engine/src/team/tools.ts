@@ -4,9 +4,8 @@ import type { Role } from '../agents/roles.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
-import { SELF_GROUP } from '../proactivity/tools.js';
 import { actionKey } from '../tasks/release-gate.js';
-import { defineTool, type EngineTool, type ToolContext } from '../tools/tool.js';
+import { defineTool, type EngineTool, SELF_GROUP, type ToolContext } from '../tools/tool.js';
 import { announce } from './announcements.js';
 import { REQUEST_TASK, type RequestInput } from './requests.js';
 

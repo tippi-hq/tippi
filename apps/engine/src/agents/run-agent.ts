@@ -1,7 +1,6 @@
 import {
   type Agent,
   type ModelSourceKind,
-  type Scope,
   SubscriptionSourceKind,
   type ToolActivity,
 } from '@dotkin/protocol';
@@ -14,11 +13,10 @@ import { newId } from '../ids.js';
 import type { InboxStore } from '../inbox/inbox-store.js';
 import { estimateCost } from '../models/catalog.js';
 import { type ModelStore, UnknownAliasError } from '../models/model-store.js';
-import { SELF_GROUP } from '../proactivity/tools.js';
 import { releaseGate } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
-import type { EngineTool } from '../tools/tool.js';
+import type { ToolCatalog } from '../tools/catalog.js';
 import type { AgentStore } from './agent-store.js';
 
 const MAX_TURNS = 20;
@@ -28,7 +26,7 @@ export interface RunAgentDeps {
   clock: Clock;
   agents: Pick<AgentStore, 'monthlyLimitReached'>;
   models: Pick<ModelStore, 'resolve' | 'target'>;
-  tools: readonly EngineTool[];
+  tools: ToolCatalog;
   grants: ToolGrants;
   inbox: InboxStore;
   /** Engine home: workspace folders live under it. */
@@ -44,11 +42,6 @@ export interface RunAgentOptions {
   requester?: Agent;
   onDelta?(delta: string): void;
   onActivity?(activity: ToolActivity): void;
-}
-
-/** The tools a task may use: its scope's groups, plus the agent's own (goals, findings). */
-export function toolsInScope(tools: readonly EngineTool[], scope: Scope): EngineTool[] {
-  return tools.filter((tool) => tool.group === SELF_GROUP || scope.tools.includes(tool.group));
 }
 
 /**
@@ -68,7 +61,7 @@ export async function runAgent(
       `${agent.name} has used this month's budget. Raise it on the agent's page to keep going.`,
     );
   }
-  const tools = options.withTools === false ? [] : toolsInScope(deps.tools, task.scope);
+  const tools = options.withTools === false ? [] : await deps.tools(task);
   const release = releaseGate(deps, context, agent, () => deps.clock.now(), options.requester);
   const news = await teamNews(deps.db, task.tenantId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;

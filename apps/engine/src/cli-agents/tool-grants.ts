@@ -118,6 +118,7 @@ export class ToolGrants {
 }
 
 function jsonSchemaOf(tool: EngineTool): { type: 'object'; [key: string]: unknown } {
+  if (tool.inputSchema) return tool.inputSchema;
   const schema = z.toJSONSchema(tool.input, { io: 'input' });
   return { ...schema, type: 'object' };
 }

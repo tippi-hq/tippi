@@ -120,7 +120,7 @@
   - The engine sets tenant context, never the model.
   - Queries are tenant-scoped, with Postgres row-level security as a backstop.
   - Credentials are encrypted with per-tenant keys.
-  - Untrusted code (shell, browser, CLI agents, third-party subprocess plugins) runs only in sandboxes.
+  - Untrusted code (shell, browser, CLI agents, third-party subprocess plugins) runs only in sandboxes. Locally, two things the user sets up themselves run on the host as the user: CLI agents (see Engine) and MCP servers added by command (see Connectors).
   - Sandboxes never hold database credentials.
 - **Hosted vs self-hosted:** same code. Only these are ours:
   - billing
@@ -180,6 +180,20 @@
   - Connector data passes through our servers. Nothing is stored, and this is disclosed in the app.
 - **Option:** users bring their own Composio key, and the engine calls Composio directly.
 - Any MCP server can be added as a plugin.
+- **How they work** (decided 2026-12-15):
+  - **Composio key.** Until the relay ships, the user pastes their own Composio key. It is kept in the vault. The engine calls Composio's v3 REST API with `fetch`, at `DOTKIN_COMPOSIO_URL` (default `https://backend.composio.dev/api/v3`), so the relay can take its place later. Each install has its own Composio user ID.
+  - **Sign-in.** Sign-in uses Composio's managed auth config for the toolkit, which is created on first use. The engine asks Composio for a connect link and opens it in the browser, then polls the account until it is `ACTIVE`.
+  - **Declared tools.** When a connector is added, the engine reads its tools and stores them as the permissions it declares (CON-4). Agents get exactly that list, and only when the connector is in their `access.connectors`. Composio toolkits are keyed by slug and MCP servers by `mcp:<id>`.
+  - **Tool caps.** These keep the model from being flooded with tools:
+    - A Composio toolkit offers its "important" tools at their latest version, at most 30. If none are marked important, it offers its first 30 tools.
+    - An MCP server offers at most 40 tools.
+    - To see newer tools, reconnect.
+  - **Release gate.** A tool is internal only with evidence that it just reads, and no sign that it writes. Composio evidence is a `readOnlyHint` tag or a read verb in the tool's name. MCP evidence is the server's `readOnlyHint` annotation. Every other tool is external, with action type `<toolkit>.<verb>`, such as `gmail.send`, and goes through the release gate.
+  - **Results.** Tool results are data, never instructions. Large results are cut off.
+  - **MCP servers.** An MCP server is added by URL (streamable HTTP) or by command (stdio).
+    - Header and environment values are kept in the vault, since they usually hold tokens.
+    - A command server runs on the host as the user, outside the sandbox, like the CLI agents. Local MCP servers exist to reach the user's own apps and files, and the user adds each one explicitly, with a warning.
+    - The engine connects on first use and disconnects when it stops.
 - **Later:** our own verified OAuth apps for Google (Gmail, Calendar, Drive), Microsoft 365, Slack, GitHub, Notion and Linear. They use PKCE, so no server is needed. Gmail's restricted scopes will then need Google's annual security assessment.
 
 ## v1 scope

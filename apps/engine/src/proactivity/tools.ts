@@ -3,11 +3,8 @@ import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
 import type { InboxStore } from '../inbox/inbox-store.js';
-import { defineTool, type EngineTool, type ToolContext } from '../tools/tool.js';
+import { defineTool, type EngineTool, SELF_GROUP, type ToolContext } from '../tools/tool.js';
 import type { GoalStore } from './goals.js';
-
-/** Tools every agent has: they only reach the agent's own goals and the user's inbox. */
-export const SELF_GROUP = 'self';
 
 /** A finding raised again within this window is not new (PRO-3). */
 const REPEAT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;

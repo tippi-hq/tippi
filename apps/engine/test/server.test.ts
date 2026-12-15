@@ -137,6 +137,22 @@ describe('engine API v1', () => {
     ).toBe(404);
   });
 
+  it('lists connectors and asks for a Composio key before connecting', async () => {
+    expect((await inject('GET', '/v1/connectors')).json()).toEqual([]);
+    expect((await inject('GET', '/v1/connectors/composio')).json()).toEqual({ hasKey: false });
+    const connect = await inject('POST', '/v1/connectors/composio/connect', auth, {
+      toolkit: 'gmail',
+    });
+    expect(connect.statusCode).toBe(400);
+    expect(connect.json()).toMatchObject({ error: 'Add your Composio API key first' });
+    const badServer = await inject('POST', '/v1/connectors/mcp', auth, {
+      transport: 'http',
+      name: 'x',
+      url: 'file:///etc/passwd',
+    });
+    expect(badServer.statusCode).toBe(400);
+  });
+
   it('streams events over the socket only with the token', async () => {
     const url = `ws://${host}/v1/events`;
     const refused = new WebSocket(url);

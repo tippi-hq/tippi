@@ -6,6 +6,7 @@ import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
+import { Connectors } from './connectors/connectors.js';
 import { type Db, openDatabase } from './db/database.js';
 import { transaction } from './db/transaction.js';
 import { EngineEvents } from './events.js';
@@ -44,6 +45,7 @@ import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
 import { type StageHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
+import { toolCatalog } from './tools/catalog.js';
 import { codingTool } from './tools/coding.js';
 import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
@@ -80,6 +82,7 @@ interface EngineParts {
   attention: Attention;
   watch: WatchDeps;
   sandbox: SandboxManager;
+  connectors: Connectors;
 }
 
 export interface EngineOptions {
@@ -120,6 +123,8 @@ export class Engine {
   readonly files: WorkspaceFiles;
   /** Workspace sandboxes (WS-3). */
   readonly sandbox: SandboxManager;
+  /** Composio toolkits and MCP servers (J8). */
+  readonly connectors: Connectors;
   readonly systemJobs = new Map<string, SystemJobHandler>();
   readonly #port: { value: number };
   readonly #wake: Wake;
@@ -151,6 +156,7 @@ export class Engine {
     this.attention = parts.attention;
     this.#watch = parts.watch;
     this.systemJobs.set(PROACTIVITY_JOB, (job) => proactivityTick(this.#watch, job.tenantId));
+    this.connectors = parts.connectors;
     this.#port = parts.port;
   }
 
@@ -218,7 +224,8 @@ export class Engine {
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const sandbox = createSandbox(config, db, events, clock, files);
     const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
-    const tools = [
+    const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
+    const builtInTools = [
       webFetch,
       ...sandboxTools,
       ...memoryTools(memory),
@@ -232,6 +239,9 @@ export class Engine {
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
       }),
     ];
+    const tools = toolCatalog(builtInTools, (tenantId, keys) =>
+      connectors.toolsFor(tenantId, keys),
+    );
     const chatDeps = {
       db,
       clock,
@@ -280,6 +290,7 @@ export class Engine {
       port,
       files,
       sandbox,
+      connectors,
     });
   }
 
@@ -342,6 +353,7 @@ export class Engine {
     await this.scheduler.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();
+    await this.connectors.close();
     await this.memory.close();
     await this.#wake.close();
     await this.db.close();

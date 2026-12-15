@@ -1,7 +1,7 @@
 import { type Agent, type Message, type SendMessage, type ToolActivity } from '@dotkin/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
-import { type RunAgentDeps, runAgent, toolsInScope } from '../agents/run-agent.js';
+import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
@@ -170,7 +170,7 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
   await transaction(deps.db, (tx) =>
     deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'complete' }),
   );
-  const tools = toolsInScope(deps.tools, task.scope);
+  const tools = await deps.tools(task);
   const approvals = await releaseApproved(deps, context, tools, toolContextOf(context));
   if ('waitFor' in approvals) {
     return {

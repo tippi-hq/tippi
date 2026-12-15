@@ -2,6 +2,8 @@ import type { ToolActivity } from '@dotkin/protocol';
 import {
   APICallError,
   isStepCount,
+  type JSONSchema7,
+  jsonSchema,
   type ModelMessage,
   modelMessageSchema,
   RetryError,
@@ -64,7 +66,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
   const toolSet: ToolSet = Object.fromEntries(
     tools.map((engineTool) => [
       engineTool.name,
-      tool({ description: engineTool.description, inputSchema: engineTool.input }),
+      tool({
+        description: engineTool.description,
+        inputSchema: engineTool.inputSchema
+          ? jsonSchema<unknown>(engineTool.inputSchema as JSONSchema7)
+          : engineTool.input,
+      }),
     ]),
   );
   const messages = [...options.messages];

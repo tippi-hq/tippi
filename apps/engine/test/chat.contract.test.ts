@@ -13,6 +13,7 @@ import { systemClock } from '../src/clock.js';
 import { InboxStore } from '../src/inbox/inbox-store.js';
 import { type ResolvedModel, UnknownAliasError } from '../src/models/model-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
+import { toolCatalog } from '../src/tools/catalog.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
@@ -90,7 +91,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
           return { alias, kind: 'anthropic' as const, modelId: 'claude-haiku-5-5' };
         },
       },
-      tools: [],
+      tools: toolCatalog([]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),

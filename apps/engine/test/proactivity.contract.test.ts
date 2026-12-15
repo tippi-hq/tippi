@@ -24,7 +24,8 @@ import {
   watchHandlers,
 } from '../src/proactivity/watch.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
-import type { ToolContext } from '../src/tools/tool.js';
+import { toolCatalog } from '../src/tools/catalog.js';
+import type { EngineTool, ToolContext } from '../src/tools/tool.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
 
@@ -113,6 +114,7 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
   let goals: GoalStore;
   let attention: Attention;
   let deps: WatchDeps;
+  let selfTools: EngineTool[];
   let model: MockLanguageModelV4;
   let events: ServerEvent[];
   const clock: Clock & { at: number } = { at: 0, now: () => clock.at };
@@ -132,6 +134,7 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
         await goals.propose(tx, { tenantId, agentId: agent.id, text, why: 'From the role' });
       }
     };
+    selfTools = proactivityTools({ db: harness.db, clock, inbox, goals });
     deps = {
       db: harness.db,
       clock,
@@ -150,7 +153,7 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
           modelId: 'claude-haiku-5-5',
         }),
       },
-      tools: proactivityTools({ db: harness.db, clock, inbox, goals }),
+      tools: toolCatalog(selfTools),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       home: tmpdir(),
       inbox,
@@ -177,7 +180,7 @@ describe.each(DATABASE_KINDS)('proactivity (%s)', (kind) => {
     signal: new AbortController().signal,
   });
   const tool = (name: string) => {
-    const found = deps.tools.find((each) => each.name === name);
+    const found = selfTools.find((each) => each.name === name);
     if (!found) throw new Error(`no ${name}`);
     return found;
   };

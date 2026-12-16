@@ -7,7 +7,7 @@ FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7
 FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 
 ARG VERSION=dev
-LABEL org.opencontainers.image.source="https://github.com/sparq-ai/tippi" \
+LABEL org.opencontainers.image.source="https://github.com/tippi-hq/tippi" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.description="tippi sandbox base image"

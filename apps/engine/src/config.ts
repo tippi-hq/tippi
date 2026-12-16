@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { COMPOSIO_URL } from './connectors/composio.js';
 
 /** The published base image (apps/guest); versions are kept forever. */
-const BASE_IMAGE = 'ghcr.io/sparq-ai/tippi-base:1.0.0';
+const BASE_IMAGE = 'ghcr.io/tippi-hq/tippi-base:1.0.0';
 
 const Env = z.object({
   TIPPI_HOME: z.string().min(1).optional(),

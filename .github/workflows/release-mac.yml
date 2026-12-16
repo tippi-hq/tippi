@@ -1,0 +1,120 @@
+name: release-mac
+
+# Every merge to main that passes CI ships a signed, notarized tippi DMG as a GitHub release.
+# The patch version goes up by one each release; set major and minor in apps/engine/package.json.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Releases run one at a time, so two never take the same version.
+concurrency:
+  group: release-mac
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: macos-26
+    env:
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SIGN_IDENTITY: "Developer ID Application: BitQit Private Limited (2YQW256Z8K)"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.COMMIT }}
+          # The build number counts commits, and the version reads earlier release tags.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Choose the version
+        id: version
+        run: |
+          base=$(node -p "require('./apps/engine/package.json').version")
+          line=${base%.*}
+          last=$(git tag --list "v$line.*" --sort=-v:refname | head -1)
+          if [ -z "$last" ]; then
+            version=$base
+          else
+            # One past the last release, unless package.json was set higher by hand.
+            next="$line.$((${last##*.} + 1))"
+            version=$(printf '%s\n%s\n' "$base" "$next" | sort -V | tail -1)
+          fi
+          (cd apps/engine && npm pkg set version="$version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Import the Developer ID certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$password" "$KEYCHAIN"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+
+      - name: Build tippi.app
+        env:
+          TIPPI_SIGN_IDENTITY: ${{ env.SIGN_IDENTITY }}
+        run: apps/macos/scripts/bundle.sh
+
+      - name: Package the disk image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          stage="$RUNNER_TEMP/dmg"
+          mkdir "$stage"
+          ditto apps/macos/build/tippi.app "$stage/tippi.app"
+          ln -s /Applications "$stage/Applications"
+          dmg="$RUNNER_TEMP/tippi-$VERSION.dmg"
+          hdiutil create -volname tippi -srcfolder "$stage" -fs APFS -format UDZO "$dmg"
+          codesign --sign "$SIGN_IDENTITY" --timestamp "$dmg"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+
+      - name: Notarize and staple
+        env:
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/notary.p8"
+          printf '%s\n' "$API_KEY_P8" > "$key"
+          auth=(--key "$key" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID")
+          result=$(xcrun notarytool submit "$DMG" "${auth[@]}" --wait --output-format json)
+          status=$(jq -r .status <<< "$result")
+          if [ "$status" != Accepted ]; then
+            echo "::error::Notarization ended with status $status"
+            xcrun notarytool log "$(jq -r .id <<< "$result")" "${auth[@]}"
+            exit 1
+          fi
+          rm "$key"
+          xcrun stapler staple "$DMG"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "$DMG" --target "$COMMIT" --title "tippi $VERSION" --generate-notes
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi

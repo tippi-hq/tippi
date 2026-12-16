@@ -1,21 +1,116 @@
 <script setup lang="ts">
-// First run goes model → hire → chat (J1, J2); afterwards, straight to the latest chat.
-const dotkin = useDotkin();
-const { sessions, refresh } = useSessions();
+import type { Attachment } from '@tippi/protocol';
+
+// A new chat. The first run goes to setup first (J1), and with no agent yet, to hiring one (J2).
+const tippi = useTippi();
+const toast = useToast();
+const { agents, loaded, refresh: refreshAgents } = useAgents();
+const { sessions, upsert } = useSessions();
+const { open: openTab } = useChatTabs();
+
+const prompt = ref('');
+const files = ref<File[]>([]);
+const sending = ref(false);
+const agentId = ref<string>();
+
+const choices = computed(() =>
+  agents.value
+    .filter((agent) => agent.status === 'active')
+    .map((agent) => ({
+      label: agent.name,
+      value: agent.id,
+      description: agent.models[0]?.modelId,
+    })),
+);
+
+const { newChatAgent } = usePreferences();
+
+/** The one chosen in Settings, else the agent of the latest chat, else the first one hired. */
+function defaultAgent() {
+  const active = new Set(choices.value.map((choice) => choice.value));
+  if (active.has(newChatAgent.value)) return newChatAgent.value;
+  return sessions.value.find((session) => active.has(session.agentId))?.agentId ?? choices.value[0]?.value;
+}
+
+async function send() {
+  const content = prompt.value.trim() || (files.value.length ? 'See the attached files.' : '');
+  if (!content || !agentId.value) return;
+  sending.value = true;
+  try {
+    const session = await tippi.sessions.create({ agentId: agentId.value });
+    upsert(session);
+    const attachments: Attachment[] = [];
+    for (const file of files.value) attachments.push(await tippi.sessions.upload(session.id, file, file.name));
+    await tippi.sessions.send(session.id, { content, attachments });
+    openTab(session.id);
+    await navigateTo(`/chat/${session.id}`);
+  } catch (error) {
+    toast.add({ title: 'Could not start the chat', description: errorMessage(error), color: 'error' });
+  } finally {
+    sending.value = false;
+  }
+}
 
 onMounted(async () => {
-  if ((await dotkin.models.sources()).length === 0) return navigateTo('/setup', { replace: true });
-  await refresh();
-  const latest = sessions.value[0];
-  return navigateTo(latest ? `/chat/${latest.id}` : '/hire', { replace: true });
+  if ((await tippi.models.sources()).length === 0) return navigateTo('/welcome', { replace: true });
+  if (!loaded.value) await refreshAgents();
+  agentId.value ??= defaultAgent();
+});
+watch(choices, () => {
+  agentId.value ??= defaultAgent();
 });
 </script>
 
 <template>
-  <UDashboardPanel>
+  <UDashboardPanel id="new-chat">
+    <template #header>
+      <UDashboardNavbar :ui="{ left: 'flex-1' }">
+        <template #left>
+          <ChatTabs />
+        </template>
+      </UDashboardNavbar>
+    </template>
+
     <template #body>
-      <div class="flex h-full items-center justify-center">
-        <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-muted" />
+      <div class="tp-stagger mx-auto flex h-full w-full max-w-174 flex-col justify-center gap-6 pb-24">
+        <template v-if="loaded && choices.length === 0">
+          <div class="flex flex-col gap-2">
+            <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-(--strong)">Hire your first agent</h1>
+            <p class="text-[13.5px] leading-[21px] text-(--text-2)">
+              Agents do the work. Each has its own job, personality and models. Start from a role and make it yours.
+            </p>
+          </div>
+          <div>
+            <UButton label="Hire an agent" icon="i-tabler-user-plus" size="md" to="/hire" />
+          </div>
+        </template>
+        <template v-else>
+          <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-(--strong)">What should we work on?</h1>
+          <ChatComposer
+            v-model="prompt"
+            v-model:files="files"
+            :status="sending ? 'submitted' : 'ready'"
+            :disabled="!agentId"
+            placeholder="Ask, or attach files"
+            @submit="send"
+          >
+            <template #agent>
+              <USelectMenu
+                v-model="agentId"
+                :items="choices"
+                value-key="value"
+                :search-input="false"
+                variant="ghost"
+                aria-label="Agent"
+                class="h-6.5 min-w-0 text-(--text-2)"
+              >
+                <template #content-bottom>
+                  <UButton label="Hire an agent" icon="i-tabler-user-plus" color="neutral" variant="ghost" to="/hire" block />
+                </template>
+              </USelectMenu>
+            </template>
+          </ChatComposer>
+        </template>
       </div>
     </template>
   </UDashboardPanel>

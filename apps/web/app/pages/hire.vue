@@ -1,40 +1,50 @@
 <script setup lang="ts">
-import type { ModelChoice, RoleSummary } from '@dotkin/protocol';
+import type { ModelChoice, RoleSummary } from '@tippi/protocol';
 
-const dotkin = useDotkin();
+const tippi = useTippi();
 const toast = useToast();
 const { refresh } = useAgents();
+const { open: openTab } = useChatTabs();
 const { options, refresh: loadModels } = useModelChoices();
 
 const roles = ref<RoleSummary[]>([]);
-const chosen = ref<RoleSummary | 'scratch' | undefined>();
+/** The picked role's id as the picker's one-item list; empty when starting from scratch. */
+const picked = ref<string[]>([]);
+const names = ref<Record<string, string>>({});
+const scratch = ref(false);
 const hiring = ref(false);
 const form = reactive({ name: '', jobDescription: '', models: [] as ModelChoice[] });
 
-const leads = computed(() => roles.value.filter((role) => role.lead));
-const others = computed(() => roles.value.filter((role) => !role.lead));
-const ready = computed(
-  () => form.name.trim() !== '' && form.jobDescription.trim() !== '' && form.models.length > 0,
-);
+const role = computed(() => roles.value.find((each) => each.id === picked.value[0]));
+const name = computed(() => (role.value ? (names.value[role.value.id] ?? role.value.agentName) : form.name).trim());
+const ready = computed(() => name.value !== '' && form.jobDescription.trim() !== '' && form.models.length > 0);
 
-/** A template fills in the name and personality, for the user to make their own. */
-function choose(role: RoleSummary | 'scratch') {
-  chosen.value = role;
-  form.name = role === 'scratch' ? '' : role.name;
-  form.jobDescription = role === 'scratch' ? '' : role.jobDescription;
+// A role fills in the personality, for the user to make their own.
+watch(role, (next) => {
+  if (!next) return;
+  scratch.value = false;
+  form.jobDescription = next.jobDescription;
+});
+
+function startFromScratch() {
+  picked.value = [];
+  scratch.value = true;
+  form.name = '';
+  form.jobDescription = '';
 }
 
 async function hire() {
-  if (!chosen.value || !ready.value) return;
+  if (!ready.value) return;
   hiring.value = true;
   try {
-    const { session } = await dotkin.agents.hire({
-      roleId: chosen.value === 'scratch' ? undefined : chosen.value.id,
-      name: form.name.trim(),
+    const { session } = await tippi.agents.hire({
+      roleId: role.value?.id,
+      name: name.value,
       jobDescription: form.jobDescription.trim(),
       models: form.models,
     });
     await refresh();
+    openTab(session.id);
     await navigateTo(`/chat/${session.id}`);
   } catch (error) {
     toast.add({ title: 'Could not hire', description: errorMessage(error), color: 'error' });
@@ -44,7 +54,7 @@ async function hire() {
 }
 
 onMounted(async () => {
-  [roles.value] = await Promise.all([dotkin.roles.list(), loadModels()]);
+  [roles.value] = await Promise.all([tippi.roles.list(), loadModels()]);
   const first = options.value[0];
   const primary = first && choiceFrom(first.value);
   if (primary) form.models = [primary];
@@ -54,56 +64,29 @@ onMounted(async () => {
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="Hire an agent" />
+      <UDashboardNavbar title="Hire an agent">
+        <template #right>
+          <UButton label="Start from scratch" icon="i-tabler-pencil" color="neutral" variant="ghost" @click="startFromScratch" />
+        </template>
+      </UDashboardNavbar>
     </template>
 
     <template #body>
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <div class="tp-stagger mx-auto flex w-full max-w-220 flex-col gap-6">
         <UAlert
           v-if="options.length === 0"
           color="warning"
           variant="subtle"
           title="Set up a model first"
           description="Agents need a model to think with."
-          :actions="[{ label: 'Set up models', to: '/setup' }]"
+          :actions="[{ label: 'Set up models', to: '/settings/models' }]"
         />
 
-        <div class="grid gap-3 sm:grid-cols-2">
-          <UCard
-            v-for="role in [...leads, ...others]"
-            :key="role.id"
-            as="button"
-            class="cursor-pointer text-left transition hover:ring-primary"
-            :class="chosen !== 'scratch' && chosen?.id === role.id ? 'ring-2 ring-primary' : ''"
-            @click="choose(role)"
-          >
-            <div class="flex items-start gap-3">
-              <UIcon :name="`i-lucide-${role.icon}`" class="mt-0.5 size-5 text-primary" />
-              <div>
-                <p class="font-medium">{{ role.name }}</p>
-                <p class="text-sm text-muted">{{ role.summary }}</p>
-              </div>
-            </div>
-          </UCard>
-          <UCard
-            as="button"
-            class="cursor-pointer text-left"
-            :class="chosen === 'scratch' ? 'ring-2 ring-primary' : ''"
-            @click="choose('scratch')"
-          >
-            <div class="flex items-start gap-3">
-              <UIcon name="i-lucide-user" class="mt-0.5 size-5 text-muted" />
-              <div>
-                <p class="font-medium">Start from scratch</p>
-                <p class="text-sm text-muted">Write its personality in your own words.</p>
-              </div>
-            </div>
-          </UCard>
-        </div>
+        <RolePicker v-model:picked="picked" v-model:names="names" :roles="roles" single />
 
-        <UForm v-if="chosen" :state="form" class="flex flex-col gap-4" @submit="hire">
-          <UFormField label="Name">
-            <UInput v-model="form.name" class="w-full" />
+        <UForm v-if="role || scratch" :state="form" class="flex max-w-110 flex-col gap-4" @submit="hire">
+          <UFormField v-if="scratch" label="Name" required>
+            <UInput v-model="form.name" maxlength="80" class="w-full" />
           </UFormField>
           <UFormField
             label="Personality"
@@ -114,7 +97,7 @@ onMounted(async () => {
           </UFormField>
           <ModelChainPicker v-model="form.models" :options="options" />
           <div>
-            <UButton type="submit" label="Hire" :loading="hiring" :disabled="!ready" />
+            <UButton type="submit" :label="name ? `Hire ${name}` : 'Hire'" size="md" :loading="hiring" :disabled="!ready" />
           </div>
         </UForm>
       </div>

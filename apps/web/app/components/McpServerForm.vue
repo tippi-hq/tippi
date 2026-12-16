@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { AddMcpServer } from '@dotkin/protocol';
+import type { AddMcpServer } from '@tippi/protocol';
 
 /** Add any MCP server, by URL or by a command run on this Mac (CON-3). */
 const emit = defineEmits<{ added: [] }>();
 
-const dotkin = useDotkin();
+const tippi = useTippi();
 const toast = useToast();
 const busy = ref(false);
 const transports = [
@@ -53,7 +53,7 @@ function input(): AddMcpServer {
 async function add() {
   busy.value = true;
   try {
-    await dotkin.connectors.addMcpServer(input());
+    await tippi.connectors.addMcpServer(input());
     Object.assign(form, { name: '', url: '', token: '', headers: '', command: '', args: '', env: '' });
     emit('added');
     toast.add({ title: 'MCP server added', color: 'success' });
@@ -90,7 +90,7 @@ async function add() {
       <UAlert
         color="warning"
         variant="subtle"
-        icon="i-lucide-triangle-alert"
+        icon="i-tabler-alert-triangle"
         description="The command runs on this Mac as you, outside the sandbox, with your files and network. Only add servers you trust."
       />
       <UFormField label="Command">

@@ -1,13 +1,22 @@
 <script setup lang="ts">
-import type { Agent, Approval, Attachment, Message, ServerEvent, Session } from '@dotkin/protocol';
+import {
+  type Agent,
+  type Approval,
+  type Attachment,
+  FINAL_TASK_STATES,
+  type Message,
+  type ServerEvent,
+} from '@tippi/protocol';
 
 const route = useRoute();
 const sessionId = computed(() => String(route.params.id));
-const dotkin = useDotkin();
+const tippi = useTippi();
 const toast = useToast();
 const connected = useEngineConnected();
+const { sessions, refresh: refreshSessions } = useSessions();
+const { open: openTab } = useChatTabs();
+const { markSeen } = useChatStatus();
 
-const session = ref<Session>();
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
 const approvals = ref<Approval[]>([]);
@@ -15,9 +24,10 @@ const prompt = ref('');
 const sending = ref(false);
 /** Files picked for the next message; uploaded when it is sent (CHAT-3). */
 const files = ref<File[]>([]);
-/** The workspace pane opens by itself when the sandbox starts working (J4). */
 const paneOpen = ref(false);
+const paneTab = ref('artifacts');
 
+const session = computed(() => sessions.value.find((each) => each.id === sessionId.value));
 const streamingReply = computed(() =>
   messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
 );
@@ -28,18 +38,38 @@ const timeline = computed(() =>
     ...approvals.value.map((approval) => ({ kind: 'approval' as const, id: approval.id, at: approval.createdAt, approval })),
   ].sort((a, b) => a.at - b.at),
 );
+/** Files the agents wrote in this chat, newest first, each path once. */
+const artifacts = computed(() => {
+  const byPath = new Map<string, Attachment>();
+  for (const message of [...messages.value].reverse()) {
+    if (message.author !== 'agent') continue;
+    for (const file of message.attachments) if (!byPath.has(file.path)) byPath.set(file.path, file);
+  }
+  return [...byPath.values()];
+});
 const status = computed(() => {
   if (sending.value) return 'submitted';
   return streamingReply.value ? 'streaming' : 'ready';
 });
+const agentLabel = computed(() => {
+  const model = agent.value?.models[0]?.modelId;
+  return agent.value && (model ? `${agent.value.name} · ${model}` : agent.value.name);
+});
+
+function openPane(tab: string) {
+  paneTab.value = tab;
+  paneOpen.value = true;
+}
 
 async function load() {
   [messages.value, approvals.value] = await Promise.all([
-    dotkin.sessions.messages(sessionId.value),
-    dotkin.approvals.list(sessionId.value),
+    tippi.sessions.messages(sessionId.value),
+    tippi.approvals.list(sessionId.value),
   ]);
-  session.value ??= (await dotkin.sessions.list()).find((each) => each.id === sessionId.value);
-  if (session.value && !agent.value) agent.value = await dotkin.agents.get(session.value.agentId);
+  if (!session.value) await refreshSessions();
+  if (session.value && agent.value?.id !== session.value.agentId) {
+    agent.value = await tippi.agents.get(session.value.agentId);
+  }
 }
 
 function upsertIn<T extends { id: string }>(list: T[], item: T) {
@@ -49,21 +79,16 @@ function upsertIn<T extends { id: string }>(list: T[], item: T) {
 }
 const upsert = (message: Message) => upsertIn(messages.value, message);
 
-const FINAL_STATES = ['done', 'failed', 'expired', 'discarded'];
-
 function onEvent(event: ServerEvent) {
   if (
     (event.type === 'sandbox.output' || event.type === 'browser.frame') &&
-    event.workspaceId === session.value?.workspaceId
+    event.workspaceId === session.value?.workspaceId &&
+    !paneOpen.value
   ) {
-    paneOpen.value = true;
+    openPane(event.type === 'sandbox.output' ? 'terminal' : 'browser');
   }
   // A reply's stopped or failed status comes from its task, so re-read when one ends.
-  if (
-    event.type === 'task' &&
-    event.task.sessionId === sessionId.value &&
-    FINAL_STATES.includes(event.task.state)
-  ) {
+  if (event.type === 'task' && event.task.sessionId === sessionId.value && FINAL_TASK_STATES.includes(event.task.state)) {
     load();
     return;
   }
@@ -73,6 +98,7 @@ function onEvent(event: ServerEvent) {
   }
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
     upsert(event.message);
+    if (event.message.author === 'agent' && event.message.attachments.length) openPane('artifacts');
     return;
   }
   if (event.type !== 'message.delta' && event.type !== 'message.activity') return;
@@ -103,9 +129,9 @@ async function send() {
   await act(async () => {
     const attachments: Attachment[] = [];
     for (const file of files.value) {
-      attachments.push(await dotkin.sessions.upload(sessionId.value, file, file.name));
+      attachments.push(await tippi.sessions.upload(sessionId.value, file, file.name));
     }
-    const { message, reply } = await dotkin.sessions.send(sessionId.value, { content, attachments });
+    const { message, reply } = await tippi.sessions.send(sessionId.value, { content, attachments });
     upsert(message);
     upsert(reply);
     prompt.value = '';
@@ -115,139 +141,102 @@ async function send() {
 }
 
 function decide(approval: Approval, decision: 'approve' | 'decline') {
-  return act(async () => upsertIn(approvals.value, await dotkin.approvals.decide(approval.id, { decision })));
+  return act(async () => upsertIn(approvals.value, await tippi.approvals.decide(approval.id, { decision })));
 }
 
 function stop() {
   const reply = streamingReply.value;
-  if (reply) return act(() => dotkin.messages.stop(reply.id));
+  if (reply) return act(() => tippi.messages.stop(reply.id));
 }
 
-function actions(message: Message) {
-  if (message.author !== 'agent' || !message.taskId || message.status === 'streaming') return [];
-  const retry = () => act(() => dotkin.messages.retry(message.id).then(upsert));
-  return [{ label: 'Retry', icon: 'i-lucide-rotate-ccw', onClick: retry }];
+function retry(message: Message) {
+  return act(() => tippi.messages.retry(message.id).then(upsert));
 }
 
 useEngineEvents(onEvent);
 // Events missed while disconnected are read again, never assumed.
 watch(connected, (isConnected) => isConnected && load());
-watch(sessionId, () => {
-  session.value = undefined;
-  agent.value = undefined;
-  load();
-});
-onMounted(load);
+watch(
+  sessionId,
+  async (id) => {
+    openTab(id);
+    await load();
+    paneOpen.value = artifacts.value.length > 0;
+  },
+  { immediate: true },
+);
+// The chat in view is read as it changes.
+watch(session, (current) => current && markSeen([current]), { immediate: true });
 </script>
 
 <template>
-  <UDashboardPanel :ui="{ body: 'p-0 sm:p-0' }">
-    <template #header>
-      <UDashboardNavbar :title="agent?.name ?? 'Chat'">
-        <template #right>
-          <UButton
-            icon="i-lucide-panel-right"
-            color="neutral"
-            variant="ghost"
-            :aria-pressed="paneOpen"
-            aria-label="Workspace: terminal, browser and files"
-            @click="paneOpen = !paneOpen"
-          />
-          <UButton
-            v-if="agent"
-            icon="i-lucide-user-cog"
-            color="neutral"
-            variant="ghost"
-            :to="`/agents/${agent.id}`"
-            aria-label="Agent settings"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
+  <UDashboardPanel id="chat" :ui="{ body: 'flex-row gap-0 p-0 sm:p-0' }">
     <template #body>
-      <div class="flex h-full flex-col">
-        <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
-          <template v-for="entry in timeline" :key="entry.id">
-            <UChatMessage
-              v-if="entry.kind === 'message'"
-              :id="entry.message.id"
-              :role="entry.message.author === 'user' ? 'user' : 'assistant'"
-              :side="entry.message.author === 'user' ? 'right' : 'left'"
-              :variant="entry.message.author === 'user' ? 'soft' : 'naked'"
-              :parts="[]"
-              :actions="actions(entry.message)"
-            >
-              <template #content>
-                <div class="flex flex-col gap-2">
-                  <UChatTool
-                    v-for="part in entry.message.parts"
-                    :key="part.callId"
-                    :text="part.label"
-                    icon="i-lucide-wrench"
-                    :loading="part.state === 'running'"
-                    :error="part.state === 'failed'"
-                    disabled
-                  />
-                  <ChatMarkdown
-                    v-if="entry.message.author === 'agent' && entry.message.content"
-                    :value="entry.message.content"
-                    :streaming="entry.message.status === 'streaming'"
-                  />
-                  <p v-else-if="entry.message.content" class="whitespace-pre-wrap">{{ entry.message.content }}</p>
-                  <UChatShimmer
-                    v-else-if="entry.message.status === 'streaming' && entry.message.parts.length === 0"
-                    text="Thinking…"
-                  />
-                  <MessageAttachments
-                    v-if="session"
-                    :workspace-id="session.workspaceId"
-                    :attachments="entry.message.attachments"
-                  />
-                  <p v-if="entry.message.status === 'stopped'" class="text-sm text-muted">Stopped.</p>
-                  <p v-if="entry.message.status === 'failed'" class="text-sm text-error">
-                    This reply failed. Retry it, or check the agent’s models.
-                  </p>
-                </div>
-              </template>
-            </UChatMessage>
-            <ApprovalCard v-else :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+      <div class="flex min-w-0 flex-1 flex-col">
+        <UDashboardNavbar :ui="{ root: 'gap-2', left: 'flex-1' }">
+          <template #left>
+            <ChatTabs :current="sessionId" />
           </template>
+          <template #right>
+            <UButton
+              icon="i-tabler-layout-sidebar-right"
+              color="neutral"
+              variant="ghost"
+              square
+              :aria-pressed="paneOpen"
+              aria-label="Toggle the side panel: artifacts, terminal, browser and files"
+              :ui="{ leadingIcon: 'size-4' }"
+              @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
+            />
+          </template>
+        </UDashboardNavbar>
+        <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
+          <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 pt-6 pb-5">
+            <template v-for="entry in timeline" :key="entry.id">
+              <ChatMessage
+                v-if="entry.kind === 'message'"
+                :message="entry.message"
+                :workspace-id="session?.workspaceId"
+                @retry="retry(entry.message)"
+              />
+              <ApprovalCard v-else :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+            </template>
+          </div>
         </div>
 
-        <div class="mx-auto w-full max-w-3xl px-4 pb-4">
-          <UChatPrompt
+        <div class="shrink-0 px-8 pb-3">
+          <ChatComposer
             v-model="prompt"
             v-model:files="files"
-            :attachment="{ removable: true }"
+            :status="status"
             :disabled="agent?.status !== 'active'"
+            :placeholder="agent?.status === 'paused' ? `${agent.name} is paused` : undefined"
+            class="mx-auto max-w-174"
             @submit="send"
+            @stop="stop"
           >
-            <template #footer="{ open }">
+            <template #agent>
               <UButton
-                icon="i-lucide-paperclip"
+                v-if="agent"
+                :label="agentLabel"
+                :to="`/settings/agents/${agent.id}`"
                 color="neutral"
                 variant="ghost"
-                aria-label="Attach files"
-                @click="open()"
+                class="h-6.5 min-w-0 truncate px-2"
               />
             </template>
-            <UChatPromptSubmit :status="status" @stop="stop" />
-          </UChatPrompt>
+          </ChatComposer>
         </div>
       </div>
-    </template>
-  </UDashboardPanel>
-  <UDashboardPanel
-    v-if="paneOpen && session"
-    id="workspace-pane"
-    resizable
-    :default-size="35"
-    :min-size="25"
-    :ui="{ body: 'p-0 sm:p-0' }"
-  >
-    <template #body>
-      <WorkspacePane :workspace-id="session.workspaceId" @close="paneOpen = false" />
+
+      <WorkspacePane
+        v-if="paneOpen && session"
+        v-model:tab="paneTab"
+        :workspace-id="session.workspaceId"
+        :artifacts="artifacts"
+        class="w-90 shrink-0 border-s border-(--border) max-md:hidden"
+        @close="paneOpen = false"
+      />
     </template>
   </UDashboardPanel>
 </template>

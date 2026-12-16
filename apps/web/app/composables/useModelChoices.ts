@@ -1,4 +1,4 @@
-import type { AvailableModel, ModelChoice, ModelSource } from '@dotkin/protocol';
+import type { AvailableModel, ModelChoice, ModelSource } from '@tippi/protocol';
 
 /** A choice as one select value. Source IDs never contain `|`, so the first one splits it. */
 export const choiceValue = (choice: ModelChoice) => `${choice.sourceId}|${choice.modelId}`;
@@ -11,7 +11,7 @@ export function choiceFrom(value: string): ModelChoice | undefined {
 
 /** The user's model sources and every model they offer, as choices for an agent's models. */
 export function useModelChoices() {
-  const dotkin = useDotkin();
+  const tippi = useTippi();
   const sources = ref<ModelSource[]>([]);
   const modelsBySource = ref<Record<string, AvailableModel[]>>({});
   const options = computed(() =>
@@ -23,11 +23,11 @@ export function useModelChoices() {
     ),
   );
   async function refresh() {
-    sources.value = await dotkin.models.sources();
+    sources.value = await tippi.models.sources();
     // A source that can't list its models right now (a local server that is off) offers none.
     const entries = await Promise.all(
       sources.value.map(async (source) => {
-        const models = await dotkin.models.available(source.id).catch(() => []);
+        const models = await tippi.models.available(source.id).catch(() => []);
         return [source.id, models] as const;
       }),
     );

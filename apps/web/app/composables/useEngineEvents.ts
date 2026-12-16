@@ -1,5 +1,5 @@
-import type { ServerEvent } from '@dotkin/protocol';
-import { subscribeEvents } from '@dotkin/sdk';
+import type { ServerEvent } from '@tippi/protocol';
+import { subscribeEvents } from '@tippi/sdk';
 
 type Listener = (event: ServerEvent) => void;
 const listeners = new Set<Listener>();

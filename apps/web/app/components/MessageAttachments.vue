@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { Attachment } from '@dotkin/protocol';
+import type { Attachment } from '@tippi/protocol';
 
 const props = defineProps<{ workspaceId: string; attachments: Attachment[] }>();
-const dotkin = useDotkin();
+const tippi = useTippi();
 
-const url = (file: Attachment) => dotkin.workspaces.contentUrl(props.workspaceId, file.path);
+const url = (file: Attachment) => tippi.workspaces.contentUrl(props.workspaceId, file.path);
 const isImage = (file: Attachment) => file.mediaType.startsWith('image/');
 </script>
 
@@ -25,7 +25,7 @@ const isImage = (file: Attachment) => file.mediaType.startsWith('image/');
         :to="url(file)"
         target="_blank"
         :label="file.name"
-        icon="i-lucide-file-text"
+        icon="i-tabler-file-text"
         color="neutral"
         variant="outline"
         size="sm"

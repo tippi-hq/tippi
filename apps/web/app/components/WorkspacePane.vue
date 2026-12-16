@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import type { SandboxState, ServerEvent, WorkspaceEntry } from '@dotkin/protocol';
+import type { Attachment, SandboxState, ServerEvent, WorkspaceEntry } from '@tippi/protocol';
 
-const props = defineProps<{ workspaceId: string }>();
+/** The chat's side panel: its artifacts, and the sandbox's terminal, browser and files (WS-4). */
+const props = defineProps<{ workspaceId: string; artifacts: Attachment[] }>();
 const emit = defineEmits<{ close: [] }>();
-const dotkin = useDotkin();
+const tab = defineModel<string>('tab', { required: true });
+const tippi = useTippi();
 const toast = useToast();
 
-const tab = ref('terminal');
-const tabs = [
-  { label: 'Terminal', value: 'terminal', icon: 'i-lucide-square-terminal' },
-  { label: 'Browser', value: 'browser', icon: 'i-lucide-globe' },
-  { label: 'Files', value: 'files', icon: 'i-lucide-folder' },
+const TABS = [
+  { label: 'Artifacts', value: 'artifacts' },
+  { label: 'Terminal', value: 'terminal' },
+  { label: 'Browser', value: 'browser' },
+  { label: 'Files', value: 'files' },
 ];
 
 // Terminal: what ran in the sandbox, by the agent or the user (WS-4).
@@ -37,7 +39,7 @@ const crumbs = computed(() => {
 });
 
 async function loadFiles() {
-  entries.value = await dotkin.workspaces.files(props.workspaceId, path.value);
+  entries.value = await tippi.workspaces.files(props.workspaceId, path.value);
 }
 
 function open(entry: WorkspaceEntry) {
@@ -45,7 +47,7 @@ function open(entry: WorkspaceEntry) {
     path.value = entry.path;
     return;
   }
-  window.open(dotkin.workspaces.contentUrl(props.workspaceId, entry.path), '_blank', 'noopener');
+  window.open(tippi.workspaces.contentUrl(props.workspaceId, entry.path), '_blank', 'noopener');
 }
 
 function onEvent(event: ServerEvent) {
@@ -64,7 +66,7 @@ async function run() {
   running.value = true;
   command.value = '';
   try {
-    await dotkin.workspaces.run(props.workspaceId, text);
+    await tippi.workspaces.run(props.workspaceId, text);
     if (tab.value === 'files') await loadFiles();
   } catch (error) {
     toast.add({ title: 'The command didn’t run', description: errorMessage(error), color: 'error' });
@@ -76,81 +78,99 @@ useEngineEvents(onEvent);
 watch(path, loadFiles);
 watch(tab, (value) => value === 'files' && loadFiles());
 onMounted(async () => {
-  state.value = (await dotkin.workspaces.sandbox(props.workspaceId)).state;
+  state.value = (await tippi.workspaces.sandbox(props.workspaceId)).state;
 });
 </script>
 
 <template>
-  <div class="flex h-full flex-col gap-2 p-3">
-    <div class="flex items-center gap-2">
-      <UTabs v-model="tab" :items="tabs" :content="false" size="sm" class="flex-1" />
-      <UBadge
-        v-if="state"
-        :label="`Sandbox ${state}`"
-        :color="state === 'running' ? 'success' : 'neutral'"
-        variant="subtle"
-      />
+  <aside aria-label="Side panel" class="flex min-w-0 flex-col">
+    <div class="flex h-11 shrink-0 items-center gap-2 border-b border-(--border) ps-2.5 pe-2.5">
+      <div role="tablist" aria-label="Side panel" class="flex min-w-0 flex-1 items-center gap-0.5">
+        <button
+          v-for="item in TABS"
+          :key="item.value"
+          type="button"
+          role="tab"
+          :aria-selected="tab === item.value"
+          class="flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px]"
+          :class="tab === item.value ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
+          @click="tab = item.value"
+        >
+          {{ item.label }}
+          <UBadge v-if="item.value === 'artifacts' && artifacts.length" :label="artifacts.length" />
+        </button>
+      </div>
       <UButton
-        icon="i-lucide-x"
+        icon="i-tabler-x"
         color="neutral"
         variant="ghost"
-        aria-label="Close the workspace pane"
+        square
+        aria-label="Close the side panel"
+        class="size-6.5"
         @click="emit('close')"
       />
     </div>
 
-    <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">
-      <pre
-        ref="terminal"
-        class="min-h-0 flex-1 overflow-auto rounded-md bg-neutral-950 p-3 font-mono text-xs text-neutral-100"
-        role="log"
-        aria-live="polite"
-        aria-label="Sandbox terminal output"
-      ><template v-for="(line, index) in lines" :key="index"><span v-if="line.stream === 'command'" class="text-sky-300">$ {{ line.text }}
-</span><span v-else-if="line.stream === 'exit'" class="text-neutral-500">[exit {{ line.text }}]
-</span><span v-else :class="line.stream === 'stderr' ? 'text-amber-300' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-neutral-500">Commands the agent runs in the sandbox appear here.</span></pre>
-      <form class="flex gap-2" @submit.prevent="run">
-        <UInput
-          v-model="command"
-          class="flex-1 font-mono"
-          placeholder="Run a command in the sandbox"
-          aria-label="Command"
-          :disabled="running"
-        />
-        <UButton type="submit" label="Run" :loading="running" />
-      </form>
-    </div>
+    <ArtifactsView v-if="tab === 'artifacts'" :workspace-id="workspaceId" :artifacts="artifacts" />
 
-    <div v-else-if="tab === 'browser'" class="flex min-h-0 flex-1 flex-col gap-2">
-      <template v-if="frame">
-        <p class="truncate text-sm text-muted" :title="frame.url">{{ frame.title || frame.url }}</p>
-        <img
-          v-if="frame.screenshot"
-          :src="`data:image/jpeg;base64,${frame.screenshot}`"
-          :alt="`The sandbox browser showing ${frame.title || frame.url}`"
-          class="w-full rounded-md border border-default"
-        />
-      </template>
-      <p v-else class="text-sm text-muted">When the agent browses, the page it sees appears here.</p>
-    </div>
+    <div v-else class="flex min-h-0 flex-1 flex-col gap-2 p-3">
+      <p v-if="state && tab !== 'browser'" class="text-[12px] text-(--text-3)">Sandbox {{ state }}</p>
 
-    <div v-else class="flex min-h-0 flex-1 flex-col gap-2">
-      <UBreadcrumb
-        :items="crumbs.map((crumb) => ({ label: crumb.label, onClick: () => (path = crumb.path) }))"
-      />
-      <ul class="min-h-0 flex-1 overflow-auto" aria-label="Workspace files">
-        <li v-for="entry in entries" :key="entry.path">
-          <UButton
-            :icon="entry.kind === 'dir' ? 'i-lucide-folder' : 'i-lucide-file'"
-            :label="entry.name"
-            color="neutral"
-            variant="ghost"
-            class="w-full justify-start"
-            @click="open(entry)"
+      <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">
+        <pre
+          ref="terminal"
+          class="min-h-0 flex-1 overflow-auto rounded-lg border border-(--border) bg-(--code-bg) px-3 py-2 font-mono text-[12px] leading-5 text-(--code)"
+          role="log"
+          aria-live="polite"
+          aria-label="Sandbox terminal output"
+        ><template v-for="(line, index) in lines" :key="index"><span v-if="line.stream === 'command'" class="text-(--strong)">$ {{ line.text }}
+</span><span v-else-if="line.stream === 'exit'" class="text-(--text-3)">[exit {{ line.text }}]
+</span><span v-else :class="line.stream === 'stderr' ? 'text-(--warn)' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-(--text-3)">Commands the agent runs in the sandbox appear here.</span></pre>
+        <form class="flex gap-2" @submit.prevent="run">
+          <UInput
+            v-model="command"
+            class="flex-1"
+            :ui="{ base: 'font-mono text-[12px]' }"
+            placeholder="Run a command in the sandbox"
+            aria-label="Command"
+            :disabled="running"
           />
-        </li>
-        <li v-if="!entries.length" class="p-2 text-sm text-muted">Nothing here yet.</li>
-      </ul>
+          <UButton type="submit" label="Run" color="neutral" variant="soft" :loading="running" />
+        </form>
+      </div>
+
+      <div v-else-if="tab === 'browser'" class="flex min-h-0 flex-1 flex-col gap-2">
+        <template v-if="frame">
+          <p class="truncate text-[12px] text-(--text-2)" :title="frame.url">{{ frame.title || frame.url }}</p>
+          <img
+            v-if="frame.screenshot"
+            :src="`data:image/jpeg;base64,${frame.screenshot}`"
+            :alt="`The sandbox browser showing ${frame.title || frame.url}`"
+            class="w-full rounded-lg border border-(--border)"
+          />
+        </template>
+        <p v-else class="text-[12.5px] text-(--text-3)">When the agent browses, the page it sees appears here.</p>
+      </div>
+
+      <div v-else class="flex min-h-0 flex-1 flex-col gap-2">
+        <UBreadcrumb
+          :items="crumbs.map((crumb) => ({ label: crumb.label, onClick: () => (path = crumb.path) }))"
+          :ui="{ link: 'text-[12px]' }"
+        />
+        <ul class="-mx-1.5 flex min-h-0 flex-1 flex-col gap-px overflow-auto" aria-label="Workspace files">
+          <li v-for="entry in entries" :key="entry.path">
+            <button
+              type="button"
+              class="flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] text-(--text-2)"
+              @click="open(entry)"
+            >
+              <UIcon :name="entry.kind === 'dir' ? 'i-tabler-folder' : 'i-tabler-file'" class="size-3.5 shrink-0 text-(--icon)" />
+              <span class="truncate font-mono text-[12px]">{{ entry.name }}</span>
+            </button>
+          </li>
+          <li v-if="!entries.length" class="px-2 text-[12.5px] text-(--text-3)">Nothing here yet.</li>
+        </ul>
+      </div>
     </div>
-  </div>
+  </aside>
 </template>

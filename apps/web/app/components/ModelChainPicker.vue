@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ModelChoice } from '@dotkin/protocol';
+import type { ModelChoice } from '@tippi/protocol';
 
 /** An agent's models: a primary, then up to two backups it moves to when one fails (AGT-3). */
 const chain = defineModel<ModelChoice[]>({ required: true });

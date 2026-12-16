@@ -21,7 +21,7 @@ jobs:
     env:
       TIPPI_TEST_POSTGRES_URL: postgres://postgres:tippi@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; this repo uses SHA-256 commit IDs, which checkout reads from v6.0.3
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -37,6 +37,6 @@ jobs:
   macos-shell:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; this repo uses SHA-256 commit IDs, which checkout reads from v6.0.3
       - run: swift build --package-path apps/macos
       - run: swift test --package-path apps/macos

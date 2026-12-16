@@ -9,7 +9,7 @@ import { nodeSqliteDialect } from '../src/db/sqlite.js';
 
 describe('migration 0014: agent model chains', () => {
   it('gives each agent the models its aliases pointed at', async () => {
-    const path = join(mkdtempSync(join(tmpdir(), 'dotkin-migration-')), 'engine.db');
+    const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');
     const db = new Kysely<unknown>({ dialect: nodeSqliteDialect(path) });
     const migrator = new Migrator({
       db,

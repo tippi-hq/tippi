@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// dotkin-browser: runs one browser action against the sandbox's persistent Chromium.
-// Usage: dotkin-browser '<json command>'. Prints exactly one JSON line to stdout.
+// tippi-browser: runs one browser action against the sandbox's persistent Chromium.
+// Usage: tippi-browser '<json command>'. Prints exactly one JSON line to stdout.
 // There is no guest daemon, so Chromium is started detached and outlives this process.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -13,7 +13,7 @@ const CHROMIUM_PATH = '/usr/bin/chromium';
 const DEBUGGING_PORT = 9222;
 const CDP_URL = `http://127.0.0.1:${DEBUGGING_PORT}`;
 // Outside /workspace so cookies and logins never appear among, or move with, the user's files.
-const PROFILE_DIR = join(homedir(), '.cache', 'dotkin', 'browser');
+const PROFILE_DIR = join(homedir(), '.cache', 'tippi', 'browser');
 const VIEWPORT = { width: 1280, height: 800 };
 const ACTION_TIMEOUT_MS = 30_000;
 const STARTUP_TIMEOUT_MS = 15_000;
@@ -51,7 +51,7 @@ function readUrl(command) {
 /** Validates the raw argv JSON and returns a command with only the known fields. */
 function parseCommand(raw) {
   if (raw === undefined) {
-    throw new CommandError(`usage: dotkin-browser '{"action":"goto","url":"https://example.com"}'`);
+    throw new CommandError(`usage: tippi-browser '{"action":"goto","url":"https://example.com"}'`);
   }
   let command;
   try {

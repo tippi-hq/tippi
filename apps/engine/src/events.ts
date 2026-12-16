@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { ServerEvent } from '@dotkin/protocol';
+import type { ServerEvent } from '@tippi/protocol';
 
 /** Live updates for connected apps. Emitted after commit; never a source of truth. */
 export interface EngineEvent {

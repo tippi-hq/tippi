@@ -10,7 +10,7 @@ import {
   Trigger,
   Usage,
   WaitReason,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -19,7 +19,7 @@ import type { TaskRow } from '../db/schema.js';
 import type { Tx } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { Queue } from '../queue/queue.js';
-import { narrowBudget, narrowScope } from './limits.js';
+import { narrowScope } from './limits.js';
 import type { Bounces } from './stage-machine.js';
 
 export interface NewTask {
@@ -82,10 +82,7 @@ export function toTaskDto({ tenantId: _tenant, bounces: _bounces, ...task }: Sto
 }
 
 export type TaskChange = Partial<
-  Pick<
-    StoredTask,
-    'state' | 'stage' | 'waitingFor' | 'bounces' | 'usage' | 'result' | 'pausedAt' | 'goal'
-  >
+  Pick<StoredTask, 'state' | 'stage' | 'waitingFor' | 'bounces' | 'usage' | 'result' | 'pausedAt'>
 >;
 
 /** Task persistence. Every change that needs follow-up work enqueues it in the same transaction. */
@@ -115,11 +112,7 @@ export class TaskStore {
       trigger: JSON.stringify(task.trigger),
       owner: parent?.owner ?? task.owner,
       scope: JSON.stringify(parent ? narrowScope(parent.scope, task.scope) : task.scope),
-      budget: JSON.stringify(
-        parent
-          ? narrowBudget(parent.budget, parent.usage, task.budget, task.delegated ?? false)
-          : task.budget,
-      ),
+      budget: JSON.stringify(task.budget),
       usage: JSON.stringify(EMPTY_USAGE),
       expires_at: task.expiresAt ?? null,
       state: 'created',
@@ -167,7 +160,6 @@ export class TaskStore {
       .set({
         state: next.state,
         stage: next.stage,
-        goal: next.goal,
         waiting_for: next.waitingFor === null ? null : JSON.stringify(next.waitingFor),
         bounces: JSON.stringify(next.bounces),
         usage: JSON.stringify(next.usage),

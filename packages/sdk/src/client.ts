@@ -33,16 +33,16 @@ import {
   type UpdateMemory,
   Workspace,
   WorkspaceEntry,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { z } from 'zod';
 
-export class DotkinApiError extends Error {
+export class TippiApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
   ) {
     super(message);
-    this.name = 'DotkinApiError';
+    this.name = 'TippiApiError';
   }
 }
 
@@ -63,7 +63,7 @@ const RunResult = z.object({ exitCode: z.number(), output: z.string() });
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** Typed engine API client. Every response is validated: the SDK trusts nothing it receives. */
-export class DotkinClient {
+export class TippiClient {
   readonly baseUrl: string;
   readonly #token: string | undefined;
   readonly #fetch: typeof fetch;
@@ -104,6 +104,8 @@ export class DotkinClient {
     sources: () => this.#request(z.array(ModelSource), 'GET', '/v1/models/sources'),
     addSource: (input: AddModelSource) =>
       this.#request(ModelSource, 'POST', '/v1/models/sources', input),
+    verify: (input: AddModelSource) =>
+      this.#request(z.array(AvailableModel), 'POST', '/v1/models/verify', input),
     removeSource: (id: string) => this.#request(NoContent, 'DELETE', `/v1/models/sources/${id}`),
     available: (sourceId: string) =>
       this.#request(z.array(AvailableModel), 'GET', `/v1/models/sources/${sourceId}/models`),
@@ -214,7 +216,7 @@ export class DotkinClient {
       const error = ErrorBody.safeParse(json);
       const message =
         (error.success && (error.data.error ?? error.data.message)) || response.statusText;
-      throw new DotkinApiError(response.status, message);
+      throw new TippiApiError(response.status, message);
     }
     return schema.parse(json);
   }

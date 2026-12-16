@@ -1,4 +1,4 @@
-import type { JournalEntry, Stage, Usage } from '@dotkin/protocol';
+import type { JournalEntry, Stage, Usage } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -32,24 +32,20 @@ export interface EffectSpec<T> {
   verify?(idempotencyKey: string): Promise<T | undefined>;
 }
 
-export type ChildSpec = Omit<NewTask, 'tenantId' | 'parent' | 'trigger' | 'owner'> & {
-  delegated?: boolean;
-};
+export type ChildSpec = Omit<NewTask, 'tenantId' | 'parent' | 'trigger' | 'owner'>;
 
 export interface StageContext {
   readonly task: StoredTask;
-  readonly stage: Stage;
-  readonly pass: number;
   readonly signal: AbortSignal;
   readonly journal: readonly JournalEntry[];
   /** Run `fn` once per stage pass. After a crash the committed result is returned instead. */
   step<T>(key: string, schema: z.ZodType<T>, fn: () => Promise<T>): Promise<T>;
   /** Perform an external effect at most once per task, recording intent before and result after. */
   effect<T>(spec: EffectSpec<T>): Promise<T>;
-  /** Record what was done and why; shown in the task view. */
+  /** Record what was done and why, in the task's journal (TASK-8). */
   note(text: string): Promise<void>;
   addUsage(usage: Partial<Usage>): void;
-  /** Create a child task once per key; its scope and budget never exceed this task's. */
+  /** Create a child task once per key; its scope never exceeds this task's. */
   spawnChild(key: string, spec: ChildSpec): Promise<string>;
 }
 
@@ -108,8 +104,6 @@ export function createStageContext(
 
   return {
     task,
-    stage,
-    pass,
     signal,
     journal,
     step,

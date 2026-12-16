@@ -1,4 +1,4 @@
-import { type JournalEntry, Stage } from '@dotkin/protocol';
+import { type JournalEntry, Stage } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';

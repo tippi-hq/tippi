@@ -44,9 +44,6 @@ importers:
       '@ai-sdk/openai-compatible':
         specifier: 3.0.105
         version: 3.0.105(zod@4.6.7)
-      '@dotkin/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
       '@huggingface/transformers':
         specifier: 4.3.2
         version: 4.3.2
@@ -62,6 +59,9 @@ importers:
       '@nestjs/platform-fastify':
         specifier: 12.6.3
         version: 12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(rxjs@7.8.2)
+      '@tippi/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       ai:
         specifier: 7.1.5
         version: 7.1.5(zod@4.6.7)
@@ -108,18 +108,24 @@ importers:
       '@comark/nuxt':
         specifier: 0.10.1
         version: 0.10.1(@nuxt/schema@4.7.1)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.2)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(nuxt@4.7.1(@babel/plugin-syntax-jsx@7.29.17(@babel/core@7.29.19))(@babel/plugin-syntax-typescript@7.29.17(@babel/core@7.29.19))(@biomejs/biome@2.6.11)(@oxc-project/types@0.161.0)(@types/node@24.19.5)(@vue/compiler-sfc@3.5.47)(acorn@8.19.2)(bare-buffer@3.7.4)(confbox@0.3.2)(db0@0.3.4)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.2)(lightningcss@1.33.0)(mlly@1.8.2)(rolldown@1.4.0)(rollup-plugin-visualizer@7.3.0(rolldown@1.4.0)(rollup@4.71.0))(rollup@4.71.0)(srvx@1.0.10)(terser@5.51.4)(tsx@4.23.16)(typescript@6.0.3)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(rolldown@1.4.0)(unplugin@3.7.0(esbuild@0.28.2)(rolldown@1.4.0)(rollup@4.71.0)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))(vue@3.5.47(typescript@6.0.3))
-      '@dotkin/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
-      '@dotkin/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-      '@iconify-json/lucide':
-        specifier: 1.2.166
-        version: 1.2.166
+      '@fontsource-variable/inter':
+        specifier: 5.3.2
+        version: 5.3.2
+      '@fontsource-variable/jetbrains-mono':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@iconify-json/tabler':
+        specifier: 1.2.51
+        version: 1.2.51
       '@nuxt/ui':
         specifier: 4.13.2
         version: 4.13.2(9edc58f6d4d539f6801a8c829f2e5902)
+      '@tippi/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@tippi/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       nuxt:
         specifier: 4.7.1
         version: 4.7.1(@babel/plugin-syntax-jsx@7.29.17(@babel/core@7.29.19))(@babel/plugin-syntax-typescript@7.29.17(@babel/core@7.29.19))(@biomejs/biome@2.6.11)(@oxc-project/types@0.161.0)(@types/node@24.19.5)(@vue/compiler-sfc@3.5.47)(acorn@8.19.2)(bare-buffer@3.7.4)(confbox@0.3.2)(db0@0.3.4)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.2)(lightningcss@1.33.0)(mlly@1.8.2)(rolldown@1.4.0)(rollup-plugin-visualizer@7.3.0(rolldown@1.4.0)(rollup@4.71.0))(rollup@4.71.0)(srvx@1.0.10)(terser@5.51.4)(tsx@4.23.16)(typescript@6.0.3)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)
@@ -148,7 +154,7 @@ importers:
 
   packages/sdk:
     dependencies:
-      '@dotkin/protocol':
+      '@tippi/protocol':
         specifier: workspace:*
         version: link:../protocol
       zod:
@@ -686,6 +692,12 @@ packages:
     peerDependencies:
       vue: '>=3.3.0'
 
+  '@fontsource-variable/inter@5.3.2':
+    resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
+
+  '@fontsource-variable/jetbrains-mono@5.3.1':
+    resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
+
   '@hono/node-server@2.1.12':
     resolution: {integrity: sha512-OgjlUO5pFUPNRYfymDdtefyUZyzD8cEf5PspbyL/zypoJpQnJVpkllrVA52JUhIM4te4f7atommq9hqij4MqHQ==}
     engines: {node: '>=20'}
@@ -702,8 +714,8 @@ packages:
   '@huggingface/transformers@4.3.2':
     resolution: {integrity: sha512-V3+dqf3iWlRYJ9I9GreM3zGQd0lAXnnoPeddmkOQYWAEE4l/+Fi6p7tx/qVUJlKQgLXGim2W76rTOzz+eC0i7g==}
 
-  '@iconify-json/lucide@1.2.166':
-    resolution: {integrity: sha512-PTGV6/FqmU+9aNHZJpsSnoNqFgOa65B3q2M4zdjWMyoVKi0FhxPev268OeK2jpWDLYM2cfdxIEsAVBYRDIt6Qg==}
+  '@iconify-json/tabler@1.2.51':
+    resolution: {integrity: sha512-tZjrrdcWfggzvlLx2vSzRPXda3bevheByusmQOAA/5otOkB1HRR6WuSy+t9sbxb2zxp6aoUHMMmtmp+m9sUVVQ==}
 
   '@iconify/collections@1.0.777':
     resolution: {integrity: sha512-01qRawicMH2S01TM4Pb7lvl3Mie0SKJGfZfNTGK2jkD2OVBs2GErxMP/TwU4cCCcstq17PSN4Q0VfHxJZgeSPA==}
@@ -5600,6 +5612,10 @@ snapshots:
       '@floating-ui/utils': 0.2.12
       vue: 3.5.47(typescript@6.0.3)
 
+  '@fontsource-variable/inter@5.3.2': {}
+
+  '@fontsource-variable/jetbrains-mono@5.3.1': {}
+
   '@hono/node-server@2.1.12(hono@4.13.27)':
     dependencies:
       hono: 4.13.27
@@ -5616,7 +5632,7 @@ snapshots:
       onnxruntime-web: 1.31.0-dev.20260914-8d85527a0
       sharp: link:apps/engine/stubs/sharp
 
-  '@iconify-json/lucide@1.2.166':
+  '@iconify-json/tabler@1.2.51':
     dependencies:
       '@iconify/types': 2.0.0
 

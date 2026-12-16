@@ -1,13 +1,4 @@
 import {
-  type Approval,
-  DecideApproval,
-  Id,
-  type Message,
-  NewSession,
-  SendMessage,
-  type Session,
-} from '@dotkin/protocol';
-import {
   Body,
   Controller,
   Get,
@@ -18,6 +9,15 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import {
+  type Approval,
+  DecideApproval,
+  Id,
+  type Message,
+  NewSession,
+  SendMessage,
+  type Session,
+} from '@tippi/protocol';
 import { z } from 'zod';
 import { UNTITLED } from '../chat/chat-store.js';
 import { transaction } from '../db/transaction.js';

@@ -11,11 +11,11 @@ declare module 'vitest' {
 const IMAGE = 'pgvector/pgvector:pg18';
 
 /**
- * Contract tests run on both databases. Uses DOTKIN_TEST_POSTGRES_URL when set (CI),
+ * Contract tests run on both databases. Uses TIPPI_TEST_POSTGRES_URL when set (CI),
  * otherwise starts a throwaway Postgres container. Missing Docker fails loudly.
  */
 export default async function setup(project: TestProject) {
-  const external = process.env.DOTKIN_TEST_POSTGRES_URL;
+  const external = process.env.TIPPI_TEST_POSTGRES_URL;
   if (external) {
     project.provide('postgresUrl', external);
     return;
@@ -25,7 +25,7 @@ export default async function setup(project: TestProject) {
     '-d',
     '--rm',
     '-e',
-    'POSTGRES_PASSWORD=dotkin',
+    'POSTGRES_PASSWORD=tippi',
     '-p',
     '127.0.0.1::5432',
     IMAGE,
@@ -37,7 +37,7 @@ export default async function setup(project: TestProject) {
     .trim()
     .split(':')
     .pop();
-  const url = `postgres://postgres:dotkin@127.0.0.1:${port}/postgres`;
+  const url = `postgres://postgres:tippi@127.0.0.1:${port}/postgres`;
   await waitForPostgres(url);
   project.provide('postgresUrl', url);
   return () => {

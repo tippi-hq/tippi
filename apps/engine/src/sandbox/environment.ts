@@ -1,18 +1,18 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { EnvironmentSpec } from '@dotkin/protocol';
+import { EnvironmentSpec } from '@tippi/protocol';
 
 const EMPTY: EnvironmentSpec = { version: 1, installs: [], services: [] };
 
 /**
- * The workspace's environment spec, `.dotkin/environment.json`: what was installed and which
+ * The workspace's environment spec, `.tippi/environment.json`: what was installed and which
  * services run (WS-5, WS-6). It lives with the files, so a moved workspace rebuilds from it.
  */
 export class Environment {
   readonly #path: string;
 
   constructor(workspaceRoot: string) {
-    this.#path = join(workspaceRoot, '.dotkin', 'environment.json');
+    this.#path = join(workspaceRoot, '.tippi', 'environment.json');
   }
 
   async read(): Promise<EnvironmentSpec> {

@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const TARGET_MS = 1000;
-const home = mkdtempSync(join(tmpdir(), 'dotkin-boot-'));
+const home = mkdtempSync(join(tmpdir(), 'tippi-boot-'));
 const started = performance.now();
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/main.js'], {
-  env: { ...process.env, DOTKIN_HOME: home },
+  env: { ...process.env, TIPPI_HOME: home },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 child.stdout.once('data', () => {

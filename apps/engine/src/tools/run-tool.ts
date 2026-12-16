@@ -1,4 +1,4 @@
-import type { ToolActivity } from '@dotkin/protocol';
+import type { ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import type { StageContext } from '../tasks/stage-context.js';
@@ -27,7 +27,7 @@ export async function runTool(
     if (tool.external) {
       if (!context.release) return { ok: false, error: 'This tool needs a release gate' };
       const input = z.record(z.string(), z.unknown()).parse(parsed.data);
-      return await context.release(tool, input, tool.label(parsed.data), context);
+      return await context.release(tool, input, tool.label(parsed.data));
     }
     const value = await tool.run(parsed.data, context);
     return { ok: true, value: value ?? null };

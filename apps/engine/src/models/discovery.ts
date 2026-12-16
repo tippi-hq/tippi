@@ -1,4 +1,4 @@
-import type { AvailableModel, DetectedSource, ModelSourceKind } from '@dotkin/protocol';
+import type { AvailableModel, DetectedSource, ModelSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
 import { ANTHROPIC_MODELS, DEFAULT_BASE_URLS } from './catalog.js';
 

@@ -38,16 +38,21 @@ export const ModelSource = z.object({
 });
 export type ModelSource = z.infer<typeof ModelSource>;
 
+const ModelId = z.string().min(1).max(200);
+
+/** `defaultModelId` names the model new agents start with (MOD-1). */
 export const AddModelSource = z.discriminatedUnion('kind', [
   z.object({
     kind: ApiKeySourceKind.exclude(['openai-compatible']),
     apiKey: z.string().min(8).max(500),
+    defaultModelId: ModelId.optional(),
   }),
   z.object({
     kind: z.literal('openai-compatible'),
     name: z.string().min(1).max(80),
     baseUrl: z.url(),
     apiKey: z.string().max(500).optional(),
+    defaultModelId: ModelId.optional(),
   }),
   z.object({ kind: LocalSourceKind, baseUrl: z.url().optional() }),
   z.object({ kind: SubscriptionSourceKind }),
@@ -55,7 +60,7 @@ export const AddModelSource = z.discriminatedUnion('kind', [
 export type AddModelSource = z.infer<typeof AddModelSource>;
 
 /** One model an agent can think with: a source the user set up, and a model it offers. */
-export const ModelChoice = z.object({ sourceId: Id, modelId: z.string().min(1).max(200) });
+export const ModelChoice = z.object({ sourceId: Id, modelId: ModelId });
 export type ModelChoice = z.infer<typeof ModelChoice>;
 
 /** An agent's models: the primary first, then up to two backups, tried in order (AGT-3). */

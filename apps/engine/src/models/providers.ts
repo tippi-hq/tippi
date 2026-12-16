@@ -1,4 +1,4 @@
-import type { ModelSourceKind } from '@dotkin/protocol';
+import type { ModelSourceKind } from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
 import { DEFAULT_BASE_URLS } from './catalog.js';
 

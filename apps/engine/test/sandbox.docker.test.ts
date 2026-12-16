@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerEvent } from '@dotkin/protocol';
+import type { ServerEvent } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { systemClock } from '../src/clock.js';
 import { EngineEvents } from '../src/events.js';
@@ -13,7 +13,7 @@ import { browserTool, shellTools } from '../src/tools/sandbox.js';
 import type { EngineTool, ToolContext } from '../src/tools/tool.js';
 
 /** Runs against a real container; skipped where Docker or the dev image isn't available. */
-const IMAGE = 'dotkin-base:dev';
+const IMAGE = 'tippi-base:dev';
 function hasImage(): boolean {
   try {
     execFileSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore' });
@@ -25,7 +25,7 @@ function hasImage(): boolean {
 
 describe.skipIf(!hasImage())('sandbox on Docker', () => {
   const workspaceId = newId();
-  const root = mkdtempSync(join(tmpdir(), 'dotkin-sandbox-'));
+  const root = mkdtempSync(join(tmpdir(), 'tippi-sandbox-'));
   const events = new EngineEvents();
   const seen: ServerEvent[] = [];
   const provider = new DockerProvider();
@@ -94,7 +94,7 @@ describe.skipIf(!hasImage())('sandbox on Docker', () => {
 
     await provider.remove(workspaceId);
     expect(JSON.stringify(await probe())).toContain('up');
-    const spec = JSON.parse(readFileSync(join(root, '.dotkin/environment.json'), 'utf8'));
+    const spec = JSON.parse(readFileSync(join(root, '.tippi/environment.json'), 'utf8'));
     expect(spec.services).toEqual([
       { name: 'web', command: 'python3 -m http.server 8123', cwd: '/workspace' },
     ]);

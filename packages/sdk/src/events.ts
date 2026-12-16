@@ -1,4 +1,4 @@
-import { ServerEvent } from '@dotkin/protocol';
+import { ServerEvent } from '@tippi/protocol';
 
 const MAX_RETRY_MS = 10_000;
 

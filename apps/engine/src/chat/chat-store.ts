@@ -5,7 +5,7 @@ import {
   MessageStatus,
   type Session,
   TaskState,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';

@@ -1,4 +1,4 @@
-import type { ToolActivity } from '@dotkin/protocol';
+import type { ToolActivity } from '@tippi/protocol';
 import {
   APICallError,
   isStepCount,

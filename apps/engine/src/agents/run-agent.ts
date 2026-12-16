@@ -1,7 +1,13 @@
-import { type Agent, SubscriptionSourceKind, type ToolActivity } from '@dotkin/protocol';
+import {
+  type Agent,
+  LocalSourceKind,
+  SubscriptionSourceKind,
+  type ToolActivity,
+} from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
 import { cliReply } from '../chat/cli-reply.js';
+import { withoutImages } from '../chat/prompt.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -86,6 +92,10 @@ export async function runAgent(
   };
 
   const runOn = async (target: ModelTarget): Promise<string> => {
+    // Local models mostly read text only, and an image would fail the whole reply.
+    const messages = LocalSourceKind.safeParse(target.kind).success
+      ? withoutImages(options.messages)
+      : options.messages;
     if (SubscriptionSourceKind.safeParse(target.kind).success) {
       return cliReply({
         context,
@@ -94,7 +104,7 @@ export async function runAgent(
         kind: SubscriptionSourceKind.parse(target.kind),
         modelId: target.modelId,
         instructions,
-        messages: options.messages,
+        messages,
         tools,
         onDelta,
         onActivity,
@@ -108,7 +118,7 @@ export async function runAgent(
       context,
       model: () => deps.models.resolve(task.tenantId, target),
       instructions,
-      messages: options.messages,
+      messages,
       tools,
       maxTurns: MAX_TURNS,
       onDelta,

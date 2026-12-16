@@ -1,12 +1,4 @@
 import {
-  type ArtifactVersion,
-  type Attachment,
-  Id,
-  type Workspace,
-  type WorkspaceEntry,
-  WorkspacePath,
-} from '@dotkin/protocol';
-import {
   Body,
   Controller,
   Delete,
@@ -20,6 +12,14 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
+import {
+  type ArtifactVersion,
+  type Attachment,
+  Id,
+  type Workspace,
+  type WorkspaceEntry,
+  WorkspacePath,
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Engine } from '../engine.js';
 import { uploadPath } from '../tools/files.js';

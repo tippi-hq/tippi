@@ -1,4 +1,4 @@
-# Dotkin
+# tippi
 
 Open-source platform for hiring AI agents that work like a good intern: they own a job, use your
 tools, ask before anything risky, and keep working while you're away. Runs on your Mac with no
@@ -23,7 +23,7 @@ Run the engine with the web UI:
 
 ```sh
 pnpm build
-pnpm --filter @dotkin/engine start
+pnpm --filter @tippi/engine start
 ```
 
 It prints one JSON line with the URL to open, including its per-launch token.
@@ -32,22 +32,22 @@ To work on the UI with hot reload, start the engine on a fixed port and token, t
 which forwards `/v1` to it:
 
 ```sh
-DOTKIN_PORT=4100 DOTKIN_TOKEN=<any 32+ characters> pnpm --filter @dotkin/engine start
-DOTKIN_TOKEN=<the same token> pnpm --filter @dotkin/web dev
+TIPPI_PORT=4100 TIPPI_TOKEN=<any 32+ characters> pnpm --filter @tippi/engine start
+TIPPI_TOKEN=<the same token> pnpm --filter @tippi/web dev
 ```
 
 Build the Mac app (Xcode 27 or later):
 
 ```sh
 apps/macos/scripts/bundle.sh          # ad hoc signed, for this Mac
-DOTKIN_SIGN_IDENTITY="Developer ID Application: BitQit Private Limited (2YQW256Z8K)" \
+TIPPI_SIGN_IDENTITY="Developer ID Application: BitQit Private Limited (2YQW256Z8K)" \
   apps/macos/scripts/bundle.sh        # release signing
 ```
 
-The app is written to `apps/macos/build/Dotkin.app`. Engine logs go to `~/Library/Logs/Dotkin`.
+The app is written to `apps/macos/build/tippi.app`. Engine logs go to `~/Library/Logs/tippi`.
 Test the shell's sandbox host with `swift test --package-path apps/macos`. The first sandbox
 downloads a Linux kernel (a 290 MB archive) and an init image into
-`~/Library/Application Support/Dotkin/sandbox`.
+`~/Library/Application Support/tippi/sandbox`.
 
 ## License
 

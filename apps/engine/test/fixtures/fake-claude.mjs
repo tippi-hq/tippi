@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Stands in for the `claude` CLI: reads the prompt, then prints stream-json lines like `claude -p`.
+// Stands in for the `claude` CLI: reads a stream-json prompt, then prints stream-json lines like `claude -p`.
 import { readFileSync } from 'node:fs';
 
-const prompt = readFileSync(0, 'utf8');
+const { content } = JSON.parse(readFileSync(0, 'utf8')).message;
+const text = content.filter((block) => block.type === 'text').map((block) => block.text);
+const images = content.filter((block) => block.type === 'image' && block.source.data);
 const args = process.argv.slice(2);
 const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
 if (!args.includes('--tools') || args[args.indexOf('--tools') + 1] !== '') {
@@ -25,7 +27,10 @@ print({
   type: 'stream_event',
   event: {
     type: 'content_block_delta',
-    delta: { type: 'text_delta', text: ` (${prompt.length})` },
+    delta: {
+      type: 'text_delta',
+      text: ` (text: ${text.join('').length}, images: ${images.length})`,
+    },
   },
 });
 print({

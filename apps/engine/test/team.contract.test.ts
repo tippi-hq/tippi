@@ -129,10 +129,10 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
   /** A writer with web and files asks a finance watcher, which also has memory and email. */
   const team = async () => {
     const writer = await agents.hire(TENANT, {
-      roleId: 'writer',
+      roleId: 'content-writer',
       access: { tools: ['web', 'files'], connectors: [] },
     });
-    const receiver = await agents.hire(TENANT, { roleId: 'finance-watcher' });
+    const receiver = await agents.hire(TENANT, { roleId: 'bookkeeper' });
     state.receiverId = receiver.agent.id;
     return { writer, receiver };
   };
@@ -150,7 +150,7 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
     });
     await expect
       .poll(() => lastMessage(writer.session.id), { timeout: 5000 })
-      .toBe('Finance Watcher: Try: spring, garden, seeds');
+      .toBe('Penny: Try: spring, garden, seeds');
 
     const [request] = await requestTasks();
     if (!request) throw new Error('no request');
@@ -171,13 +171,13 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
     await ask();
     await expect
       .poll(() => lastMessage(writer.session.id), { timeout: 5000 })
-      .toBe('Finance Watcher declined: Keywords are not my job');
+      .toBe('Penny declined: Keywords are not my job');
 
     state.decision = 'ESCALATE: Which budget should the post assume?';
     await ask();
     await expect
       .poll(() => lastMessage(writer.session.id), { timeout: 5000 })
-      .toBe('Finance Watcher needs you to decide: Which budget should the post assume?');
+      .toBe('Penny needs you to decide: Which budget should the post assume?');
     expect((await requestTasks()).map((task) => task.state)).toEqual(['done', 'done']);
   });
 });

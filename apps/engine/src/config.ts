@@ -6,21 +6,21 @@ import { z } from 'zod';
 import { COMPOSIO_URL } from './connectors/composio.js';
 
 /** The published base image (apps/guest); versions are kept forever. */
-const BASE_IMAGE = 'ghcr.io/sparq-ai/dotkin-base:1.0.0';
+const BASE_IMAGE = 'ghcr.io/sparq-ai/tippi-base:1.0.0';
 
 const Env = z.object({
-  DOTKIN_HOME: z.string().min(1).optional(),
-  DOTKIN_DATABASE_URL: z.url().optional(),
-  DOTKIN_HOST: z.string().default('127.0.0.1'),
-  DOTKIN_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
-  DOTKIN_TOKEN: z.string().min(32).optional(),
-  DOTKIN_WEB_DIR: z.string().min(1).optional(),
-  DOTKIN_ROLES_DIR: z.string().min(1).optional(),
-  DOTKIN_PARENT_PID: z.coerce.number().int().positive().optional(),
-  DOTKIN_SANDBOX_URL: z.url().optional(),
-  DOTKIN_SANDBOX_TOKEN: z.string().min(16).optional(),
-  DOTKIN_SANDBOX_IMAGE: z.string().min(1).default(BASE_IMAGE),
-  DOTKIN_COMPOSIO_URL: z.url().default(COMPOSIO_URL),
+  TIPPI_HOME: z.string().min(1).optional(),
+  TIPPI_DATABASE_URL: z.url().optional(),
+  TIPPI_HOST: z.string().default('127.0.0.1'),
+  TIPPI_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
+  TIPPI_TOKEN: z.string().min(32).optional(),
+  TIPPI_WEB_DIR: z.string().min(1).optional(),
+  TIPPI_ROLES_DIR: z.string().min(1).optional(),
+  TIPPI_PARENT_PID: z.coerce.number().int().positive().optional(),
+  TIPPI_SANDBOX_URL: z.url().optional(),
+  TIPPI_SANDBOX_TOKEN: z.string().min(16).optional(),
+  TIPPI_SANDBOX_IMAGE: z.string().min(1).default(BASE_IMAGE),
+  TIPPI_COMPOSIO_URL: z.url().default(COMPOSIO_URL),
 });
 
 export interface EngineConfig {
@@ -47,24 +47,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
   const parsed = Env.safeParse(env);
   if (!parsed.success) throw new Error('Invalid engine environment', { cause: parsed.error });
   const vars = parsed.data;
-  const home = vars.DOTKIN_HOME ?? join(homedir(), 'Library', 'Application Support', 'Dotkin');
+  const home = vars.TIPPI_HOME ?? join(homedir(), 'Library', 'Application Support', 'tippi');
   return {
     home,
-    database: vars.DOTKIN_DATABASE_URL
-      ? { kind: 'postgres', url: vars.DOTKIN_DATABASE_URL }
+    database: vars.TIPPI_DATABASE_URL
+      ? { kind: 'postgres', url: vars.TIPPI_DATABASE_URL }
       : { kind: 'sqlite', path: join(home, 'engine.db') },
-    host: vars.DOTKIN_HOST,
-    port: vars.DOTKIN_PORT,
-    token: vars.DOTKIN_TOKEN ?? randomBytes(32).toString('base64url'),
+    host: vars.TIPPI_HOST,
+    port: vars.TIPPI_PORT,
+    token: vars.TIPPI_TOKEN ?? randomBytes(32).toString('base64url'),
     webDir:
-      vars.DOTKIN_WEB_DIR ?? fileURLToPath(new URL('../../web/.output/public', import.meta.url)),
-    rolesDir: vars.DOTKIN_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
-    parentPid: vars.DOTKIN_PARENT_PID,
+      vars.TIPPI_WEB_DIR ?? fileURLToPath(new URL('../../web/.output/public', import.meta.url)),
+    rolesDir: vars.TIPPI_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
+    parentPid: vars.TIPPI_PARENT_PID,
     sandbox: {
-      url: vars.DOTKIN_SANDBOX_URL,
-      token: vars.DOTKIN_SANDBOX_TOKEN,
-      image: vars.DOTKIN_SANDBOX_IMAGE,
+      url: vars.TIPPI_SANDBOX_URL,
+      token: vars.TIPPI_SANDBOX_TOKEN,
+      image: vars.TIPPI_SANDBOX_IMAGE,
     },
-    composioUrl: vars.DOTKIN_COMPOSIO_URL,
+    composioUrl: vars.TIPPI_COMPOSIO_URL,
   };
 }

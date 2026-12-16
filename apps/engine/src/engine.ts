@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
-import { Approvals } from './chat/approvals.js';
+import { Approvals, approvalDecided } from './chat/approvals.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
@@ -45,7 +45,6 @@ interface EngineParts {
   runner: TaskRunner;
   events: EngineEvents;
   clock: Clock;
-  handlers: Map<string, StageHandlers>;
   models: ModelStore;
   agents: AgentStore;
   chat: ChatStore;
@@ -78,8 +77,6 @@ export class Engine {
   readonly runner: TaskRunner;
   readonly events: EngineEvents;
   readonly clock: Clock;
-  /** Stage handlers by task kind; features register theirs at startup. */
-  readonly handlers: Map<string, StageHandlers>;
   readonly models: ModelStore;
   readonly agents: AgentStore;
   readonly chat: ChatStore;
@@ -110,7 +107,6 @@ export class Engine {
     this.runner = parts.runner;
     this.events = parts.events;
     this.clock = parts.clock;
-    this.handlers = parts.handlers;
     this.models = parts.models;
     this.agents = parts.agents;
     this.chat = parts.chat;
@@ -143,11 +139,7 @@ export class Engine {
       tasks,
       events,
       handlers: (kind) => handlers.get(kind),
-      waitChecks: {
-        approval: async (tx, task, reason) =>
-          reason.kind === 'approval' &&
-          (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
-      },
+      waitChecks: { approval: approvalDecided(approvals) },
     });
     const vault = new Vault(
       db,
@@ -223,7 +215,6 @@ export class Engine {
       runner,
       events,
       clock,
-      handlers,
       models,
       agents,
       chat,

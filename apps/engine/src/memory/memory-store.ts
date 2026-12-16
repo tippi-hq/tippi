@@ -4,7 +4,7 @@ import {
   MemorySource,
   type NewMemory,
   type UpdateMemory,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';

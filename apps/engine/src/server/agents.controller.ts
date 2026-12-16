@@ -1,13 +1,4 @@
 import {
-  type Agent,
-  type AgentUsage,
-  HireAgent,
-  Id,
-  type RoleSummary,
-  type Session,
-  UpdateAgent,
-} from '@dotkin/protocol';
-import {
   Body,
   Controller,
   Delete,
@@ -19,6 +10,15 @@ import {
   Patch,
   Post,
 } from '@nestjs/common';
+import {
+  type Agent,
+  type AgentUsage,
+  HireAgent,
+  Id,
+  type RoleSummary,
+  type Session,
+  UpdateAgent,
+} from '@tippi/protocol';
 import { roleSummary } from '../agents/roles.js';
 import type { Engine } from '../engine.js';
 import { ENGINE } from './engine.token.js';

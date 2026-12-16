@@ -32,7 +32,7 @@ jobs:
           fi
           {
             echo "version=$version"
-            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dotkin-base"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tippi-base"
             echo "sha=${GITHUB_SHA::12}"
           } >> "$GITHUB_OUTPUT"
 

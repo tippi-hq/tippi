@@ -8,7 +8,7 @@ import {
   type Session,
   type UpdateAgent,
   Usage,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import type { ChatStore } from '../chat/chat-store.js';
@@ -65,7 +65,7 @@ export class AgentStore {
    */
   async hire(tenantId: string, input: HireAgent): Promise<{ agent: Agent; session: Session }> {
     const role = input.roleId ? await this.#role(input.roleId) : undefined;
-    const name = input.name ?? role?.name;
+    const name = input.name ?? role?.agentName;
     const jobDescription = input.jobDescription ?? role?.jobDescription;
     if (!name || !jobDescription) {
       throw new HireError('An agent hired without a role needs a name and a job description');

@@ -1,7 +1,7 @@
-import type { Toolkit } from '@dotkin/protocol';
+import type { Toolkit } from '@tippi/protocol';
 import { z } from 'zod';
 
-/** Composio's public API. The relay (RLY-3) will stand in for it through DOTKIN_COMPOSIO_URL. */
+/** Composio's public API. The relay (RLY-3) will stand in for it through TIPPI_COMPOSIO_URL. */
 export const COMPOSIO_URL = 'https://backend.composio.dev/api/v3';
 
 const TIMEOUT_MS = 30_000;

@@ -1,4 +1,3 @@
-import { Id, RunCommand, type SandboxStatus } from '@dotkin/protocol';
 import {
   Body,
   Controller,
@@ -9,6 +8,7 @@ import {
   Param,
   Post,
 } from '@nestjs/common';
+import { Id, RunCommand, type SandboxStatus } from '@tippi/protocol';
 import type { Engine } from '../engine.js';
 import type { RunResult } from '../sandbox/manager.js';
 import { ENGINE } from './engine.token.js';

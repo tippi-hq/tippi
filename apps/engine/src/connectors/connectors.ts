@@ -5,7 +5,7 @@ import type {
   ConnectorStatus,
   ConnectStarted,
   Toolkit,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -74,7 +74,7 @@ export class Connectors {
       if (existing) await this.deps.vault.delete(tx, tenantId, existing.secretId);
       const value = JSON.stringify({
         secretId: await this.deps.vault.put(tx, tenantId, apiKey),
-        userId: existing?.userId ?? `dotkin-${newId()}`,
+        userId: existing?.userId ?? `tippi-${newId()}`,
       });
       await tx.db
         .insertInto('settings')

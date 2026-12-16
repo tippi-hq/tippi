@@ -7,7 +7,6 @@ import { SandboxState } from './workspace.js';
 /** Server → app events on the `/v1/events` WebSocket. Tokens stream here, never through the queue. */
 export const ServerEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('task'), task: Task }),
-  z.object({ type: z.literal('journal'), taskId: Id }),
   z.object({ type: z.literal('session'), session: Session }),
   z.object({ type: z.literal('message'), message: Message }),
   z.object({

@@ -1,4 +1,4 @@
-import { SubscriptionSourceKind } from '@dotkin/protocol';
+import { SubscriptionSourceKind } from '@tippi/protocol';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import type { Clock } from '../clock.js';
 import type { EngineConfig } from '../config.js';

@@ -1,5 +1,5 @@
 {
-  "name": "@dotkin/engine",
+  "name": "@tippi/engine",
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
@@ -27,7 +27,7 @@
     "@ai-sdk/google": "4.0.139",
     "@ai-sdk/openai": "4.0.134",
     "@ai-sdk/openai-compatible": "3.0.105",
-    "@dotkin/protocol": "workspace:*",
+    "@tippi/protocol": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@huggingface/transformers": "4.3.2",
     "@nestjs/common": "12.6.3",

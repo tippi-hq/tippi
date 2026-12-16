@@ -47,8 +47,6 @@ function scriptedModel(turns: (StreamPart[] | null)[]) {
 function contextWith(steps: Map<string, unknown>): StageContext {
   return {
     task: { id: 'task', tenantId: 'tenant', agentId: 'agent' } as StoredTask,
-    stage: 'work',
-    pass: 0,
     signal: new AbortController().signal,
     journal: [],
     step: async <T>(key: string, schema: z.ZodType<T>, fn: () => Promise<T>) => {

@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ToolActivity } from '@dotkin/protocol';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type { ToolActivity } from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import { ModelFailure } from '../agents/model-failure.js';
@@ -94,13 +95,28 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
   return reply.text;
 }
 
-/** CLI agents take one prompt, so the shared context is written out as a transcript. */
-function transcript(instructions: string, messages: ModelMessage[]): string {
+/**
+ * CLI agents take one prompt, so the shared context is written out as a transcript. Images follow
+ * it; each is named in the transcript where it was attached.
+ */
+export function transcript(instructions: string, messages: ModelMessage[]): ContentBlock[] {
   const lines = [instructions, '', 'The conversation so far:'];
+  const images: ContentBlock[] = [];
   for (const message of messages) {
-    const content = typeof message.content === 'string' ? message.content : '';
-    lines.push('', message.role === 'user' ? 'User:' : 'You:', content);
+    const parts =
+      typeof message.content === 'string'
+        ? [{ type: 'text' as const, text: message.content }]
+        : message.content;
+    const texts: string[] = [];
+    for (const part of parts) {
+      if (part.type === 'text') texts.push(part.text);
+      if (part.type === 'image' && part.image instanceof Uint8Array && part.mediaType) {
+        const data = Buffer.from(part.image).toString('base64');
+        images.push({ type: 'image', data, mimeType: part.mediaType });
+      }
+    }
+    lines.push('', message.role === 'user' ? 'User:' : 'You:', texts.join('\n\n'));
   }
   lines.push('', 'Reply to the user’s last message.');
-  return lines.join('\n');
+  return [{ type: 'text', text: lines.join('\n') }, ...images];
 }

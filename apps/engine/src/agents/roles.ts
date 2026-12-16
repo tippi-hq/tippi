@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Access, type RoleSummary } from '@dotkin/protocol';
+import { Access, RoleCategory, type RoleSummary } from '@tippi/protocol';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
@@ -9,9 +9,11 @@ export const RoleFrontmatter = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,63}$/),
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   name: z.string().min(1),
+  /** The name a hired agent starts with, for the user to change. */
+  agentName: z.string().min(1).max(80),
+  category: RoleCategory,
   summary: z.string().min(1),
-  icon: z.string().default('user'),
-  /** One of the polished launch roles, listed first. */
+  /** A suggested first hire: listed first in its category and picked in the first run. */
   lead: z.boolean().default(false),
   access: Access.default({ connectors: [], tools: [] }),
   /** What the agent says and offers when first hired (J1 step 4). */
@@ -20,12 +22,18 @@ export const RoleFrontmatter = z.object({
   accepts: z.array(z.object({ kind: z.enum(['ask', 'assign']), what: z.string() })).default([]),
 });
 
-export type Role = z.infer<typeof RoleFrontmatter> & { jobDescription: string };
+/** An illustration in the folder's `avatar.svg`. It is shown as an image, so it never runs. */
+const Avatar = z
+  .string()
+  .max(16_384)
+  .regex(/^<svg[\s>]/, 'avatar.svg must be an SVG document');
+
+export type Role = z.infer<typeof RoleFrontmatter> & { jobDescription: string; avatar: string };
 
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
 
 /** Parse one role file. Role files are data: validated, never executed. */
-export function parseRole(text: string, source: string): Role {
+export function parseRole(text: string, avatar: string, source: string): Role {
   const match = FRONTMATTER.exec(text.replace(/\r\n/g, '\n'));
   if (!match?.[1] || match[2] === undefined) {
     throw new Error(`${source}: a role file starts with a --- frontmatter block`);
@@ -38,21 +46,29 @@ export function parseRole(text: string, source: string): Role {
   }
   const jobDescription = match[2].trim();
   if (!jobDescription) throw new Error(`${source}: the job description (file body) is empty`);
-  return { ...frontmatter.data, jobDescription };
+  const svg = Avatar.safeParse(avatar.trim());
+  if (!svg.success)
+    throw new Error(`${source}: ${svg.error.issues[0]?.message ?? 'invalid avatar.svg'}`);
+  return { ...frontmatter.data, jobDescription, avatar: svg.data };
 }
 
-/** All roles in a directory of `<id>/role.md` files. */
+/** All roles in a directory of `<id>/role.md` files, each with its `<id>/avatar.svg`. */
 export async function loadRoles(dir: string): Promise<Role[]> {
   const entries = await readdir(dir, { withFileTypes: true });
   const roles: Role[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const file = join(dir, entry.name, 'role.md');
-    const role = parseRole(await readFile(file, 'utf8'), file);
+    const avatar = await readFile(join(dir, entry.name, 'avatar.svg'), 'utf8');
+    const role = parseRole(await readFile(file, 'utf8'), avatar, file);
     if (role.id !== entry.name) throw new Error(`${file}: id must match its folder name`);
     roles.push(role);
   }
-  return roles.sort((a, b) => Number(b.lead) - Number(a.lead) || a.name.localeCompare(b.name));
+  const order = (role: Role) => RoleCategory.options.indexOf(role.category);
+  return roles.sort(
+    (a, b) =>
+      order(a) - order(b) || Number(b.lead) - Number(a.lead) || a.name.localeCompare(b.name),
+  );
 }
 
 export function roleSummary(role: Role): RoleSummary {
@@ -60,8 +76,10 @@ export function roleSummary(role: Role): RoleSummary {
     id: role.id,
     version: role.version,
     name: role.name,
+    agentName: role.agentName,
+    category: role.category,
     summary: role.summary,
-    icon: role.icon,
+    avatar: role.avatar,
     lead: role.lead,
     jobDescription: role.jobDescription,
   };

@@ -166,9 +166,9 @@ export interface TaskRow {
   session_id: string | null;
   parent_id: string | null;
   root_id: string;
-  /** Which handlers run the task: chat, playbook, watch… */
+  /** Which handlers run the task: chat or agent.request. */
   kind: string;
-  /** Small references the handlers need (message id, playbook id), as JSON. */
+  /** Small references the handlers need (message id, request text), as JSON. */
   input: string;
   goal: string;
   done_when: string;

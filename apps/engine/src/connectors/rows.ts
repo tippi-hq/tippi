@@ -3,7 +3,7 @@ import {
   ConnectorKind,
   ConnectorPermissions,
   ConnectorStatus,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { z } from 'zod';
 import { parseJson } from '../db/json.js';
 import type { ConnectorRow } from '../db/schema.js';

@@ -1,4 +1,4 @@
-import type { ToolActivity } from '@dotkin/protocol';
+import type { ToolActivity } from '@tippi/protocol';
 import type { z } from 'zod';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import type { StageContext } from '../tasks/stage-context.js';

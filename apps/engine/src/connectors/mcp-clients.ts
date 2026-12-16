@@ -106,7 +106,7 @@ export class McpClients {
 /** The MCP SDK loads only when a server is used: boot must stay under 1 s. */
 async function connect(target: McpTarget): Promise<Client> {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
-  const client = new Client({ name: 'dotkin', version: '1' });
+  const client = new Client({ name: 'tippi', version: '1' });
   try {
     if (target.transport === 'http') {
       const { StreamableHTTPClientTransport } = await import(

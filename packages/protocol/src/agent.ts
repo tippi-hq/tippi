@@ -45,12 +45,21 @@ export const UpdateAgent = HireAgent.omit({ roleId: true }).extend({
 });
 export type UpdateAgent = z.infer<typeof UpdateAgent>;
 
+/** How the role picker groups roles, in this order. */
+export const RoleCategory = z.enum(['work', 'engineering', 'growth', 'operations']);
+export type RoleCategory = z.infer<typeof RoleCategory>;
+
 export const RoleSummary = z.object({
   id: z.string(),
   version: z.string(),
   name: z.string(),
+  /** The name a hired agent starts with. */
+  agentName: z.string(),
+  category: RoleCategory,
   summary: z.string(),
-  icon: z.string(),
+  /** SVG markup, to show as an image. */
+  avatar: z.string(),
+  /** A suggested first hire. */
   lead: z.boolean(),
   /** Prefills the new agent's personality, for the user to edit. */
   jobDescription: z.string(),

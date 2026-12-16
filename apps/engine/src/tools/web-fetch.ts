@@ -81,7 +81,7 @@ export const webFetch = defineTool({
       const response = await fetch(current, {
         redirect: 'manual',
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-        headers: { 'user-agent': 'Dotkin/0.1 (+https://github.com/sparq-ai/dotkin)' },
+        headers: { 'user-agent': 'tippi/0.1 (+https://github.com/sparq-ai/tippi)' },
       });
       const location = response.headers.get('location');
       if (response.status >= 300 && response.status < 400 && location) {

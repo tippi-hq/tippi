@@ -50,7 +50,7 @@ export type Usage = z.infer<typeof Usage>;
 
 export const EMPTY_USAGE: Usage = { inputTokens: 0, outputTokens: 0, costMicros: 0, timeMs: 0 };
 
-/** Why a task is waiting, so the UI can show it and signals can wake it. */
+/** Why a task is waiting, so signals can wake it. */
 export const WaitReason = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('approval'), approvalId: Id }),
   z.object({ kind: z.literal('until'), at: Timestamp }),

@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { Readable, Writable } from 'node:stream';
 import {
   agent,
+  type ContentBlock,
   type McpServer,
   ndJsonStream,
   PROTOCOL_VERSION,
@@ -18,8 +19,8 @@ import {
 } from '@agentclientprotocol/sdk';
 import { z } from 'zod';
 
-const claudePath = z.string().min(1).parse(process.env.DOTKIN_CLAUDE_PATH);
-const model = process.env.DOTKIN_CLAUDE_MODEL ?? '';
+const claudePath = z.string().min(1).parse(process.env.TIPPI_CLAUDE_PATH);
+const model = process.env.TIPPI_CLAUDE_MODEL ?? '';
 
 interface Session {
   cwd: string;
@@ -84,6 +85,8 @@ function mcpConfig(servers: McpServer[]): string {
 function claudeArgs(session: Session): string[] {
   const args = [
     '-p',
+    '--input-format',
+    'stream-json',
     '--output-format',
     'stream-json',
     '--verbose',
@@ -101,12 +104,12 @@ function claudeArgs(session: Session): string[] {
   return args;
 }
 
-const app = agent({ name: 'dotkin-claude-code' })
+const app = agent({ name: 'tippi-claude-code' })
   .onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: {
       loadSession: false,
-      promptCapabilities: { image: false, audio: false, embeddedContext: false },
+      promptCapabilities: { image: true, audio: false, embeddedContext: false },
       mcpCapabilities: { http: true, sse: false },
     },
     authMethods: [],
@@ -122,9 +125,6 @@ const app = agent({ name: 'dotkin-claude-code' })
   .onRequest('session/prompt', async ({ params, client }) => {
     const session = sessions.get(params.sessionId);
     if (!session) throw RequestError.invalidParams({ sessionId: params.sessionId });
-    const prompt = params.prompt
-      .flatMap((block) => (block.type === 'text' ? [block.text] : []))
-      .join('\n\n');
     const running = new AbortController();
     session.running = running;
     const update = (sessionUpdate: SessionUpdate) =>
@@ -136,7 +136,7 @@ const app = agent({ name: 'dotkin-claude-code' })
       signal: running.signal,
     });
     child.on('error', () => undefined);
-    child.stdin.end(prompt);
+    child.stdin.end(userMessage(params.prompt));
     let usage = { inputTokens: 0, outputTokens: 0 };
     let failure: string | undefined;
     for await (const raw of createInterface({ input: child.stdout })) {
@@ -182,6 +182,19 @@ const app = agent({ name: 'dotkin-claude-code' })
     if (failure) throw RequestError.internalError(undefined, failure);
     return { stopReason: 'end_turn', _meta: { usage } };
   });
+
+/** The prompt as one stream-json user message: text, and images as base64. */
+function userMessage(blocks: ContentBlock[]): string {
+  const content = blocks.flatMap((block): object[] => {
+    if (block.type === 'text') return [{ type: 'text', text: block.text }];
+    if (block.type === 'image') {
+      const source = { type: 'base64', media_type: block.mimeType, data: block.data };
+      return [{ type: 'image', source }];
+    }
+    return [];
+  });
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
+}
 
 function safeJson(text: string): unknown {
   try {

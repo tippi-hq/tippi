@@ -1,4 +1,4 @@
-import type { ModelChoice } from '@dotkin/protocol';
+import type { ModelChoice } from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
 import { newId } from '../src/ids.js';
 import { MissingSourceError, type ModelTarget } from '../src/models/model-store.js';

@@ -1,5 +1,5 @@
-import { API_VERSION, type Health } from '@dotkin/protocol';
 import { Controller, Get } from '@nestjs/common';
+import { API_VERSION, type Health } from '@tippi/protocol';
 import { ENGINE_VERSION } from '../version.js';
 
 @Controller('v1/health')

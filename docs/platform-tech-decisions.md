@@ -16,6 +16,7 @@
     - The web UI is type-checked with `vue-tsc`, which needs TypeScript's JavaScript API. TypeScript 7 doesn't have one, so `apps/web` alone pins TypeScript 6 for type checking.
     - Biome lints and formats `.vue` files too (its Vue template support is turned on), so there is no ESLint.
   - **UI components:** Nuxt UI. Icons are bundled at build time, and the engine serves the UI with a content security policy that allows only its own origin. The UI makes no requests to fonts, icon or other CDNs.
+    - **App logos** are the one exception (decided 2026-12-16): connector and model-provider logos load as images from logo.dev (`img-src https://img.logo.dev`), with its publishable key. The request names the app (for example `github`), so logo.dev learns which apps the user has connected or is browsing; nothing else is sent. When logo.dev has no logo, the UI shows the app's first letter.
   - **Chat Markdown:** `@comark/nuxt` (MIT), the renderer Nuxt UI documents for chat (decided 2026-12-15). It renders a reply as it streams and styles it with Nuxt UI's prose components. Replies are model output, so its default plugins are off: raw HTML shows as text, component syntax isn't parsed, and an allowlist of plain Markdown tags drops images, whose URLs could carry data out. Its only non-MIT dependency, `argparse` (PSF-2.0, permissive), belongs to `js-yaml`'s command line and never reaches the bundle.
   - **Live events:** a `/v1/events` WebSocket served with `ws`, because Node includes only a WebSocket client. It sits behind the same Host, Origin and token checks as the HTTP API.
   - **Data layer:** Kysely. Locally the engine uses Node's built-in `node:sqlite` (no native addon, so it packs into one binary) with sqlite-vec and FTS5.
@@ -38,6 +39,7 @@
 ## Engine
 
 - Node LTS. On the desktop the app bundle carries its own Node runtime and the deployed engine, so users install nothing (decided 2026-12-15, replacing "a single binary"). Node's single-executable apps don't fit an ESM engine that loads modules lazily and a native SQLite extension. The app signs ad hoc for local builds, and with the BitQit Developer ID, hardened runtime and notarization for releases.
+  - **Mac releases** (decided 2026-12-16). Every merge to `main` that passes CI builds the app, signs it with the Developer ID, notarizes and staples a DMG, and publishes it as a GitHub release (`.github/workflows/release-mac.yml`). Each release raises the patch version by one past the last `v*` tag; major and minor come from `apps/engine/package.json`. Users update by downloading the new DMG until in-app updates are decided.
 - Ready in under 1 s locally, under 2 s on a server. NestJS boot time is measured in CI against this.
 - Strict TypeScript, schema validation at boundaries, few pinned dependencies.
 - **API layer:** NestJS handles transport and wiring only. The task loop, journal, queue, sandbox, memory and policies are plain TypeScript with no Nest imports. Validation uses Zod schemas from the shared protocol package.
@@ -92,7 +94,7 @@
   Every provider uses the same root filesystem and guest agent. Self-hosters can bring any VPS.
 - **Our cloud:** Firecracker on dedicated hosting. Naveen owns the provider choice.
 - **Mac sandbox:** the Mac shell hosts the Containerization framework and exposes a small local API to the engine. This is OS integration, so it is allowed in Swift; sandbox policy stays in the engine.
-  - **Sandbox host API** (decided 2026-12-15). The shell serves it on `127.0.0.1` at a random port, with a random bearer token, and passes both to the engine as `DOTKIN_SANDBOX_URL` and `DOTKIN_SANDBOX_TOKEN`. The sandbox ID is the workspace ID. The workspace folder is mounted at the fixed path `/workspace`.
+  - **Sandbox host API** (decided 2026-12-15). The shell serves it on `127.0.0.1` at a random port, with a random bearer token, and passes both to the engine as `TIPPI_SANDBOX_URL` and `TIPPI_SANDBOX_TOKEN`. The sandbox ID is the workspace ID. The workspace folder is mounted at the fixed path `/workspace`.
 
     | Call | Does |
     | --- | --- |
@@ -104,7 +106,7 @@
     | `POST /v1/sandboxes/{id}/exec` `{argv, cwd, env}` | Runs a process. The response streams NDJSON lines `{stdout}` / `{stderr}` (base64), then `{exitCode}`. Closing the connection kills the process |
 
     The engine's Docker provider implements the same calls for development and Linux.
-  - **Boot files** (decided 2026-12-15). On first use the shell downloads the Linux kernel from the checksum-pinned Kata Containers 3.17.0 arm64 release (the kernel Containerization's own tests boot) and the `vminit` init image matching the linked Containerization version from `ghcr.io/apple/containerization`, into `$DOTKIN_HOME/sandbox` (default `~/Library/Application Support/Dotkin/sandbox`). Pause is a real VM pause, so a paused sandbox keeps its memory; after an app restart it is `stopped`, with its root filesystem intact.
+  - **Boot files** (decided 2026-12-15). On first use the shell downloads the Linux kernel from the checksum-pinned Kata Containers 3.17.0 arm64 release (the kernel Containerization's own tests boot) and the `vminit` init image matching the linked Containerization version from `ghcr.io/apple/containerization`, into `$TIPPI_HOME/sandbox` (default `~/Library/Application Support/tippi/sandbox`). Pause is a real VM pause, so a paused sandbox keeps its memory; after an app restart it is `stopped`, with its root filesystem intact.
 - **Base image:** built from a Dockerfile in this repo and published to GHCR, versioned and kept forever.
 - **Environment:** a spec plus lockfiles plus install folders in the workspace. No per-user images, only 1–3 versioned base images.
 - **Package cache:** content-addressed and shared across users in the cloud.
@@ -184,7 +186,7 @@
 - **Option:** users bring their own Composio key, and the engine calls Composio directly.
 - Any MCP server can be added as a plugin.
 - **How they work** (decided 2026-12-15):
-  - **Composio key.** Until the relay ships, the user pastes their own Composio key. It is kept in the vault. The engine calls Composio's v3 REST API with `fetch`, at `DOTKIN_COMPOSIO_URL` (default `https://backend.composio.dev/api/v3`), so the relay can take its place later. Each install has its own Composio user ID.
+  - **Composio key.** Until the relay ships, the user pastes their own Composio key. It is kept in the vault. The engine calls Composio's v3 REST API with `fetch`, at `TIPPI_COMPOSIO_URL` (default `https://backend.composio.dev/api/v3`), so the relay can take its place later. Each install has its own Composio user ID.
   - **Sign-in.** Sign-in uses Composio's managed auth config for the toolkit, which is created on first use. The engine asks Composio for a connect link and opens it in the browser, then polls the account until it is `ACTIVE`.
   - **Declared tools.** When a connector is added, the engine reads its tools and stores them as the permissions it declares (CON-4). Agents get exactly that list, and only when the connector is in their `access.connectors`. Composio toolkits are keyed by slug and MCP servers by `mcp:<id>`.
   - **Tool caps.** These keep the model from being flooded with tools:
@@ -226,4 +228,3 @@
 - **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
 - **Switchover unit:** account, agent or workspace.
 - **Task records:** on hold. Conflicts with the principles doc.
-- **Product name:** pending. Dotkin is shortlisted; see `name-shortlist.md`.

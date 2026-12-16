@@ -1,11 +1,11 @@
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import {
   AddModelSource,
   type AvailableModel,
   type DetectedSource,
   Id,
   type ModelSource,
-} from '@dotkin/protocol';
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
+} from '@tippi/protocol';
 import type { Engine } from '../engine.js';
 import { detectLocalSources } from '../models/discovery.js';
 import { ENGINE } from './engine.token.js';
@@ -24,6 +24,13 @@ export class ModelsController {
   @Post('sources')
   addSource(@Body() body: unknown): Promise<ModelSource> {
     return this.engine.models.addSource(this.engine.tenantId, parseInput(AddModelSource, body));
+  }
+
+  /** Checks a key and lists what it offers, without saving it. */
+  @Post('verify')
+  @HttpCode(200)
+  verify(@Body() body: unknown): Promise<AvailableModel[]> {
+    return this.engine.models.verify(parseInput(AddModelSource, body));
   }
 
   @Delete('sources/:id')

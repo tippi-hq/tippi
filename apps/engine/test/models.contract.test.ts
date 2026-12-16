@@ -1,0 +1,78 @@
+import { createServer, type Server } from 'node:http';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { systemClock } from '../src/clock.js';
+import type { Db } from '../src/db/database.js';
+import { ModelStore, UnknownModelError } from '../src/models/model-store.js';
+import { memoryKeychain } from '../src/secrets/keychain.js';
+import { Vault } from '../src/secrets/vault.js';
+import { DATABASE_KINDS, freshDatabase } from './databases.js';
+
+const TENANT = 'tenant';
+
+describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
+  // A local OpenAI-compatible server stands in for a provider.
+  let server: Server;
+  let baseUrl = '';
+  let db: Db;
+  let models: ModelStore;
+
+  const key = (input: { defaultModelId?: string } = {}) => ({
+    kind: 'openai-compatible' as const,
+    name: 'Local',
+    baseUrl,
+    apiKey: 'sk-test-key',
+    ...input,
+  });
+
+  beforeAll(async () => {
+    server = createServer((_request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ data: [{ id: 'small' }, { id: 'large' }] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/v1`;
+  });
+
+  afterAll(() => {
+    server.close();
+  });
+
+  beforeEach(async () => {
+    db = await freshDatabase(kind);
+    models = new ModelStore(
+      db,
+      new Vault(db, memoryKeychain(), 'install', systemClock),
+      systemClock,
+    );
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it('verifies a key without saving it', async () => {
+    expect(await models.verify(key())).toEqual([
+      { id: 'large', name: 'large' },
+      { id: 'small', name: 'small' },
+    ]);
+    expect(await models.listSources(TENANT)).toEqual([]);
+  });
+
+  it('starts new agents on the chosen model until its source is removed', async () => {
+    await models.addSource(TENANT, key());
+    const chosen = await models.addSource(TENANT, key({ defaultModelId: 'small' }));
+    expect(await models.defaultChain(TENANT)).toEqual([{ sourceId: chosen.id, modelId: 'small' }]);
+
+    await models.removeSource(TENANT, chosen.id);
+    const [first] = await models.listSources(TENANT);
+    expect(await models.defaultChain(TENANT)).toEqual([{ sourceId: first?.id, modelId: 'large' }]);
+  });
+
+  it('refuses a default model the source does not offer', async () => {
+    await expect(models.addSource(TENANT, key({ defaultModelId: 'huge' }))).rejects.toThrow(
+      UnknownModelError,
+    );
+    expect(await models.listSources(TENANT)).toEqual([]);
+  });
+});

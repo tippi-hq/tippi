@@ -19,7 +19,7 @@ describe('local engine access rules', () => {
     expect(decide(facts({ authorization: `Bearer ${token}` }), token, 4100)).toEqual({
       kind: 'allow',
     });
-    expect(decide(facts({ cookie: `a=b; dotkin_session=${token}` }), token, 4100)).toEqual({
+    expect(decide(facts({ cookie: `a=b; tippi_session=${token}` }), token, 4100)).toEqual({
       kind: 'allow',
     });
     expect(decide(facts({ authorization: 'Bearer wrong' }), token, 4100)).toMatchObject({

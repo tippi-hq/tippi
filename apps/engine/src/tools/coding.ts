@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { SubscriptionSourceKind } from '@dotkin/protocol';
+import { SubscriptionSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
@@ -80,11 +80,16 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
           modelId: 'default',
           cwd,
           prompt: [
-            'You are working for Dotkin, inside a sandboxed workspace mounted at /workspace.',
-            `Use only the ${GRANT_SERVER_NAME} tools: run_command runs shell commands in the sandbox, and the file tools read and write workspace files (paths relative to /workspace).`,
-            '',
-            job,
-          ].join('\n'),
+            {
+              type: 'text',
+              text: [
+                'You are working for tippi, inside a sandboxed workspace mounted at /workspace.',
+                `Use only the ${GRANT_SERVER_NAME} tools: run_command runs shell commands in the sandbox, and the file tools read and write workspace files (paths relative to /workspace).`,
+                '',
+                job,
+              ].join('\n'),
+            },
+          ],
           mcpServers: [grant.server],
           signal: context.signal,
           onText: () => undefined,

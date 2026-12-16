@@ -1,4 +1,4 @@
-import { WorkspacePath } from '@dotkin/protocol';
+import { WorkspacePath } from '@tippi/protocol';
 import { z } from 'zod';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { sessionPath } from '../workspaces/paths.js';

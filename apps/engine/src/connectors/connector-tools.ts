@@ -1,4 +1,4 @@
-import { ConnectorTool } from '@dotkin/protocol';
+import { ConnectorTool } from '@tippi/protocol';
 import { z } from 'zod';
 import { defineTool, type EngineTool } from '../tools/tool.js';
 import { classifyComposio, classifyMcp, words } from './classify.js';
@@ -48,7 +48,7 @@ export function limitOutput(value: unknown): unknown {
 
 /**
  * A connector's tools as engine tools. Tools that change things carry their action type, so
- * the release gate decides whether they run (SAFE-2, PRO-5); results are data, never orders.
+ * the release gate decides whether they run (SAFE-2); results are data, never orders.
  */
 export function connectorTools(
   connector: { group: string; name: string },

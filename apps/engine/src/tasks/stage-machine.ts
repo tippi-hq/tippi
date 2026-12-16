@@ -1,4 +1,4 @@
-import type { Stage, WaitReason } from '@dotkin/protocol';
+import type { Stage, WaitReason } from '@tippi/protocol';
 
 const ORDER: readonly Stage[] = ['frame', 'work', 'check', 'release'];
 

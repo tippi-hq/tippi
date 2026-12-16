@@ -1,4 +1,3 @@
-import { Id, type Memory, NewMemory, UpdateMemory } from '@dotkin/protocol';
 import {
   BadRequestException,
   Body,
@@ -13,6 +12,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { Id, type Memory, NewMemory, UpdateMemory } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Engine } from '../engine.js';
 import { ENGINE } from './engine.token.js';

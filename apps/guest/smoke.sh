@@ -3,8 +3,8 @@
 # `docker exec`, the same way the engine reaches a sandbox.
 set -euo pipefail
 
-image="${IMAGE:-dotkin-base:smoke}"
-container="dotkin-smoke-$$"
+image="${IMAGE:-tippi-base:smoke}"
+container="tippi-smoke-$$"
 guest_dir="$(cd "$(dirname "$0")" && pwd)"
 
 docker build --tag "$image" "$guest_dir"
@@ -30,7 +30,7 @@ expect 'runs as agent (uid 1000) in /workspace' '. == "1000 /workspace"' \
   "\"$(in_sandbox sh -c 'echo "$(id -u) $(pwd)"')\""
 in_sandbox sudo --non-interactive apt-get --version >/dev/null && echo 'ok   passwordless sudo apt-get'
 
-browser() { in_sandbox dotkin-browser "$1"; }
+browser() { in_sandbox tippi-browser "$1"; }
 
 expect 'goto' '.ok and .url == "data:text/html,<h1>hi</h1>"' \
   "$(browser '{"action":"goto","url":"data:text/html,<h1>hi</h1>"}')"
@@ -41,8 +41,8 @@ expect 'screenshot is a JPEG' '.ok and (.screenshot | startswith("/9j/") and len
 expect 'viewport is 1280x800' '.ok and .title == "1280x800"' \
   "$(browser '{"action":"goto","url":"data:text/html,<script>document.title=innerWidth+\"x\"+innerHeight</script>"}')"
 browser '{"action":"goto","url":"data:text/html,<form onsubmit=\"document.title=q.value;return false\"><input id=q></form><button id=go onclick=\"document.body.append(this.id)\">Go</button>"}' >/dev/null
-expect 'type and submit' '.ok and .title == "dotkin"' \
-  "$(browser '{"action":"type","selector":"#q","text":"dotkin","submit":true}')"
+expect 'type and submit' '.ok and .title == "tippi"' \
+  "$(browser '{"action":"type","selector":"#q","text":"tippi","submit":true}')"
 expect 'click by text' '.ok' "$(browser '{"action":"click","text":"Go"}')"
 expect 'click took effect' '.text | endswith("go")' "$(browser '{"action":"text"}')"
 expect 'invalid command is a handled error' '.ok == false and (.error | length > 0)' \

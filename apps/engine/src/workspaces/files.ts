@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { type ArtifactVersion, type WorkspaceEntry, WorkspacePath } from '@dotkin/protocol';
+import { type ArtifactVersion, type WorkspaceEntry, WorkspacePath } from '@tippi/protocol';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
@@ -25,7 +25,7 @@ export class WorkspaceFileMissingError extends Error {
 
 const ARTIFACTS = 'artifacts/';
 /** Engine bookkeeping inside the workspace: environment spec, artifact versions, logs. */
-const INTERNAL = '.dotkin';
+const INTERNAL = '.tippi';
 const VERSIONS = `${INTERNAL}/versions`;
 
 /**
@@ -88,15 +88,6 @@ export class WorkspaceFiles {
   async read(workspaceId: string, path: string): Promise<Buffer> {
     try {
       return await readFile(this.resolve(workspaceId, path));
-    } catch (error) {
-      if (isMissing(error)) throw new WorkspaceFileMissingError(path);
-      throw error;
-    }
-  }
-
-  async size(workspaceId: string, path: string): Promise<number> {
-    try {
-      return (await stat(this.resolve(workspaceId, path))).size;
     } catch (error) {
       if (isMissing(error)) throw new WorkspaceFileMissingError(path);
       throw error;

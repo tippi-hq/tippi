@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Message, ServerEvent } from '@dotkin/protocol';
+import type { Message, ServerEvent } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -135,15 +135,15 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   };
 
   it('hires from a role into a greeting', async () => {
-    const { agent, session } = await agents.hire(TENANT, { roleId: 'writer' });
-    expect(agent.roleId).toBe('writer');
+    const { agent, session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    expect(agent.roleId).toBe('content-writer');
     const messages = await chat.listMessages(TENANT, session.id);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.author).toBe('agent');
   });
 
   it('streams a reply, records usage, and keeps the conversation as context', async () => {
-    const { agent, session } = await agents.hire(TENANT, { roleId: 'writer' });
+    const { agent, session } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const first = await service.send(TENANT, session.id, {
       content: 'Draft a tagline',
       attachments: [],
@@ -166,7 +166,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   });
 
   it('names a new chat after its first message', async () => {
-    const { agent } = await agents.hire(TENANT, { roleId: 'writer' });
+    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const session = await transaction(harness.db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
@@ -189,7 +189,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   });
 
   it('stops a reply mid-stream, then retries it in place', async () => {
-    const { session } = await agents.hire(TENANT, { roleId: 'writer' });
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
     mock.state.hang = true;
     const sent = await service.send(TENANT, session.id, {
       content: 'Write a novel',
@@ -207,7 +207,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
 
   it('answers with what to fix when none of its models is set up', async () => {
     const { session } = await agents.hire(TENANT, {
-      roleId: 'writer',
+      roleId: 'content-writer',
       models: [{ sourceId: REMOVED_SOURCE, modelId: 'gone' }],
     });
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
@@ -218,7 +218,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
 
   it('moves to the next model in its chain when one fails', async () => {
     const { agent, session } = await agents.hire(TENANT, {
-      roleId: 'writer',
+      roleId: 'content-writer',
       models: [{ sourceId: TEST_MODEL.sourceId, modelId: BROKEN }, TEST_MODEL],
     });
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });

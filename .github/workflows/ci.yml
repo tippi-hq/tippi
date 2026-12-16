@@ -12,14 +12,14 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg18
         env:
-          POSTGRES_PASSWORD: dotkin
+          POSTGRES_PASSWORD: tippi
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 2s
           --health-retries 20
     env:
-      DOTKIN_TEST_POSTGRES_URL: postgres://postgres:dotkin@127.0.0.1:5432/postgres
+      TIPPI_TEST_POSTGRES_URL: postgres://postgres:tippi@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -32,7 +32,7 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm --filter @dotkin/engine check:boot
+      - run: pnpm --filter @tippi/engine check:boot
 
   macos-shell:
     runs-on: macos-26

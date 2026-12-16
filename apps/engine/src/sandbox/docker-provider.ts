@@ -9,7 +9,7 @@ import {
 } from './provider.js';
 
 const run = promisify(execFile);
-const name = (id: string) => `dotkin-${id.toLowerCase()}`;
+const name = (id: string) => `tippi-${id.toLowerCase()}`;
 
 /** Docker, for development and Linux hosts. The container keeps its root filesystem. */
 export class DockerProvider implements SandboxProvider {

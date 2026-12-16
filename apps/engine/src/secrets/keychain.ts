@@ -7,7 +7,7 @@ export interface Keychain {
   set(account: string, value: string): Promise<void>;
 }
 
-const SERVICE = 'Dotkin';
+const SERVICE = 'tippi';
 const SECURITY = '/usr/bin/security';
 const ITEM_NOT_FOUND = 44;
 

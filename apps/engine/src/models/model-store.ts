@@ -5,13 +5,14 @@ import {
   type ModelSource,
   ModelSourceKind,
   SOURCE_NAMES,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
+import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
-import type { ModelSourceRow } from '../db/schema.js';
+import type { Database, ModelSourceRow } from '../db/schema.js';
 import { transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { Vault } from '../secrets/vault.js';
@@ -38,7 +39,24 @@ export class MissingSourceError extends Error {
   }
 }
 
+/** The default model asked for is not one the source offers. */
+export class UnknownModelError extends Error {
+  constructor(modelId: string) {
+    super(`The source does not offer ${modelId}`);
+    this.name = 'UnknownModelError';
+  }
+}
+
 const Chain = z.array(ModelChoice);
+const DEFAULT_MODEL_SETTING = 'default-model';
+
+/** The key and address a source would connect with. */
+function connectionOf(input: AddModelSource) {
+  const apiKey = 'apiKey' in input ? input.apiKey : undefined;
+  const baseUrl =
+    'baseUrl' in input && input.baseUrl ? input.baseUrl : (DEFAULT_BASE_URLS[input.kind] ?? null);
+  return { apiKey, baseUrl };
+}
 
 function sourceFromRow(row: ModelSourceRow): ModelSource {
   return {
@@ -71,10 +89,12 @@ export class ModelStore {
 
   /** Add a source after checking it works: the key is accepted, the server answers. */
   async addSource(tenantId: string, input: AddModelSource): Promise<ModelSource> {
-    const apiKey = 'apiKey' in input ? input.apiKey : undefined;
-    const baseUrl =
-      'baseUrl' in input && input.baseUrl ? input.baseUrl : (DEFAULT_BASE_URLS[input.kind] ?? null);
-    await listModels(input.kind, baseUrl, apiKey);
+    const { apiKey, baseUrl } = connectionOf(input);
+    const offered = await listModels(input.kind, baseUrl, apiKey);
+    const defaultModelId = 'apiKey' in input ? input.defaultModelId : undefined;
+    if (defaultModelId && !offered.some((model) => model.id === defaultModelId)) {
+      throw new UnknownModelError(defaultModelId);
+    }
     const now = this.clock.now();
     const id = newId();
     const name = 'name' in input ? input.name : SOURCE_NAMES[input.kind];
@@ -93,6 +113,16 @@ export class ModelStore {
           updated_at: now,
         })
         .execute();
+      if (defaultModelId) {
+        const value = JSON.stringify({ sourceId: id, modelId: defaultModelId });
+        await tx.db
+          .insertInto('settings')
+          .values({ tenant_id: tenantId, key: DEFAULT_MODEL_SETTING, value, updated_at: now })
+          .onConflict((conflict) =>
+            conflict.columns(['tenant_id', 'key']).doUpdateSet({ value, updated_at: now }),
+          )
+          .execute();
+      }
     });
     return {
       id,
@@ -102,6 +132,12 @@ export class ModelStore {
       hasSecret: apiKey !== undefined,
       createdAt: now,
     };
+  }
+
+  /** The models a source would offer, checked without saving it (MOD-1). */
+  async verify(input: AddModelSource): Promise<AvailableModel[]> {
+    const { apiKey, baseUrl } = connectionOf(input);
+    return listModels(input.kind, baseUrl, apiKey);
   }
 
   async removeSource(tenantId: string, id: string): Promise<void> {
@@ -115,6 +151,13 @@ export class ModelStore {
       if (!row) return;
       if (row.secret_id) await this.vault.delete(tx, tenantId, row.secret_id);
       await tx.db.deleteFrom('model_sources').where('id', '=', id).execute();
+      if ((await this.#defaultModel(tx.db, tenantId))?.sourceId === id) {
+        await tx.db
+          .deleteFrom('settings')
+          .where('tenant_id', '=', tenantId)
+          .where('key', '=', DEFAULT_MODEL_SETTING)
+          .execute();
+      }
       // Agents move on to their backups; one left with none asks the user for a model.
       const agents = await tx.db
         .selectFrom('agents')
@@ -139,8 +182,10 @@ export class ModelStore {
     return listModels(connection.kind, connection.baseUrl, connection.apiKey);
   }
 
-  /** For a hire that names no models: the first model of the first source. */
+  /** For a hire that names no models: the default model, else the first model of the first source. */
   async defaultChain(tenantId: string): Promise<ModelChoice[]> {
+    const chosen = await this.#defaultModel(this.db.kysely, tenantId);
+    if (chosen) return [chosen];
     const [first] = await this.listSources(tenantId);
     if (!first) return [];
     const [model] = await this.models(tenantId, first.id);
@@ -167,6 +212,16 @@ export class ModelStore {
       kind: connection.kind,
       model: await languageModel(connection, choice.modelId),
     };
+  }
+
+  async #defaultModel(db: Kysely<Database>, tenantId: string): Promise<ModelChoice | undefined> {
+    const row = await db
+      .selectFrom('settings')
+      .select('value')
+      .where('tenant_id', '=', tenantId)
+      .where('key', '=', DEFAULT_MODEL_SETTING)
+      .executeTakeFirst();
+    return row && parseJson(ModelChoice, row.value, 'settings.default-model');
   }
 
   async #connection(tenantId: string, sourceId: string): Promise<SourceConnection> {

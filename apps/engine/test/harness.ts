@@ -4,7 +4,7 @@ import { EngineEvents } from '../src/events.js';
 import { Queue } from '../src/queue/queue.js';
 import { createWake, type Wake } from '../src/queue/wake.js';
 import { LaneWorker } from '../src/queue/worker.js';
-import { type HandlerRegistry, TaskRunner, type WaitCheck } from '../src/tasks/runner.js';
+import { type HandlerRegistry, TaskRunner, type TaskRunnerDeps } from '../src/tasks/runner.js';
 import { TaskStore } from '../src/tasks/task-store.js';
 
 export interface Harness {
@@ -22,7 +22,7 @@ export interface Harness {
 export async function createHarness(
   db: Db,
   handlers: HandlerRegistry,
-  waitChecks: Partial<Record<'approval' | 'user', WaitCheck>> = {},
+  waitChecks: TaskRunnerDeps['waitChecks'] = {},
 ): Promise<Harness> {
   const wake = await createWake(db);
   const queue = new Queue(db, systemClock, wake);

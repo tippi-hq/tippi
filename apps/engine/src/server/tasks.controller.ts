@@ -1,4 +1,3 @@
-import { Id, type JournalEntry, type Task, TaskState } from '@dotkin/protocol';
 import {
   Controller,
   Get,
@@ -9,6 +8,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { Id, type JournalEntry, type Task, TaskState } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Engine } from '../engine.js';
 import { readJournal } from '../tasks/journal.js';

@@ -1,7 +1,12 @@
 import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
-import type { McpServer, RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
-import type { ToolActivity } from '@dotkin/protocol';
+import type {
+  ContentBlock,
+  McpServer,
+  RequestPermissionRequest,
+  SessionUpdate,
+} from '@agentclientprotocol/sdk';
+import type { ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
 import { type CliAgentKind, launchSpec } from './cli-agents.js';
 import { GRANT_SERVER_NAME } from './tool-grants.js';
@@ -11,7 +16,8 @@ export interface AcpRunOptions {
   modelId: string;
   /** Host folder the agent works in. */
   cwd: string;
-  prompt: string;
+  /** Images are sent only to agents that take them. */
+  prompt: ContentBlock[];
   mcpServers: McpServer[];
   signal: AbortSignal;
   onText(delta: string): void;
@@ -72,20 +78,20 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
   );
   let text = '';
   const activities = new Map<string, ToolActivity>();
-  const app = client({ name: 'dotkin' }).onRequest('session/request_permission', ({ params }) => ({
+  const app = client({ name: 'tippi' }).onRequest('session/request_permission', ({ params }) => ({
     outcome: permissionFor(params),
   }));
   try {
     return await Promise.race([
       exited,
       app.connectWith(stream, async (agent) => {
-        await agent.request('initialize', {
+        const { agentCapabilities } = await agent.request('initialize', {
           protocolVersion: PROTOCOL_VERSION,
           clientCapabilities: {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
           },
-          clientInfo: { name: 'dotkin', version: '1' },
+          clientInfo: { name: 'tippi', version: '1' },
         });
         const session = await agent
           .buildSession({ cwd: options.cwd, mcpServers: options.mcpServers })
@@ -96,7 +102,9 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
         };
         options.signal.addEventListener('abort', cancel, { once: true });
         try {
-          void session.prompt(options.prompt).catch(() => undefined);
+          const takesImages = agentCapabilities?.promptCapabilities?.image === true;
+          const prompt = options.prompt.filter((block) => takesImages || block.type !== 'image');
+          void session.prompt(prompt).catch(() => undefined);
           for (;;) {
             const message = await session.nextUpdate();
             if (message.kind === 'stop') {

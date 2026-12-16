@@ -2,9 +2,9 @@ import { chmod, copyFile, mkdtemp } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import type { ToolActivity } from '@dotkin/protocol';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { ToolActivity } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
@@ -15,7 +15,7 @@ describe('Claude Code over ACP', () => {
   let originalPath: string | undefined;
 
   beforeAll(async () => {
-    const bin = await mkdtemp(join(tmpdir(), 'dotkin-bin-'));
+    const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
     await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
     await chmod(join(bin, 'claude'), 0o755);
     originalPath = process.env.PATH;
@@ -33,13 +33,16 @@ describe('Claude Code over ACP', () => {
       kind: 'claude-code',
       modelId: 'haiku',
       cwd: tmpdir(),
-      prompt: 'Say hello',
+      prompt: [
+        { type: 'text', text: 'Say hello' },
+        { type: 'image', data: 'iVBORw0K', mimeType: 'image/png' },
+      ],
       mcpServers: [],
       signal: new AbortController().signal,
       onText: (delta) => deltas.push(delta),
       onActivity: (activity) => activities.push(activity),
     });
-    expect(result.text).toBe('Hello from Claude (9)');
+    expect(result.text).toBe('Hello from Claude (text: 9, images: 1)');
     expect(deltas.join('')).toBe(result.text);
     expect(result.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
     expect(activities.map((activity) => [activity.label, activity.state])).toEqual([

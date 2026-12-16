@@ -1,4 +1,4 @@
-import { type Agent, type Message, type SendMessage, type ToolActivity } from '@dotkin/protocol';
+import { type Agent, type Message, type SendMessage, type ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';

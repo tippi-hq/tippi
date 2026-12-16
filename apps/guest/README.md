@@ -9,7 +9,7 @@ Every workspace gets one Linux sandbox (WS-1, WS-3). Every sandbox provider boot
 - Python 3 and uv
 - git, curl, ca-certificates, build-essential, ripgrep, jq, unzip
 - Chromium from Debian, which gets security updates on every rebuild. Fonts: Liberation, Noto CJK, Noto Color Emoji
-- `dotkin-browser`, the browser helper described below
+- `tippi-browser`, the browser helper described below
 
 Processes run as `agent` (uid 1000). `agent` has passwordless `sudo` for `apt-get` and `apt` only. That states intent: it is not a security boundary, the sandbox is. Nothing in the image holds a secret (WS-9).
 
@@ -22,15 +22,15 @@ Paths are fixed so that a workspace can move between machines (see "Local ↔ cl
 | Path | Holds |
 | --- | --- |
 | `/workspace` | The workspace folder, mounted by the provider. The working directory |
-| `/opt/dotkin/bin` | Dotkin's helpers. On `PATH` |
-| `/home/agent/.cache/dotkin/browser` | The browser profile |
+| `/opt/tippi/bin` | tippi's helpers. On `PATH` |
+| `/home/agent/.cache/tippi/browser` | The browser profile |
 
 The browser profile sits outside `/workspace` on purpose. Cookies and site logins never show up in the user's file browser, and they are not copied when the workspace moves. Deleting the profile only signs the agent out of sites.
 
 ## Build and test locally
 
 ```sh
-docker build -t dotkin-base:dev apps/guest
+docker build -t tippi-base:dev apps/guest
 apps/guest/smoke.sh
 ```
 
@@ -38,14 +38,14 @@ apps/guest/smoke.sh
 
 ## Publishing
 
-`.github/workflows/base-image.yml` builds `linux/amd64` and `linux/arm64` and pushes `ghcr.io/<owner>/dotkin-base:<version>` and `:sha-<commit>`. It runs when a `base-v<version>` tag is pushed, for example `base-v1.0.0`, or when it is started by hand with a version. Published versions are kept forever, so the workflow refuses to push a version that already exists.
+`.github/workflows/base-image.yml` builds `linux/amd64` and `linux/arm64` and pushes `ghcr.io/<owner>/tippi-base:<version>` and `:sha-<commit>`. It runs when a `base-v<version>` tag is pushed, for example `base-v1.0.0`, or when it is started by hand with a version. Published versions are kept forever, so the workflow refuses to push a version that already exists.
 
-## `dotkin-browser`
+## `tippi-browser`
 
-`dotkin-browser` drives one persistent headless Chromium with `playwright-core`. Each call takes one JSON command as its only argument:
+`tippi-browser` drives one persistent headless Chromium with `playwright-core`. Each call takes one JSON command as its only argument:
 
 ```sh
-dotkin-browser '{"action":"goto","url":"https://example.com"}'
+tippi-browser '{"action":"goto","url":"https://example.com"}'
 ```
 
 | Command | Does |

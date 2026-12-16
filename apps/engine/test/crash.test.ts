@@ -21,7 +21,7 @@ const lines = (file: string) =>
 
 describe('crash recovery (TASK-11, J11)', () => {
   it('resumes from the last committed step after a hard kill, repeating nothing', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dotkin-crash-'));
+    const dir = mkdtempSync(join(tmpdir(), 'tippi-crash-'));
     expect(runEngine(dir, 'after-steps', 'yes').signal).toBe('SIGKILL');
     const restarted = runEngine(dir, 'after-steps', 'yes');
     expect(JSON.parse(restarted.output)).toMatchObject({ state: 'done' });
@@ -30,7 +30,7 @@ describe('crash recovery (TASK-11, J11)', () => {
   });
 
   it('checks an effect whose outcome is unknown instead of repeating it', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dotkin-crash-'));
+    const dir = mkdtempSync(join(tmpdir(), 'tippi-crash-'));
     expect(runEngine(dir, 'mid-effect', 'yes').signal).toBe('SIGKILL');
     const restarted = runEngine(dir, 'mid-effect', 'yes');
     expect(JSON.parse(restarted.output)).toMatchObject({ state: 'done' });
@@ -38,7 +38,7 @@ describe('crash recovery (TASK-11, J11)', () => {
   });
 
   it('escalates an unknown effect it cannot check', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dotkin-crash-'));
+    const dir = mkdtempSync(join(tmpdir(), 'tippi-crash-'));
     expect(runEngine(dir, 'mid-effect', 'no').signal).toBe('SIGKILL');
     const restarted = runEngine(dir, 'mid-effect', 'no');
     expect(JSON.parse(restarted.output)).toMatchObject({

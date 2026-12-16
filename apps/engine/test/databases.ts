@@ -12,7 +12,7 @@ export type DatabaseKind = (typeof DATABASE_KINDS)[number];
 /** A fresh, empty, migrated database of the given kind. */
 export async function freshDatabase(kind: DatabaseKind): Promise<Db> {
   if (kind === 'sqlite') {
-    const dir = mkdtempSync(join(tmpdir(), 'dotkin-test-'));
+    const dir = mkdtempSync(join(tmpdir(), 'tippi-test-'));
     return openDatabase({ kind: 'sqlite', path: join(dir, 'engine.db') });
   }
   const adminUrl = inject('postgresUrl');

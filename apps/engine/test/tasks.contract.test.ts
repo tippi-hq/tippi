@@ -1,4 +1,4 @@
-import type { Stage } from '@dotkin/protocol';
+import type { Stage } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { transaction } from '../src/db/transaction.js';
@@ -144,30 +144,11 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
         return { kind: 'advance', note: 'child done' };
       },
     });
-    const parent = await create({ kind: 'parent', budget: { tokens: 1000 } });
+    const parent = await create({ kind: 'parent' });
     expect((await settled(parent.id)).state).toBe('done');
     const [child] = await harness.tasks.children('tenant', parent.id);
     expect(child?.scope).toEqual({ tools: ['search'], connectors: [] });
     expect(child?.rootId).toBe(parent.id);
-    expect(child?.budget.tokens).toBe(1000);
-  });
-
-  it('stops between stages when the budget runs out', async () => {
-    handlers.set('hungry', {
-      ...simple,
-      work: async (context) => {
-        context.addUsage({ inputTokens: 80, outputTokens: 40 });
-        return { kind: 'advance', note: 'spent' };
-      },
-    });
-    const task = await create({ kind: 'hungry', budget: { tokens: 100 } });
-    const waiting = await settled(task.id, ['waiting']);
-    expect(waiting.stage).toBe('check');
-    expect(waiting.usage.inputTokens).toBe(80);
-    expect(waiting.waitingFor).toEqual({
-      kind: 'user',
-      question: 'Budget reached (tokens). Raise it, or stop?',
-    });
   });
 
   it('performs an effect at most once across reruns of a stage', async () => {

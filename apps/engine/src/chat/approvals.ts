@@ -1,4 +1,4 @@
-import { Approval, type DecideApproval } from '@dotkin/protocol';
+import { Approval, type DecideApproval } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -7,7 +7,15 @@ import type { ApprovalRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import type { WaitCheck } from '../tasks/runner.js';
 import type { TaskStore } from '../tasks/task-store.js';
+
+/** A task waiting for an approval carries on once the user has decided either way. */
+export function approvalDecided(approvals: Approvals): WaitCheck {
+  return async (tx, task, reason) =>
+    reason.kind === 'approval' &&
+    (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending';
+}
 
 export class ApprovalError extends Error {
   constructor(

@@ -1,4 +1,4 @@
-import type { MemoryKind } from '@dotkin/protocol';
+import type { MemoryKind } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { systemClock } from '../src/clock.js';
 import type { Db } from '../src/db/database.js';

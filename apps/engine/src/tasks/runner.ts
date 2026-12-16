@@ -4,7 +4,7 @@ import {
   type Stage,
   type Usage,
   type WaitReason,
-} from '@dotkin/protocol';
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -13,7 +13,7 @@ import type { EngineEvents } from '../events.js';
 import type { Job } from '../queue/job.js';
 import type { JobContext } from '../queue/worker.js';
 import { appendEntry, readJournal } from './journal.js';
-import { addUsage, exceededLimit } from './limits.js';
+import { addUsage } from './limits.js';
 import { createStageContext, EscalationError, type StageContext } from './stage-context.js';
 import { type StageOutcome, stageAfterWake, transition } from './stage-machine.js';
 import { isFinal, type StoredTask, type TaskStore, toTaskDto } from './task-store.js';
@@ -230,26 +230,12 @@ export class TaskRunner {
 
     let updated: StoredTask;
     if (t.kind === 'continue') {
-      const exceeded = exceededLimit(task.budget, totalUsage);
-      if (exceeded) {
-        updated = await tasks.update(tx, task, {
-          stage: t.stage,
-          state: 'waiting',
-          usage: totalUsage,
-          bounces: next.bounces,
-          waitingFor: {
-            kind: 'user',
-            question: `Budget reached (${exceeded}). Raise it, or stop?`,
-          },
-        });
-      } else {
-        updated = await tasks.update(tx, task, {
-          stage: t.stage,
-          usage: totalUsage,
-          bounces: next.bounces,
-        });
-        await tasks.enqueueRun(tx, updated, clock.now());
-      }
+      updated = await tasks.update(tx, task, {
+        stage: t.stage,
+        usage: totalUsage,
+        bounces: next.bounces,
+      });
+      await tasks.enqueueRun(tx, updated, clock.now());
     } else if (t.kind === 'wait' || t.kind === 'escalate') {
       const reason: WaitReason =
         t.kind === 'wait' ? t.reason : { kind: 'user', question: t.question };
@@ -319,12 +305,6 @@ export class TaskRunner {
 
   async #journal(tx: Tx, task: StoredTask, stage: Stage, kind: string, data: unknown) {
     await appendEntry(tx, task.tenantId, task.id, { kind, stage, data }, this.deps.clock.now());
-    tx.afterCommit(() =>
-      this.deps.events.emit({
-        tenantId: task.tenantId,
-        event: { type: 'journal', taskId: task.id },
-      }),
-    );
   }
 
   #publish(tx: Tx, task: StoredTask): void {

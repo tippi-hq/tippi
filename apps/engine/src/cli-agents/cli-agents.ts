@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type { AvailableModel, DetectedSource } from '@dotkin/protocol';
+import type { AvailableModel, DetectedSource } from '@tippi/protocol';
 
 export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity';
 
@@ -71,7 +71,7 @@ export async function launchSpec(kind: CliAgentKind, modelId: string): Promise<C
       return {
         command: process.execPath,
         args: ['--disable-warning=ExperimentalWarning', adapter],
-        env: { DOTKIN_CLAUDE_PATH: claude, DOTKIN_CLAUDE_MODEL: model },
+        env: { TIPPI_CLAUDE_PATH: claude, TIPPI_CLAUDE_MODEL: model },
       };
     }
     case 'codex': {

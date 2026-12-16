@@ -12,7 +12,7 @@ describe('vault', () => {
   it('stores secrets encrypted and reads them back with the keychain key', async () => {
     const db = await openDatabase({
       kind: 'sqlite',
-      path: join(mkdtempSync(join(tmpdir(), 'dotkin-vault-')), 'e.db'),
+      path: join(mkdtempSync(join(tmpdir(), 'tippi-vault-')), 'e.db'),
     });
     const keychain = memoryKeychain();
     const vault = new Vault(db, keychain, 'install', systemClock);

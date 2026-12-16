@@ -1,5 +1,5 @@
 {
-  "name": "@dotkin/sdk",
+  "name": "@tippi/sdk",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -16,7 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@dotkin/protocol": "workspace:*",
+    "@tippi/protocol": "workspace:*",
     "zod": "4.6.7"
   }
 }

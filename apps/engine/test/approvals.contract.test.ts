@@ -1,13 +1,13 @@
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Approval, Message, ServerEvent, Session } from '@dotkin/protocol';
+import type { Approval, Message, ServerEvent, Session } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
-import { Approvals } from '../src/chat/approvals.js';
+import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
@@ -98,11 +98,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     harness = await createHarness(
       await freshDatabase(kind),
       (taskKind) => (taskKind === CHAT_TASK ? handlers : undefined),
-      {
-        approval: async (tx, task, reason) =>
-          reason.kind === 'approval' &&
-          (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
-      },
+      { approval: approvalDecided(approvals) },
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
     agents = new AgentStore(
@@ -140,7 +136,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   });
 
   const ask = async () => {
-    const { session } = await agents.hire(TENANT, { roleId: 'writer' });
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const { reply } = await service.send(TENANT, session.id, {
       content: 'Tell Sam hello',
       attachments: [],

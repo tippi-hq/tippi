@@ -5,7 +5,7 @@ import type { Db } from '../db/database.js';
 import type { Tx } from '../db/transaction.js';
 import type { Lane } from './job.js';
 
-const CHANNEL = 'dotkin_jobs';
+const CHANNEL = 'tippi_jobs';
 
 /** Wakes idle workers when a lane gets new work. Polling is the fallback, never the only path. */
 export interface Wake {

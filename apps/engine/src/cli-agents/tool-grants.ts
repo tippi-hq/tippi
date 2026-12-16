@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { type ToolOutput, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 
-/** The MCP server name CLI agents see; their tool names become `mcp__dotkin__<tool>`. */
-export const GRANT_SERVER_NAME = 'dotkin';
+/** The MCP server name CLI agents see; their tool names become `mcp__tippi__<tool>`. */
+export const GRANT_SERVER_NAME = 'tippi';
 export const MCP_PATH = '/mcp';
 
 export interface ToolCallReport {

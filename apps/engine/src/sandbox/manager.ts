@@ -1,4 +1,4 @@
-import type { EnvironmentSpec, SandboxStatus } from '@dotkin/protocol';
+import type { EnvironmentSpec, SandboxStatus } from '@tippi/protocol';
 import type { Clock } from '../clock.js';
 import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
@@ -34,7 +34,7 @@ export interface RunResult {
 const OUTPUT_TAIL = 16_000;
 /** Quiet runs return machine output (screenshots), so they keep far more. */
 const QUIET_OUTPUT_LIMIT = 8_000_000;
-const ENV_ROOT = `${SANDBOX_ROOT}/.dotkin/env`;
+const ENV_ROOT = `${SANDBOX_ROOT}/.tippi/env`;
 /** Install folders live in the workspace, so they move with it (WS-5). */
 const SANDBOX_PATH = [
   `${ENV_ROOT}/npm/bin`,
@@ -166,7 +166,7 @@ export class SandboxManager {
     const provider = await this.#getProvider();
     if (!provider) {
       throw new SandboxError(
-        'No sandbox is available on this machine. On a Mac, use the Dotkin app; elsewhere, install Docker.',
+        'No sandbox is available on this machine. On a Mac, use the tippi app; elsewhere, install Docker.',
       );
     }
     let starting = this.#starting.get(workspaceId);
@@ -248,7 +248,7 @@ export class SandboxManager {
  */
 const START_SERVICE = [
   'set -e',
-  'dir=/workspace/.dotkin/services',
+  'dir=/workspace/.tippi/services',
   'mkdir -p "$dir"',
   'pid="$dir/$1.pid"',
   'if [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then exit 0; fi',

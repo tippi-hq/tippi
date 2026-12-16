@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 
-export const SESSION_COOKIE = 'dotkin_session';
+export const SESSION_COOKIE = 'tippi_session';
 
 export interface RequestFacts {
   method: string;

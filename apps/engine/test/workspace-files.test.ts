@@ -17,13 +17,13 @@ describe.each(DATABASE_KINDS)('workspace files (%s)', (kind) => {
 
   beforeAll(async () => {
     db = await freshDatabase(kind);
-    files = new WorkspaceFiles(db, systemClock, mkdtempSync(join(tmpdir(), 'dotkin-files-')));
+    files = new WorkspaceFiles(db, systemClock, mkdtempSync(join(tmpdir(), 'tippi-files-')));
   });
 
   afterAll(() => db.close());
 
   it('never resolves a path outside the workspace or into engine bookkeeping', () => {
-    for (const path of ['../x', '/etc/passwd', 'a/../../x', '.dotkin/versions/x', './a']) {
+    for (const path of ['../x', '/etc/passwd', 'a/../../x', '.tippi/versions/x', './a']) {
       expect(() => files.resolve('W1', path)).toThrow(WorkspacePathError);
     }
     expect(files.resolve('W1', 'shared/notes.md')).toMatch(/W1\/shared\/notes\.md$/);
@@ -55,8 +55,8 @@ describe('file routes', () => {
   let app: Awaited<ReturnType<typeof createServer>>;
 
   beforeAll(async () => {
-    const home = mkdtempSync(join(tmpdir(), 'dotkin-files-api-'));
-    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }), { keychain: memoryKeychain() });
+    const home = mkdtempSync(join(tmpdir(), 'tippi-files-api-'));
+    engine = await Engine.open(loadConfig({ TIPPI_HOME: home }), { keychain: memoryKeychain() });
     app = await createServer(engine, PORT);
     await app.listen(PORT, '127.0.0.1');
   });
@@ -72,7 +72,7 @@ describe('file routes', () => {
       method: 'POST',
       url: '/v1/agents',
       headers,
-      payload: { roleId: 'writer' },
+      payload: { roleId: 'content-writer' },
     });
     const { agent, session } = hired.json();
     const upload = await app.inject({

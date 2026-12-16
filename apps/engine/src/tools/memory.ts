@@ -1,4 +1,4 @@
-import { MemoryKind } from '@dotkin/protocol';
+import { MemoryKind } from '@tippi/protocol';
 import { z } from 'zod';
 import type { MemoryStore } from '../memory/memory-store.js';
 import { defineTool, type EngineTool, type ToolContext } from './tool.js';

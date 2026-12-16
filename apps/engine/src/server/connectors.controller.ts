@@ -1,14 +1,4 @@
 import {
-  AddMcpServer,
-  type ComposioSetup,
-  type Connector,
-  type ConnectStarted,
-  ConnectToolkit,
-  Id,
-  SetComposioKey,
-  type Toolkit,
-} from '@dotkin/protocol';
-import {
   Body,
   Controller,
   Delete,
@@ -20,6 +10,16 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
+import {
+  AddMcpServer,
+  type ComposioSetup,
+  type Connector,
+  type ConnectStarted,
+  ConnectToolkit,
+  Id,
+  SetComposioKey,
+  type Toolkit,
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Engine } from '../engine.js';
 import { ENGINE } from './engine.token.js';

@@ -20,8 +20,8 @@ describe('engine API v1', () => {
   let auth: Record<string, string>;
 
   beforeAll(async () => {
-    const home = mkdtempSync(join(tmpdir(), 'dotkin-server-'));
-    engine = await Engine.open(loadConfig({ DOTKIN_HOME: home }), {
+    const home = mkdtempSync(join(tmpdir(), 'tippi-server-'));
+    engine = await Engine.open(loadConfig({ TIPPI_HOME: home }), {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
     });
@@ -84,20 +84,22 @@ describe('engine API v1', () => {
     expect((await inject('GET', '/v1/tasks/not-an-id')).statusCode).toBe(400);
     expect((await inject('GET', '/v1/tasks?limit=5000')).statusCode).toBe(400);
   });
-  it('lists the lead roles and hires an agent into a greeting', async () => {
+  it('lists the suggested roles and hires an agent into a greeting', async () => {
     const roles = await inject('GET', '/v1/roles');
-    expect(roles.json().filter((role: { lead: boolean }) => role.lead)).toHaveLength(4);
-    const hired = await inject('POST', '/v1/agents', auth, { roleId: 'writer' });
+    expect(roles.json().filter((role: { lead: boolean }) => role.lead)).toHaveLength(2);
+    const hired = await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' });
     expect(hired.statusCode).toBe(201);
     const { agent, session } = hired.json();
-    expect(agent).toMatchObject({ roleId: 'writer', status: 'active' });
+    expect(agent).toMatchObject({ roleId: 'content-writer', status: 'active' });
     const messages = await inject('GET', `/v1/sessions/${session.id}/messages`);
     expect(messages.json()).toEqual([expect.objectContaining({ author: 'agent' })]);
     expect((await inject('POST', '/v1/agents', auth, { roleId: 'nope' })).statusCode).toBe(400);
   });
 
   it('lets the user view, search, add, edit and delete memories', async () => {
-    const { agent } = (await inject('POST', '/v1/agents', auth, { roleId: 'writer' })).json();
+    const { agent } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
     const added = await inject('POST', '/v1/memories', auth, {
       agentId: agent.id,
       kind: 'preference',
@@ -169,10 +171,10 @@ describe('engine API v1', () => {
     const received = new Promise((resolve) =>
       socket.on('message', (data) => resolve(JSON.parse(String(data)))),
     );
-    await inject('POST', '/v1/agents', auth, { roleId: 'writer' });
+    await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' });
     expect(await received).toMatchObject({
       type: 'session',
-      session: { title: 'Getting started with Writer' },
+      session: { title: 'Getting started with Wren' },
     });
     socket.close();
   });

@@ -1,4 +1,4 @@
-import type { Scope } from '@dotkin/protocol';
+import type { Scope } from '@tippi/protocol';
 import { type EngineTool, SELF_GROUP } from './tool.js';
 
 /** The tools one task may use, looked up when it runs. */

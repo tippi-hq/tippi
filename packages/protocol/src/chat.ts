@@ -18,7 +18,7 @@ export const ToolActivity = z.object({
   tool: z.string(),
   /** One line a person can read, e.g. "Searching the web for …". */
   label: z.string(),
-  state: z.enum(['running', 'done', 'failed', 'needs-approval']),
+  state: z.enum(['running', 'done', 'failed']),
 });
 export type ToolActivity = z.infer<typeof ToolActivity>;
 
@@ -57,7 +57,7 @@ export const SendMessage = z.object({
 });
 export type SendMessage = z.infer<typeof SendMessage>;
 
-/** Something an agent wants to do outside Dotkin, waiting in the chat for the user (SAFE-2). */
+/** Something an agent wants to do outside tippi, waiting in the chat for the user (SAFE-2). */
 export const Approval = z.object({
   id: Id,
   sessionId: Id,

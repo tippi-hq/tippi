@@ -1,4 +1,4 @@
-# Dotkin v1: Product Requirements
+# tippi v1: Product Requirements
 
 Working name · 2026-12-14 · Naveen Gupta · Status: ready to build
 
@@ -32,7 +32,7 @@ Deferred after v1, and removed from the code: playbooks and schedules (J5, PB-1.
 
 ## 1. Summary
 
-Dotkin is an open-source platform for hiring AI agents that work like a good intern:
+tippi is an open-source platform for hiring AI agents that work like a good intern:
 - they own a job
 - they use your tools
 - they ask before anything risky
@@ -109,8 +109,9 @@ Each journey lists its acceptance criteria.
 ### J1. Install and first run
 1. The user downloads the Mac app and opens it. The engine starts in the background, and a menu-bar icon appears.
 2. Onboarding asks for one model source: paste an API key, connect an existing subscription (Claude Code, Codex or Antigravity login), or pick a detected local model.
-3. The user picks a first role and hires it in one screen.
-4. The agent greets the user and proposes its first useful step.
+3. The user picks one or more roles and names them in one screen. The Chief of Staff and the Software Engineer come picked.
+4. Optionally, the user adds a Composio key to connect apps. Skipping is one click.
+5. The agents are hired. The first one greets the user and proposes its first useful step.
 
 - No account or sign-up is required.
 - Works with the network off (local model) except for connectors and cloud models.
@@ -222,7 +223,7 @@ Each journey lists its acceptance criteria.
 ### Agents and roles
 - **AGT-1** Hire, edit, pause and fire agents.
 - **AGT-2** Roles are files (shareable and versioned). 30+ ship at launch.
-  - These four are built and polished first: **coding agent, inbox and calendar intern, writer/content, finance watcher**.
+  - These four are built and polished first: **software engineer, inbox manager, content writer, bookkeeper**. Fourteen roles ship in the first build, grouped as Work, Engineering, Growth and Operations, each with a default agent name and an avatar.
 - **AGT-3** Each agent has a primary model and up to two backup models, tried in order when one fails.
 - **AGT-4** Each agent shows its activity history and usage (tokens, cost, time).
 
@@ -250,6 +251,7 @@ Each journey lists its acceptance criteria.
 
 ### Models
 - **MOD-1** API keys: Anthropic, OpenAI, Google, OpenRouter and any OpenAI-compatible endpoint.
+  - A key is verified before it is saved. When adding one, the user picks the model that new agents start with.
 - **MOD-2** Subscriptions through the vendors' own CLIs (Claude Code, Codex, Antigravity), under each vendor's terms.
 - **MOD-3** Local models: Ollama, LM Studio and llama.cpp are detected automatically.
 - **MOD-4** Usage and estimated cost per agent and per task.
@@ -380,4 +382,3 @@ Each journey lists its acceptance criteria.
 4. **Phone-to-Mac signaling:** through our relay (proposed) or user-run only.
 5. **Local telemetry:** opt-in anonymous usage stats, or none.
 6. **Task records:** on hold. This conflicts with the principles doc, which says every task ends with a record.
-7. **Product name:** Dotkin is the working name.

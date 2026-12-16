@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Dotkin sandbox base image: the root filesystem every sandbox provider boots.
+# tippi sandbox base image: the root filesystem every sandbox provider boots.
 # Published versions are kept forever, so pin everything that can be pinned.
 
 FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
@@ -7,10 +7,10 @@ FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7
 FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 
 ARG VERSION=dev
-LABEL org.opencontainers.image.source="https://github.com/sparq-ai/dotkin" \
+LABEL org.opencontainers.image.source="https://github.com/sparq-ai/tippi" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.description="Dotkin sandbox base image"
+      org.opencontainers.image.description="tippi sandbox base image"
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -29,15 +29,15 @@ RUN userdel --remove node \
  && install -d -o agent -g agent /workspace \
  && corepack enable pnpm
 
-WORKDIR /opt/dotkin/browser
+WORKDIR /opt/tippi/browser
 COPY browser/package.json browser/pnpm-lock.yaml ./
 RUN COREPACK_HOME=/tmp/corepack corepack pnpm install --frozen-lockfile --prod --store-dir /tmp/pnpm-store \
  && rm -rf /tmp/corepack /tmp/pnpm-store
-COPY --chmod=755 browser/dotkin-browser.js ./
-RUN install -d /opt/dotkin/bin \
- && ln -s /opt/dotkin/browser/dotkin-browser.js /opt/dotkin/bin/dotkin-browser
+COPY --chmod=755 browser/tippi-browser.js ./
+RUN install -d /opt/tippi/bin \
+ && ln -s /opt/tippi/browser/tippi-browser.js /opt/tippi/bin/tippi-browser
 
-ENV PATH=/opt/dotkin/bin:$PATH \
+ENV PATH=/opt/tippi/bin:$PATH \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
 USER agent

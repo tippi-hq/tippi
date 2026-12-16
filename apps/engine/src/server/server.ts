@@ -9,14 +9,15 @@ import { attachEventsSocket, requestFacts } from './events-socket.js';
 import { staticUi } from './static-ui.js';
 
 /**
- * The UI talks only to its own engine: no fonts, icons or scripts from anywhere else. Nuxt's
- * small inline boot scripts need 'unsafe-inline'.
+ * The UI talks only to its own engine: no fonts, icons or scripts from anywhere else. The one
+ * outside source is app logos from logo.dev, images only. Nuxt's small inline boot scripts need
+ * 'unsafe-inline'.
  */
 const UI_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://img.logo.dev",
   // WebKit (the Mac and iOS shells) does not count ws: as 'self', so loopback sockets are named.
   "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
   "frame-ancestors 'none'",

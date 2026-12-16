@@ -17,7 +17,6 @@ export type ReleaseFn = (
   tool: EngineTool,
   input: Record<string, unknown>,
   label: string,
-  context: ToolContext,
 ) => Promise<ToolOutput>;
 
 /** Same tool and input in the same task: the same action, asked about once. */

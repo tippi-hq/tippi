@@ -96,7 +96,7 @@ export function shellTools(sandbox: SandboxManager): EngineTool[] {
         const workspaceId = workspaceOf(context);
         await sandbox.environment(workspaceId).setService(service);
         await sandbox.startServices(workspaceId, context.signal);
-        return { registered: service.name, log: `/workspace/.dotkin/services/${service.name}.log` };
+        return { registered: service.name, log: `/workspace/.tippi/services/${service.name}.log` };
       },
     }),
     defineTool({
@@ -112,7 +112,7 @@ export function shellTools(sandbox: SandboxManager): EngineTool[] {
           argv: [
             'sh',
             '-c',
-            'pid=/workspace/.dotkin/services/$1.pid; [ -f "$pid" ] && kill "$(cat "$pid")"; rm -f "$pid"',
+            'pid=/workspace/.tippi/services/$1.pid; [ -f "$pid" ] && kill "$(cat "$pid")"; rm -f "$pid"',
             'stop-service',
             name,
           ],
@@ -156,7 +156,7 @@ const BrowserReply = z.union([
 export function browserTool(sandbox: SandboxManager, events: EngineEvents): EngineTool {
   const call = async (workspaceId: string, command: unknown, signal: AbortSignal) => {
     const result = await sandbox.run(workspaceId, {
-      argv: ['/opt/dotkin/bin/dotkin-browser', JSON.stringify(command)],
+      argv: ['/opt/tippi/bin/tippi-browser', JSON.stringify(command)],
       signal,
       display: `browser ${JSON.stringify(command).slice(0, 200)}`,
       quiet: true,

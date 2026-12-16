@@ -1,4 +1,4 @@
-import type { AvailableModel, ModelSourceKind } from '@dotkin/protocol';
+import type { AvailableModel, ModelSourceKind } from '@tippi/protocol';
 
 /** Price per million tokens, in micro-USD. */
 export interface Price {

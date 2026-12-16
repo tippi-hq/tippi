@@ -1,12 +1,12 @@
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Message } from '@dotkin/protocol';
+import type { Message } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
-import { Approvals } from '../src/chat/approvals.js';
+import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
@@ -94,11 +94,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     harness = await createHarness(
       await freshDatabase(kind),
       (taskKind) => (taskKind === CHAT_TASK ? handlers : undefined),
-      {
-        approval: async (tx, task, reason) =>
-          reason.kind === 'approval' &&
-          (await approvals.get(task.tenantId, reason.approvalId, tx))?.status !== 'pending',
-      },
+      { approval: approvalDecided(approvals) },
     );
     const vault = new Vault(harness.db, memoryKeychain(), 'test', systemClock);
     connectors = new Connectors({

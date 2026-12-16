@@ -1,0 +1,215 @@
+import type { ToolActivity } from '@tippi/protocol';
+import {
+  APICallError,
+  isStepCount,
+  type JSONSchema7,
+  jsonSchema,
+  type ModelMessage,
+  modelMessageSchema,
+  RetryError,
+  ToolLoopAgent,
+  type ToolSet,
+  tool,
+} from 'ai';
+import { z } from 'zod';
+import type { ResolvedModel } from '../models/model-store.js';
+import { RetryableError } from '../queue/job.js';
+import type { ReleaseFn } from '../tasks/release-gate.js';
+import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
+import type { EngineTool } from '../tools/tool.js';
+import { ModelFailure } from './model-failure.js';
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AgentLoopOptions {
+  context: StageContext;
+  /** Resolved only when a turn actually needs a model, never on replay. */
+  model: () => Promise<ResolvedModel>;
+  instructions: string;
+  messages: ModelMessage[];
+  tools: readonly EngineTool[];
+  maxTurns: number;
+  onDelta(text: string): void;
+  onActivity(activity: ToolActivity): void;
+  /** Decides what happens to tools with an external effect. */
+  release: ReleaseFn;
+  /** Called once per model call, including calls whose turn is later lost to a crash. */
+  onUsage(model: ResolvedModel, usage: TurnUsage): Promise<void>;
+}
+
+const Turn = z.object({
+  responseMessages: z.array(modelMessageSchema),
+  text: z.string(),
+  toolCalls: z.array(
+    z.object({ toolCallId: z.string(), toolName: z.string(), input: z.unknown() }),
+  ),
+  finishReason: z.string(),
+});
+type Turn = z.infer<typeof Turn>;
+
+/**
+ * The inner loop. The AI SDK agent makes one model call per turn (tools have no `execute`, so
+ * it stops at tool calls); each turn is committed to the journal, then each tool call runs as
+ * its own journaled step. A crash resumes at the first uncommitted turn or tool call.
+ */
+export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: string }> {
+  const { context, tools } = options;
+  const byName = new Map(tools.map((engineTool) => [engineTool.name, engineTool]));
+  const toolSet: ToolSet = Object.fromEntries(
+    tools.map((engineTool) => [
+      engineTool.name,
+      tool({
+        description: engineTool.description,
+        inputSchema: engineTool.inputSchema
+          ? jsonSchema<unknown>(engineTool.inputSchema as JSONSchema7)
+          : engineTool.input,
+      }),
+    ]),
+  );
+  const messages = [...options.messages];
+  let model: ResolvedModel | undefined;
+  const lazyModel = async () => {
+    model ??= await options.model();
+    return model;
+  };
+
+  for (let turnNumber = 0; turnNumber < options.maxTurns; turnNumber++) {
+    const turn = await context.step(`turn:${turnNumber}`, Turn, () =>
+      callModel(options, lazyModel, toolSet, messages),
+    );
+    messages.push(...turn.responseMessages);
+    if (turn.toolCalls.length === 0) return { text: turn.text };
+
+    const results: ModelMessage = { role: 'tool', content: [] };
+    for (const call of turn.toolCalls) {
+      const engineTool = byName.get(call.toolName);
+      const activity = {
+        type: 'tool' as const,
+        callId: call.toolCallId,
+        tool: call.toolName,
+        label: toolLabel(engineTool, call.toolName, call.input),
+      };
+      options.onActivity({ ...activity, state: 'running' });
+      const output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
+        runTool(
+          engineTool,
+          call.toolName,
+          call.input,
+          toolContextOf(context, options.onActivity, options.release),
+        ),
+      );
+      options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
+      results.content.push({
+        type: 'tool-result',
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        output: output.ok
+          ? { type: 'json', value: JSON.parse(JSON.stringify(output.value)) }
+          : { type: 'error-text', value: output.error },
+      });
+    }
+    messages.push(results);
+  }
+  throw new EscalationError(
+    `Stopped after ${options.maxTurns} model turns without finishing. Continue, or change the request?`,
+  );
+}
+
+/** A failed call is the agent's cue to try its next model; a stop is just a stop. */
+async function callModel(
+  options: AgentLoopOptions,
+  model: () => Promise<ResolvedModel>,
+  tools: ToolSet,
+  messages: ModelMessage[],
+): Promise<Turn> {
+  try {
+    return await streamTurn(options, await model(), tools, messages);
+  } catch (error) {
+    const failure = classify(error);
+    if (failure.kind === 'aborted') throw toTaskError(failure, error);
+    throw new ModelFailure(toTaskError(failure, error));
+  }
+}
+
+async function streamTurn(
+  options: AgentLoopOptions,
+  model: ResolvedModel,
+  tools: ToolSet,
+  messages: ModelMessage[],
+): Promise<Turn> {
+  const agent = new ToolLoopAgent({
+    model: model.model,
+    instructions: options.instructions,
+    tools,
+    stopWhen: isStepCount(1),
+    maxRetries: 2,
+  });
+  const result = await agent.stream({ messages, abortSignal: options.context.signal });
+  for await (const part of result.fullStream) {
+    if (part.type === 'text-delta') options.onDelta(part.text);
+    else if (part.type === 'error') throw part.error;
+  }
+  const [responseMessages, text, toolCalls, finishReason, usage] = await Promise.all([
+    result.responseMessages,
+    result.text,
+    result.toolCalls,
+    result.finishReason,
+    result.usage,
+  ]);
+  const turnUsage = { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 };
+  await options.onUsage(model, turnUsage);
+  return {
+    responseMessages,
+    text,
+    toolCalls: toolCalls.map(({ toolCallId, toolName, input }) => ({
+      toolCallId,
+      toolName,
+      input,
+    })),
+    finishReason,
+  };
+}
+
+type Failure =
+  | { kind: 'aborted' }
+  | { kind: 'auth' }
+  | { kind: 'transient'; retryAfterMs: number | undefined }
+  | { kind: 'permanent' };
+
+function classify(error: unknown): Failure {
+  if (error instanceof Error && error.name === 'AbortError') return { kind: 'aborted' };
+  const cause = RetryError.isInstance(error) ? error.lastError : error;
+  if (APICallError.isInstance(cause)) {
+    if (cause.statusCode === 401 || cause.statusCode === 403) return { kind: 'auth' };
+    if (cause.isRetryable) {
+      const retryAfter = Number(cause.responseHeaders?.['retry-after']);
+      return {
+        kind: 'transient',
+        retryAfterMs: Number.isFinite(retryAfter) ? retryAfter * 1000 : undefined,
+      };
+    }
+    return { kind: 'permanent' };
+  }
+  // Network failures surface as plain errors: treat them as transient.
+  if (error instanceof TypeError) return { kind: 'transient', retryAfterMs: undefined };
+  return { kind: 'permanent' };
+}
+
+function toTaskError(failure: Failure, error: unknown): Error {
+  switch (failure.kind) {
+    case 'aborted':
+      return error instanceof Error ? error : new Error('Aborted');
+    case 'auth':
+      return new EscalationError('The model provider rejected the API key. Update it in Settings.');
+    case 'transient':
+      return new RetryableError('Model provider unavailable', failure.retryAfterMs, {
+        cause: error,
+      });
+    case 'permanent':
+      return error instanceof Error ? error : new Error('Model call failed');
+  }
+}

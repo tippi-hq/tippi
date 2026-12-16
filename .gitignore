@@ -1,0 +1,18 @@
+node_modules/
+dist/
+# Nuxt links dist to its build output; a link is not matched by dist/.
+apps/web/dist
+.output/
+.nuxt/
+.data/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+.DS_Store
+xcuserdata/
+DerivedData/
+apps/macos/.build/
+apps/macos/build/
+# Agent worktrees (Claude Code)
+.claude/worktrees/

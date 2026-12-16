@@ -1,0 +1,78 @@
+import { z } from 'zod';
+import { Id, Timestamp } from './ids.js';
+
+export const ApiKeySourceKind = z.enum([
+  'anthropic',
+  'openai',
+  'google',
+  'openrouter',
+  'openai-compatible',
+]);
+export const LocalSourceKind = z.enum(['ollama', 'lmstudio', 'llamacpp']);
+export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity']);
+export const ModelSourceKind = z.union([ApiKeySourceKind, LocalSourceKind, SubscriptionSourceKind]);
+export type ModelSourceKind = z.infer<typeof ModelSourceKind>;
+
+/** Display names for each kind of source. */
+export const SOURCE_NAMES: Record<ModelSourceKind, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  google: 'Google',
+  openrouter: 'OpenRouter',
+  'openai-compatible': 'OpenAI-compatible',
+  ollama: 'Ollama',
+  lmstudio: 'LM Studio',
+  llamacpp: 'llama.cpp',
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
+export const ModelSource = z.object({
+  id: Id,
+  kind: ModelSourceKind,
+  name: z.string(),
+  baseUrl: z.string().nullable(),
+  hasSecret: z.boolean(),
+  createdAt: Timestamp,
+});
+export type ModelSource = z.infer<typeof ModelSource>;
+
+const ModelId = z.string().min(1).max(200);
+
+/** `defaultModelId` names the model new agents start with (MOD-1). */
+export const AddModelSource = z.discriminatedUnion('kind', [
+  z.object({
+    kind: ApiKeySourceKind.exclude(['openai-compatible']),
+    apiKey: z.string().min(8).max(500),
+    defaultModelId: ModelId.optional(),
+  }),
+  z.object({
+    kind: z.literal('openai-compatible'),
+    name: z.string().min(1).max(80),
+    baseUrl: z.url(),
+    apiKey: z.string().max(500).optional(),
+    defaultModelId: ModelId.optional(),
+  }),
+  z.object({ kind: LocalSourceKind, baseUrl: z.url().optional() }),
+  z.object({ kind: SubscriptionSourceKind }),
+]);
+export type AddModelSource = z.infer<typeof AddModelSource>;
+
+/** One model an agent can think with: a source the user set up, and a model it offers. */
+export const ModelChoice = z.object({ sourceId: Id, modelId: ModelId });
+export type ModelChoice = z.infer<typeof ModelChoice>;
+
+/** An agent's models: the primary first, then up to two backups, tried in order (AGT-3). */
+export const ModelChain = z.array(ModelChoice).min(1).max(3);
+
+export const AvailableModel = z.object({ id: z.string(), name: z.string() });
+export type AvailableModel = z.infer<typeof AvailableModel>;
+
+/** Something on this Mac the user could use without typing anything (MOD-2, MOD-3). */
+export const DetectedSource = z.object({
+  kind: z.union([LocalSourceKind, SubscriptionSourceKind]),
+  baseUrl: z.string().nullable(),
+  models: z.array(AvailableModel),
+});
+export type DetectedSource = z.infer<typeof DetectedSource>;

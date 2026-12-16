@@ -1,0 +1,47 @@
+import { type ArgumentsHost, Catch, HttpException } from '@nestjs/common';
+import { BaseExceptionFilter } from '@nestjs/core';
+import { HireError } from '../agents/agent-store.js';
+import { ApprovalError } from '../chat/approvals.js';
+import { ChatError } from '../chat/chat-task.js';
+import { CliMissingError } from '../cli-agents/cli-agents.js';
+import { ComposioError } from '../connectors/composio.js';
+import { ConnectorError } from '../connectors/connectors.js';
+import { McpUnreachableError } from '../connectors/mcp-clients.js';
+import { SourceAuthError } from '../models/discovery.js';
+import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
+import { SandboxError } from '../sandbox/provider.js';
+import { WorkspaceFileMissingError, WorkspacePathError } from '../workspaces/files.js';
+
+/** Maps domain errors to HTTP statuses, so domain code never imports Nest. */
+@Catch()
+export class DomainErrorsFilter extends BaseExceptionFilter {
+  override catch(error: unknown, host: ArgumentsHost): void {
+    const status = statusFor(error);
+    if (status && error instanceof Error) {
+      super.catch(new HttpException({ error: error.message }, status), host);
+      return;
+    }
+    super.catch(error, host);
+  }
+}
+
+function statusFor(error: unknown): number | undefined {
+  if (error instanceof ApprovalError) return error.code === 'not-found' ? 404 : 409;
+  if (error instanceof ChatError) return error.code === 'not-found' ? 404 : 409;
+  if (error instanceof HireError) return 400;
+  if (error instanceof MissingSourceError) return 404;
+  if (error instanceof SourceAuthError || error instanceof CliMissingError) return 400;
+  if (error instanceof UnknownModelError) return 400;
+  if (error instanceof WorkspacePathError) return 400;
+  if (error instanceof SandboxError) return 503;
+  if (error instanceof WorkspaceFileMissingError) return 404;
+  if (error instanceof ConnectorError) {
+    return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
+  }
+  // A refused key is the user's to fix; anything else is Composio's or the server's trouble.
+  if (error instanceof ComposioError) {
+    return error.status === 401 || error.status === 403 ? 400 : 502;
+  }
+  if (error instanceof McpUnreachableError) return 502;
+  return undefined;
+}

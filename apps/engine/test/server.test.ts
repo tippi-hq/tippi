@@ -1,0 +1,181 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { loadConfig } from '../src/config.js';
+import { transaction } from '../src/db/transaction.js';
+import { Engine } from '../src/engine.js';
+import { memoryKeychain } from '../src/secrets/keychain.js';
+import { createServer } from '../src/server/server.js';
+import { fakeEmbedder } from './fake-embedder.js';
+
+const PORT = 4999;
+const host = `127.0.0.1:${PORT}`;
+
+describe('engine API v1', () => {
+  let engine: Engine;
+  let app: NestFastifyApplication;
+  let auth: Record<string, string>;
+
+  beforeAll(async () => {
+    const home = mkdtempSync(join(tmpdir(), 'tippi-server-'));
+    engine = await Engine.open(loadConfig({ TIPPI_HOME: home }), {
+      keychain: memoryKeychain(),
+      embedder: fakeEmbedder().embedder,
+    });
+    app = await createServer(engine, PORT);
+    await app.listen(PORT, '127.0.0.1');
+    auth = { host, authorization: `Bearer ${engine.config.token}` };
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await engine.stop();
+  });
+
+  const inject = (
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    url: string,
+    headers: Record<string, string> = auth,
+    payload?: object,
+  ) => app.inject({ method, url, headers, payload });
+
+  it('reports health with the API version', async () => {
+    const response = await inject('GET', '/v1/health');
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, apiVersion: 'v1' });
+  });
+
+  it('refuses calls without the per-launch token', async () => {
+    expect((await inject('GET', '/v1/tasks', { host })).statusCode).toBe(401);
+  });
+
+  it('lists tasks, shows the journal and accepts controls', async () => {
+    const task = await transaction(engine.db, (tx) =>
+      engine.tasks.create(tx, {
+        tenantId: engine.tenantId,
+        kind: 'none',
+        goal: 'g',
+        doneWhen: 'd',
+        trigger: { kind: 'user' },
+        owner: 'user',
+        scope: { tools: [], connectors: [] },
+        budget: {},
+      }),
+    );
+    const list = await inject('GET', '/v1/tasks');
+    expect(list.json()).toEqual([expect.objectContaining({ id: task.id, state: 'created' })]);
+    expect(list.json()[0]).not.toHaveProperty('tenantId');
+    expect((await inject('POST', `/v1/tasks/${task.id}/pause`)).statusCode).toBe(204);
+    expect((await inject('GET', `/v1/tasks/${task.id}`)).json().pausedAt).toEqual(
+      expect.any(Number),
+    );
+    expect((await inject('POST', `/v1/tasks/${task.id}/kill`)).statusCode).toBe(204);
+    const journal = await inject('GET', `/v1/tasks/${task.id}/journal`);
+    expect(journal.json().map((entry: { kind: string }) => entry.kind)).toEqual([
+      'task.paused',
+      'task.discarded',
+    ]);
+  });
+
+  it('validates IDs at the boundary', async () => {
+    expect((await inject('GET', '/v1/tasks/not-an-id')).statusCode).toBe(400);
+    expect((await inject('GET', '/v1/tasks?limit=5000')).statusCode).toBe(400);
+  });
+  it('lists the suggested roles and hires an agent into a greeting', async () => {
+    const roles = await inject('GET', '/v1/roles');
+    expect(roles.json().filter((role: { lead: boolean }) => role.lead)).toHaveLength(2);
+    const hired = await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' });
+    expect(hired.statusCode).toBe(201);
+    const { agent, session } = hired.json();
+    expect(agent).toMatchObject({ roleId: 'content-writer', status: 'active' });
+    const messages = await inject('GET', `/v1/sessions/${session.id}/messages`);
+    expect(messages.json()).toEqual([expect.objectContaining({ author: 'agent' })]);
+    expect((await inject('POST', '/v1/agents', auth, { roleId: 'nope' })).statusCode).toBe(400);
+  });
+
+  it('lets the user view, search, add, edit and delete memories', async () => {
+    const { agent } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    const added = await inject('POST', '/v1/memories', auth, {
+      agentId: agent.id,
+      kind: 'preference',
+      subject: 'Sarah',
+      content: 'Prefers morning meetings',
+    });
+    expect(added.statusCode).toBe(201);
+    const memory = added.json();
+    expect(memory).toMatchObject({ agentId: agent.id, source: { userEdited: true } });
+
+    const search = await inject('GET', `/v1/memories?agentId=${agent.id}&q=early%20calls`);
+    expect(search.json()).toEqual([expect.objectContaining({ id: memory.id })]);
+    expect((await inject('GET', '/v1/memories?q=sarah')).json()).toHaveLength(1);
+
+    const shared = await inject('PATCH', `/v1/memories/${memory.id}`, auth, { agentId: null });
+    expect(shared.json()).toMatchObject({ agentId: null, content: 'Prefers morning meetings' });
+
+    expect((await inject('DELETE', `/v1/memories/${memory.id}`)).statusCode).toBe(204);
+    expect((await inject('DELETE', `/v1/memories/${memory.id}`)).statusCode).toBe(404);
+    expect((await inject('GET', '/v1/memories')).json()).toEqual([]);
+  });
+
+  it('validates memory input', async () => {
+    const valid = { agentId: null, kind: 'fact', content: 'A fact' };
+    expect(
+      (await inject('POST', '/v1/memories', auth, { ...valid, content: ' ' })).statusCode,
+    ).toBe(400);
+    expect(
+      (await inject('POST', '/v1/memories', auth, { ...valid, kind: 'secret' })).statusCode,
+    ).toBe(400);
+    const unknownAgent = { ...valid, agentId: '01ARZ3NDEKTSV4RRFFQ69G5FAV' };
+    expect((await inject('POST', '/v1/memories', auth, unknownAgent)).statusCode).toBe(400);
+    expect((await inject('GET', '/v1/memories?limit=0')).statusCode).toBe(400);
+    expect(
+      (await inject('PATCH', '/v1/memories/01ARZ3NDEKTSV4RRFFQ69G5FAV', auth, { content: 'x' }))
+        .statusCode,
+    ).toBe(404);
+  });
+
+  it('lists connectors and asks for a Composio key before connecting', async () => {
+    expect((await inject('GET', '/v1/connectors')).json()).toEqual([]);
+    expect((await inject('GET', '/v1/connectors/composio')).json()).toEqual({ hasKey: false });
+    const connect = await inject('POST', '/v1/connectors/composio/connect', auth, {
+      toolkit: 'gmail',
+    });
+    expect(connect.statusCode).toBe(400);
+    expect(connect.json()).toMatchObject({ error: 'Add your Composio API key first' });
+    const badServer = await inject('POST', '/v1/connectors/mcp', auth, {
+      transport: 'http',
+      name: 'x',
+      url: 'file:///etc/passwd',
+    });
+    expect(badServer.statusCode).toBe(400);
+  });
+
+  it('streams events over the socket only with the token', async () => {
+    const url = `ws://${host}/v1/events`;
+    const refused = new WebSocket(url);
+    const status = await new Promise((resolve) =>
+      refused.on('unexpected-response', (_request, response) => resolve(response.statusCode)),
+    );
+    expect(status).toBe(401);
+
+    const socket = new WebSocket(url, { headers: { authorization: auth.authorization ?? '' } });
+    await new Promise((resolve, reject) => {
+      socket.on('open', resolve);
+      socket.on('error', reject);
+    });
+    const received = new Promise((resolve) =>
+      socket.on('message', (data) => resolve(JSON.parse(String(data)))),
+    );
+    await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' });
+    expect(await received).toMatchObject({
+      type: 'session',
+      session: { title: 'Getting started with Wren' },
+    });
+    socket.close();
+  });
+});

@@ -1,0 +1,272 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "@fontsource-variable/inter/opsz.css";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme static {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* The design's tokens ("tippi — first screens" canvas). Light, then dark. */
+:root {
+  --app: #f4f4f5;
+  --panel: #fcfcfd;
+  --raised: #f6f6f7;
+  --input: #fcfcfd;
+  --btn2: #ededef;
+  --selected: rgba(0, 0, 0, 0.055);
+  --hover: rgba(0, 0, 0, 0.035);
+  --border: #e6e6e9;
+  --border-input: #dadade;
+  --border-strong: #c4c4ca;
+  --text: #26262b;
+  --strong: #1e1e21;
+  --text-2: #52525b;
+  --text-3: #6e6e78;
+  --side: #52525b;
+  --icon: #6e6e78;
+  --primary: #1e1e21;
+  --on-primary: #f4f4f5;
+  --warn: #b45309;
+  --warn-bg: #fdf6e7;
+  --warn-border: #f1d8a2;
+  --warn-fill: #e8ae2c;
+  --danger: #b42318;
+  --add: #15803d;
+  --add-bg: rgba(22, 163, 74, 0.09);
+  --del: #b91c1c;
+  --del-bg: rgba(220, 38, 38, 0.08);
+  --code-bg: #f6f6f7;
+  --code: #3f3f46;
+  --ln: #6e6e78;
+  --seg-on: #fcfcfd;
+  --seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --switch-off: #d4d4d8;
+  --knob-off: #fcfcfd;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --logo: #1e1e21;
+  --tile: #e4e4e7;
+  --tile-border: #d4d4d8;
+  --focus: rgba(30, 30, 33, 0.35);
+  --dot-off: #c9c9ce;
+  color-scheme: light;
+}
+
+.dark {
+  --app: #19191c;
+  --panel: #1e1e21;
+  --raised: #252529;
+  --input: #222226;
+  --btn2: #2a2a2f;
+  --selected: rgba(255, 255, 255, 0.07);
+  --hover: rgba(255, 255, 255, 0.045);
+  --border: #2a2a30;
+  --border-input: #34343a;
+  --border-strong: #45454d;
+  --text: #dcdce0;
+  --strong: #e4e4e7;
+  --text-2: #b8b8bf;
+  --text-3: #9a9aa3;
+  --side: #a6a6ae;
+  --icon: #9a9aa3;
+  --primary: #e4e4e7;
+  --on-primary: #1e1e21;
+  --warn: #fbbf24;
+  --warn-bg: #2a2418;
+  --warn-border: #5a4a22;
+  --warn-fill: #e8ae2c;
+  --danger: #f2a0a0;
+  --add: #34d399;
+  --add-bg: rgba(52, 211, 153, 0.1);
+  --del: #f87171;
+  --del-bg: rgba(248, 113, 113, 0.1);
+  --code-bg: #19191c;
+  --code: #d4d4d8;
+  --ln: #85858f;
+  --seg-on: #3a3a40;
+  --seg-shadow: none;
+  --switch-off: #3a3a40;
+  --knob-off: #b8b8bf;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --logo: #e4e4e7;
+  --tile: #1e1e21;
+  --tile-border: #2f2f35;
+  --focus: rgba(228, 228, 231, 0.45);
+  --dot-off: #3f3f46;
+  color-scheme: dark;
+}
+
+/* Nuxt UI's colours, read from the tokens above so its components follow the theme. */
+:root,
+.dark {
+  --ui-header-height: 2.75rem;
+  --ui-radius: 0.25rem;
+  --ui-primary: var(--primary);
+  --ui-error: var(--danger);
+  --ui-warning: var(--warn);
+
+  --ui-bg: var(--panel);
+  --ui-bg-muted: var(--raised);
+  --ui-bg-elevated: var(--btn2);
+  --ui-bg-accented: var(--seg-on);
+  --ui-bg-inverted: var(--primary);
+
+  --ui-border: var(--border);
+  --ui-border-muted: var(--border);
+  --ui-border-accented: var(--border-input);
+  --ui-border-inverted: var(--primary);
+
+  --ui-text-dimmed: var(--text-3);
+  --ui-text-muted: var(--text-3);
+  --ui-text-toned: var(--text-2);
+  --ui-text: var(--text);
+  --ui-text-highlighted: var(--strong);
+  --ui-text-inverted: var(--on-primary);
+}
+
+@keyframes tp-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+@keyframes tp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@layer base {
+  body {
+    background: var(--app);
+    color: var(--text);
+    font-size: 13px;
+    font-feature-settings: "cv11", "ss03";
+    font-variant-ligatures: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* The design's feedback on every control: a tint on hover, a press, and a quiet focus ring. */
+  button,
+  a,
+  input,
+  textarea,
+  .tp-c,
+  .tp-r,
+  .tp-field {
+    transition:
+      box-shadow 0.16s ease,
+      border-color 0.2s ease,
+      background-color 0.2s ease,
+      color 0.16s ease,
+      transform 0.12s ease,
+      filter 0.16s ease;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:not(:disabled):hover,
+  .tp-c:hover,
+  .tp-r:hover {
+    box-shadow: inset 0 0 0 999px var(--hover);
+  }
+  button:not(:disabled):active,
+  .tp-c:active {
+    transform: scale(0.98);
+  }
+  /* Tabler icons at the design's 1.75 stroke; an icon sets --icon-stroke to draw heavier. */
+  .iconify--tabler [stroke-width] {
+    stroke-width: var(--icon-stroke, 1.75);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  input:focus,
+  textarea:focus {
+    outline: none;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-3);
+  }
+  .tp-field:focus-within {
+    border-color: var(--border-strong);
+  }
+}
+
+@layer components {
+  /* With the sidebar closed, panel headers start after its expand button, and after the
+     window buttons in the Mac shell. Headers pad their start by var(--tp-header-inset). */
+  .tp-collapsed {
+    --tp-header-inset: 1.875rem;
+  }
+  :where([data-shell="mac"]) .tp-collapsed {
+    --tp-header-inset: 5.625rem;
+  }
+
+  /* The primary fill brightens instead of tinting. */
+  .tp-primary:not(:disabled):hover {
+    box-shadow: none;
+    filter: brightness(1.1);
+  }
+
+  /* Blocks that enter one after another. */
+  .tp-stagger > * {
+    animation: tp-in 0.38s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .tp-stagger > :nth-child(2) {
+    animation-delay: 45ms;
+  }
+  .tp-stagger > :nth-child(3) {
+    animation-delay: 90ms;
+  }
+  .tp-stagger > :nth-child(4) {
+    animation-delay: 135ms;
+  }
+  .tp-stagger > :nth-child(5) {
+    animation-delay: 180ms;
+  }
+  .tp-stagger > :nth-child(n + 6) {
+    animation-delay: 220ms;
+  }
+
+  .tp-spin {
+    --icon-stroke: 2;
+    animation: tp-spin 0.8s linear infinite;
+    transform-origin: center;
+  }
+  .tp-pulse {
+    animation: tp-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+/* Outside every layer, so it wins over the layered rules above without !important. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.tp-spin) {
+    animation: none;
+    transition: none;
+  }
+  .tp-spin {
+    animation-duration: 2.4s;
+  }
+}

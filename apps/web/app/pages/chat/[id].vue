@@ -1,0 +1,242 @@
+<script setup lang="ts">
+import {
+  type Agent,
+  type Approval,
+  type Attachment,
+  FINAL_TASK_STATES,
+  type Message,
+  type ServerEvent,
+} from '@tippi/protocol';
+
+const route = useRoute();
+const sessionId = computed(() => String(route.params.id));
+const tippi = useTippi();
+const toast = useToast();
+const connected = useEngineConnected();
+const { sessions, refresh: refreshSessions } = useSessions();
+const { open: openTab } = useChatTabs();
+const { markSeen } = useChatStatus();
+
+const agent = ref<Agent>();
+const messages = ref<Message[]>([]);
+const approvals = ref<Approval[]>([]);
+const prompt = ref('');
+const sending = ref(false);
+/** Files picked for the next message; uploaded when it is sent (CHAT-3). */
+const files = ref<File[]>([]);
+const paneOpen = ref(false);
+const paneTab = ref('artifacts');
+
+const session = computed(() => sessions.value.find((each) => each.id === sessionId.value));
+const streamingReply = computed(() =>
+  messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
+);
+/** Messages and approval requests, in the order they happened. */
+const timeline = computed(() =>
+  [
+    ...messages.value.map((message) => ({ kind: 'message' as const, id: message.id, at: message.createdAt, message })),
+    ...approvals.value.map((approval) => ({ kind: 'approval' as const, id: approval.id, at: approval.createdAt, approval })),
+  ].sort((a, b) => a.at - b.at),
+);
+/** Files the agents wrote in this chat, newest first, each path once. */
+const artifacts = computed(() => {
+  const byPath = new Map<string, Attachment>();
+  for (const message of [...messages.value].reverse()) {
+    if (message.author !== 'agent') continue;
+    for (const file of message.attachments) if (!byPath.has(file.path)) byPath.set(file.path, file);
+  }
+  return [...byPath.values()];
+});
+const status = computed(() => {
+  if (sending.value) return 'submitted';
+  return streamingReply.value ? 'streaming' : 'ready';
+});
+const agentLabel = computed(() => {
+  const model = agent.value?.models[0]?.modelId;
+  return agent.value && (model ? `${agent.value.name} · ${model}` : agent.value.name);
+});
+
+function openPane(tab: string) {
+  paneTab.value = tab;
+  paneOpen.value = true;
+}
+
+async function load() {
+  [messages.value, approvals.value] = await Promise.all([
+    tippi.sessions.messages(sessionId.value),
+    tippi.approvals.list(sessionId.value),
+  ]);
+  if (!session.value) await refreshSessions();
+  if (session.value && agent.value?.id !== session.value.agentId) {
+    agent.value = await tippi.agents.get(session.value.agentId);
+  }
+}
+
+function upsertIn<T extends { id: string }>(list: T[], item: T) {
+  const index = list.findIndex((each) => each.id === item.id);
+  if (index === -1) list.push(item);
+  else list[index] = item;
+}
+const upsert = (message: Message) => upsertIn(messages.value, message);
+
+function onEvent(event: ServerEvent) {
+  if (
+    (event.type === 'sandbox.output' || event.type === 'browser.frame') &&
+    event.workspaceId === session.value?.workspaceId &&
+    !paneOpen.value
+  ) {
+    openPane(event.type === 'sandbox.output' ? 'terminal' : 'browser');
+  }
+  // A reply's stopped or failed status comes from its task, so re-read when one ends.
+  if (event.type === 'task' && event.task.sessionId === sessionId.value && FINAL_TASK_STATES.includes(event.task.state)) {
+    load();
+    return;
+  }
+  if (event.type === 'approval' && event.approval.sessionId === sessionId.value) {
+    upsertIn(approvals.value, event.approval);
+    return;
+  }
+  if (event.type === 'message' && event.message.sessionId === sessionId.value) {
+    upsert(event.message);
+    if (event.message.author === 'agent' && event.message.attachments.length) openPane('artifacts');
+    return;
+  }
+  if (event.type !== 'message.delta' && event.type !== 'message.activity') return;
+  if (event.sessionId !== sessionId.value) return;
+  const target = messages.value.find((message) => message.id === event.messageId);
+  if (target?.status !== 'streaming') return;
+  if (event.type === 'message.delta') {
+    target.content += event.delta;
+    return;
+  }
+  const index = target.parts.findIndex((part) => part.callId === event.activity.callId);
+  if (index === -1) target.parts.push(event.activity);
+  else target.parts[index] = event.activity;
+}
+
+async function act(action: () => Promise<unknown>) {
+  try {
+    await action();
+  } catch (error) {
+    toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
+  }
+}
+
+async function send() {
+  const content = prompt.value.trim() || (files.value.length ? 'See the attached files.' : '');
+  if (!content) return;
+  sending.value = true;
+  await act(async () => {
+    const attachments: Attachment[] = [];
+    for (const file of files.value) {
+      attachments.push(await tippi.sessions.upload(sessionId.value, file, file.name));
+    }
+    const { message, reply } = await tippi.sessions.send(sessionId.value, { content, attachments });
+    upsert(message);
+    upsert(reply);
+    prompt.value = '';
+    files.value = [];
+  });
+  sending.value = false;
+}
+
+function decide(approval: Approval, decision: 'approve' | 'decline') {
+  return act(async () => upsertIn(approvals.value, await tippi.approvals.decide(approval.id, { decision })));
+}
+
+function stop() {
+  const reply = streamingReply.value;
+  if (reply) return act(() => tippi.messages.stop(reply.id));
+}
+
+function retry(message: Message) {
+  return act(() => tippi.messages.retry(message.id).then(upsert));
+}
+
+useEngineEvents(onEvent);
+// Events missed while disconnected are read again, never assumed.
+watch(connected, (isConnected) => isConnected && load());
+watch(
+  sessionId,
+  async (id) => {
+    openTab(id);
+    await load();
+    paneOpen.value = artifacts.value.length > 0;
+  },
+  { immediate: true },
+);
+// The chat in view is read as it changes.
+watch(session, (current) => current && markSeen([current]), { immediate: true });
+</script>
+
+<template>
+  <UDashboardPanel id="chat" :ui="{ body: 'flex-row gap-0 p-0 sm:p-0' }">
+    <template #body>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <UDashboardNavbar :ui="{ root: 'gap-2', left: 'flex-1' }">
+          <template #left>
+            <ChatTabs :current="sessionId" />
+          </template>
+          <template #right>
+            <UButton
+              icon="i-tabler-layout-sidebar-right"
+              color="neutral"
+              variant="ghost"
+              square
+              :aria-pressed="paneOpen"
+              aria-label="Toggle the side panel: artifacts, terminal, browser and files"
+              :ui="{ leadingIcon: 'size-4' }"
+              @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
+            />
+          </template>
+        </UDashboardNavbar>
+        <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
+          <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 pt-6 pb-5">
+            <template v-for="entry in timeline" :key="entry.id">
+              <ChatMessage
+                v-if="entry.kind === 'message'"
+                :message="entry.message"
+                :workspace-id="session?.workspaceId"
+                @retry="retry(entry.message)"
+              />
+              <ApprovalCard v-else :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+            </template>
+          </div>
+        </div>
+
+        <div class="shrink-0 px-8 pb-3">
+          <ChatComposer
+            v-model="prompt"
+            v-model:files="files"
+            :status="status"
+            :disabled="agent?.status !== 'active'"
+            :placeholder="agent?.status === 'paused' ? `${agent.name} is paused` : undefined"
+            class="mx-auto max-w-174"
+            @submit="send"
+            @stop="stop"
+          >
+            <template #agent>
+              <UButton
+                v-if="agent"
+                :label="agentLabel"
+                :to="`/settings/agents/${agent.id}`"
+                color="neutral"
+                variant="ghost"
+                class="h-6.5 min-w-0 truncate px-2"
+              />
+            </template>
+          </ChatComposer>
+        </div>
+      </div>
+
+      <WorkspacePane
+        v-if="paneOpen && session"
+        v-model:tab="paneTab"
+        :workspace-id="session.workspaceId"
+        :artifacts="artifacts"
+        class="w-90 shrink-0 border-s border-(--border) max-md:hidden"
+        @close="paneOpen = false"
+      />
+    </template>
+  </UDashboardPanel>
+</template>

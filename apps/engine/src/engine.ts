@@ -1,0 +1,273 @@
+import { join } from 'node:path';
+import { AgentStore } from './agents/agent-store.js';
+import { loadRoles, type Role } from './agents/roles.js';
+import { Approvals, approvalDecided } from './chat/approvals.js';
+import { ChatStore } from './chat/chat-store.js';
+import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
+import { ToolGrants } from './cli-agents/tool-grants.js';
+import { type Clock, systemClock } from './clock.js';
+import type { EngineConfig } from './config.js';
+import { Connectors } from './connectors/connectors.js';
+import { type Db, openDatabase } from './db/database.js';
+import { EngineEvents } from './events.js';
+import { type Install, loadInstall } from './install.js';
+import { log } from './log.js';
+import { type Embedder, localEmbedder } from './memory/embedder.js';
+import { MemoryStore } from './memory/memory-store.js';
+import { ModelStore } from './models/model-store.js';
+import { type Job, LANES } from './queue/job.js';
+import { Queue } from './queue/queue.js';
+import { createWake, type Wake } from './queue/wake.js';
+import { type JobContext, LaneWorker } from './queue/worker.js';
+import type { SandboxManager } from './sandbox/manager.js';
+import { createSandbox, subscriptionsOf } from './sandbox/setup.js';
+import { type Keychain, systemKeychain } from './secrets/keychain.js';
+import { Vault } from './secrets/vault.js';
+import { type StageHandlers, TaskRunner } from './tasks/runner.js';
+import { TaskStore } from './tasks/task-store.js';
+import { REQUEST_TASK, requestHandlers } from './team/requests.js';
+import { teamTools } from './team/tools.js';
+import { toolCatalog } from './tools/catalog.js';
+import { codingTool } from './tools/coding.js';
+import { fileTools } from './tools/files.js';
+import { memoryTools } from './tools/memory.js';
+import { browserTool, shellTools } from './tools/sandbox.js';
+import { webFetch } from './tools/web-fetch.js';
+import { WorkspaceFiles } from './workspaces/files.js';
+
+interface EngineParts {
+  config: EngineConfig;
+  install: Install;
+  db: Db;
+  wake: Wake;
+  queue: Queue;
+  tasks: TaskStore;
+  runner: TaskRunner;
+  events: EngineEvents;
+  clock: Clock;
+  models: ModelStore;
+  agents: AgentStore;
+  chat: ChatStore;
+  chatService: ChatService;
+  memory: MemoryStore;
+  roles: () => Promise<readonly Role[]>;
+  grants: ToolGrants;
+  port: { value: number };
+  files: WorkspaceFiles;
+  approvals: Approvals;
+  sandbox: SandboxManager;
+  connectors: Connectors;
+}
+
+export interface EngineOptions {
+  clock?: Clock;
+  /** Tests pass an in-memory keychain; the app uses the OS keychain. */
+  keychain?: Keychain;
+  /** Tests pass a fake; the app runs a local model, loaded on first use. */
+  embedder?: Embedder;
+}
+
+/** The composition root: wires the plain-TypeScript core. Nest only exposes it over HTTP. */
+export class Engine {
+  readonly config: EngineConfig;
+  readonly install: Install;
+  readonly db: Db;
+  readonly queue: Queue;
+  readonly tasks: TaskStore;
+  readonly runner: TaskRunner;
+  readonly events: EngineEvents;
+  readonly clock: Clock;
+  readonly models: ModelStore;
+  readonly agents: AgentStore;
+  readonly chat: ChatStore;
+  readonly chatService: ChatService;
+  readonly memory: MemoryStore;
+  readonly approvals: Approvals;
+  /** Role templates, read once and cached. */
+  readonly roles: () => Promise<readonly Role[]>;
+  /** Tools lent to CLI agents over MCP, per task. */
+  readonly grants: ToolGrants;
+  /** Workspace folders on this machine (WS-2). */
+  readonly files: WorkspaceFiles;
+  /** Workspace sandboxes (WS-3). */
+  readonly sandbox: SandboxManager;
+  /** Composio toolkits and MCP servers (J8). */
+  readonly connectors: Connectors;
+  readonly #port: { value: number };
+  readonly #wake: Wake;
+  readonly #workers: LaneWorker[] = [];
+
+  private constructor(parts: EngineParts) {
+    this.config = parts.config;
+    this.install = parts.install;
+    this.db = parts.db;
+    this.#wake = parts.wake;
+    this.queue = parts.queue;
+    this.tasks = parts.tasks;
+    this.runner = parts.runner;
+    this.events = parts.events;
+    this.clock = parts.clock;
+    this.models = parts.models;
+    this.agents = parts.agents;
+    this.chat = parts.chat;
+    this.chatService = parts.chatService;
+    this.memory = parts.memory;
+    this.roles = parts.roles;
+    this.grants = parts.grants;
+    this.files = parts.files;
+    this.sandbox = parts.sandbox;
+    this.approvals = parts.approvals;
+    this.connectors = parts.connectors;
+    this.#port = parts.port;
+  }
+
+  static async open(config: EngineConfig, options: EngineOptions = {}): Promise<Engine> {
+    const clock = options.clock ?? systemClock;
+    // Known once the server listens; tool grants hand CLI agents a URL on it.
+    const port = { value: 0 };
+    const install = await loadInstall(config.home);
+    const db = await openDatabase(config.database);
+    const wake = await createWake(db);
+    const queue = new Queue(db, clock, wake);
+    const tasks = new TaskStore(db, queue, clock);
+    const events = new EngineEvents();
+    const handlers = new Map<string, StageHandlers>();
+    const approvals = new Approvals(db, clock, events, tasks);
+    const runner = new TaskRunner({
+      db,
+      clock,
+      tasks,
+      events,
+      handlers: (kind) => handlers.get(kind),
+      waitChecks: { approval: approvalDecided(approvals) },
+    });
+    const vault = new Vault(
+      db,
+      options.keychain ?? systemKeychain(),
+      `vault-${install.installId}`,
+      clock,
+    );
+    const models = new ModelStore(db, vault, clock);
+    let roleList: Promise<readonly Role[]> | undefined;
+    const roles = () => {
+      // A failed read is not cached, so fixing the files and asking again works.
+      roleList ??= loadRoles(config.rolesDir).catch((error: unknown) => {
+        roleList = undefined;
+        throw error;
+      });
+      return roleList;
+    };
+    const chat = new ChatStore(db, clock, events);
+    const agents = new AgentStore(db, clock, chat, roles, (tenantId) =>
+      models.defaultChain(tenantId),
+    );
+    const memory = new MemoryStore(
+      db,
+      clock,
+      options.embedder ?? localEmbedder(join(config.home, 'models'), clock),
+    );
+    const files = new WorkspaceFiles(db, clock, config.home);
+    const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
+    const sandbox = createSandbox(config, db, events, clock, files);
+    const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
+    const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
+    const builtInTools = [
+      webFetch,
+      ...sandboxTools,
+      ...memoryTools(memory),
+      ...teamTools({ db, clock, agents, roles }),
+      browserTool(sandbox, events),
+      codingTool({
+        grants,
+        home: config.home,
+        lend: () => sandboxTools,
+        subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
+      }),
+    ];
+    const tools = toolCatalog(builtInTools, (tenantId, keys) =>
+      connectors.toolsFor(tenantId, keys),
+    );
+    const chatDeps = {
+      db,
+      clock,
+      events,
+      tasks,
+      runner,
+      chat,
+      agents,
+      models,
+      tools,
+      files,
+      grants,
+      approvals,
+      home: config.home,
+    };
+    const chatService = new ChatService(chatDeps);
+    handlers.set(CHAT_TASK, chatHandlers(chatDeps));
+    handlers.set(REQUEST_TASK, requestHandlers(chatDeps));
+    return new Engine({
+      config,
+      install,
+      db,
+      wake,
+      queue,
+      tasks,
+      runner,
+      events,
+      clock,
+      models,
+      agents,
+      chat,
+      chatService,
+      memory,
+      approvals,
+      roles,
+      grants,
+      port,
+      files,
+      sandbox,
+      connectors,
+    });
+  }
+
+  /** The HTTP server calls this once it knows its port. */
+  listeningOn(port: number): void {
+    this.#port.value = port;
+  }
+
+  get tenantId(): string {
+    return this.install.tenantId;
+  }
+
+  /** Start background work. Locally, leases left by a crashed process are released first. */
+  async start(): Promise<void> {
+    if (this.db.kind === 'sqlite') await this.queue.releaseAllLeases();
+    for (const lane of LANES) {
+      const worker = new LaneWorker(
+        lane,
+        this.db,
+        this.queue,
+        this.clock,
+        (job, context) => this.#route(job, context),
+        { onDead: this.runner.onDead },
+      );
+      worker.start();
+      this.#workers.push(worker);
+    }
+  }
+
+  async stop(): Promise<void> {
+    await Promise.all(this.#workers.map((worker) => worker.stop()));
+    this.sandbox.stopAll();
+    await this.connectors.close();
+    await this.memory.close();
+    await this.#wake.close();
+    await this.db.close();
+  }
+
+  #route(job: Job, context: JobContext): Promise<void> {
+    if (job.taskId) return this.runner.handle(job, context);
+    log.warn('job.no_handler', { jobId: job.id, kind: job.kind });
+    throw new Error(`No handler for job ${job.id}`);
+  }
+}

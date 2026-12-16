@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { Id, Timestamp } from './ids.js';
+import { ModelChain, ModelChoice } from './models.js';
+
+export const Access = z.object({
+  connectors: z.array(z.string()),
+  tools: z.array(z.string()),
+});
+export type Access = z.infer<typeof Access>;
+
+export const AgentStatus = z.enum(['active', 'paused', 'fired']);
+
+export const Agent = z.object({
+  id: Id,
+  workspaceId: Id,
+  roleId: z.string().nullable(),
+  roleVersion: z.string().nullable(),
+  name: z.string(),
+  jobDescription: z.string(),
+  access: Access,
+  manager: z.string(),
+  /** Empty when every model it had was removed: it then asks for one. */
+  models: z.array(ModelChoice).max(3),
+  status: AgentStatus,
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+});
+export type Agent = z.infer<typeof Agent>;
+
+/**
+ * The hiring fields (J2). Name and job description default from the role; models default to the
+ * first model of the first source.
+ */
+export const HireAgent = z.object({
+  roleId: z.string().optional(),
+  name: z.string().min(1).max(80).optional(),
+  jobDescription: z.string().min(1).max(20_000).optional(),
+  access: Access.optional(),
+  models: ModelChain.optional(),
+});
+export type HireAgent = z.infer<typeof HireAgent>;
+
+export const UpdateAgent = HireAgent.omit({ roleId: true }).extend({
+  status: z.enum(['active', 'paused']).optional(),
+});
+export type UpdateAgent = z.infer<typeof UpdateAgent>;
+
+/** How the role picker groups roles, in this order. */
+export const RoleCategory = z.enum(['work', 'engineering', 'growth', 'operations']);
+export type RoleCategory = z.infer<typeof RoleCategory>;
+
+export const RoleSummary = z.object({
+  id: z.string(),
+  version: z.string(),
+  name: z.string(),
+  /** The name a hired agent starts with. */
+  agentName: z.string(),
+  category: RoleCategory,
+  summary: z.string(),
+  /** SVG markup, to show as an image. */
+  avatar: z.string(),
+  /** A suggested first hire. */
+  lead: z.boolean(),
+  /** Prefills the new agent's personality, for the user to edit. */
+  jobDescription: z.string(),
+});
+export type RoleSummary = z.infer<typeof RoleSummary>;
+
+export const AgentUsage = z.object({
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  costMicros: z.number().int(),
+  tasks: z.number().int(),
+  timeMs: z.number().int(),
+});
+export type AgentUsage = z.infer<typeof AgentUsage>;

@@ -1,0 +1,126 @@
+import { z } from 'zod';
+import type { AgentStore } from '../agents/agent-store.js';
+import type { Role } from '../agents/roles.js';
+import type { Clock } from '../clock.js';
+import type { Db } from '../db/database.js';
+import { transaction } from '../db/transaction.js';
+import { actionKey } from '../tasks/release-gate.js';
+import { defineTool, type EngineTool, SELF_GROUP, type ToolContext } from '../tools/tool.js';
+import { announce } from './announcements.js';
+import { REQUEST_TASK, type RequestInput } from './requests.js';
+
+interface TeamDeps {
+  db: Db;
+  clock: Clock;
+  agents: AgentStore;
+  roles: () => Promise<readonly Role[]>;
+}
+
+function agentOf(context: ToolContext): string {
+  if (!context.agentId) throw new Error('Only an agent can do this');
+  return context.agentId;
+}
+
+/**
+ * Working with the other agents (MA-1, MA-2): see who does what, ask a question, hand over a
+ * job, or announce something. Requests become tasks for the other agent with no more scope
+ * than the asker has (MA-4); the answer comes back when it is ready.
+ */
+export function teamTools(deps: TeamDeps): EngineTool[] {
+  const request = async (
+    mode: RequestInput['mode'],
+    agentId: string,
+    text: string,
+    context: ToolContext,
+  ) => {
+    const from = agentOf(context);
+    const receiver = await deps.agents.get(context.tenantId, agentId);
+    if (receiver?.status !== 'active' || receiver.id === from) {
+      return { sent: false, note: 'No such teammate. Use list_team to see who is available.' };
+    }
+    if (!context.spawn) throw new Error('Requests to teammates need a task');
+    const input: RequestInput = { mode, text, fromAgentId: from };
+    await context.spawn(actionKey(`${mode}:${agentId}`, text), {
+      kind: REQUEST_TASK,
+      input,
+      goal: `${mode === 'ask' ? 'Answer' : 'Do'}: ${text.slice(0, 200)}`,
+      doneWhen: 'Answered or done, declined, or a counter-proposal made',
+      scope: { tools: receiver.access.tools, connectors: receiver.access.connectors },
+      budget: {},
+      agentId: receiver.id,
+      workspaceId: receiver.workspaceId,
+      delegated: true,
+    });
+    return {
+      sent: true,
+      note: `Sent to ${receiver.name}. Their reply is posted to the user when it arrives; don't wait for it.`,
+    };
+  };
+
+  return [
+    defineTool({
+      name: 'list_team',
+      group: SELF_GROUP,
+      description:
+        'The other agents on the team: what each does and which requests it accepts. Use it before asking or assigning.',
+      input: z.object({}),
+      label: () => 'Looking up the team',
+      run: async (_input, context) => {
+        const roles = await deps.roles();
+        return (await deps.agents.list(context.tenantId))
+          .filter((agent) => agent.status === 'active' && agent.id !== context.agentId)
+          .map((agent) => {
+            const role = roles.find((each) => each.id === agent.roleId);
+            return {
+              id: agent.id,
+              name: agent.name,
+              does: role?.summary ?? agent.jobDescription.slice(0, 200),
+              accepts: role?.accepts ?? [],
+            };
+          });
+      },
+    }),
+    defineTool({
+      name: 'ask_agent',
+      group: SELF_GROUP,
+      description: 'Ask a teammate a question within their job, e.g. keywords from an SEO agent.',
+      input: z.object({
+        agentId: z.string().describe('From list_team'),
+        question: z.string().trim().min(3).max(4000),
+      }),
+      label: ({ question }) => `Asking a teammate: ${question.slice(0, 60)}`,
+      run: ({ agentId, question }, context) => request('ask', agentId, question, context),
+    }),
+    defineTool({
+      name: 'assign_to_agent',
+      group: SELF_GROUP,
+      description:
+        'Hand a job to a teammate whose role covers it, e.g. a header image to a design agent. Describe the result you need.',
+      input: z.object({
+        agentId: z.string().describe('From list_team'),
+        job: z.string().trim().min(3).max(4000),
+      }),
+      label: ({ job }) => `Assigning to a teammate: ${job.slice(0, 60)}`,
+      run: ({ agentId, job }, context) => request('assign', agentId, job, context),
+    }),
+    defineTool({
+      name: 'announce',
+      group: SELF_GROUP,
+      description:
+        'Tell the whole team something they should know, e.g. "The spring post is published". No reply expected.',
+      input: z.object({ text: z.string().trim().min(3).max(500) }),
+      label: ({ text }) => `Announcing: ${text.slice(0, 60)}`,
+      run: async ({ text }, context) => {
+        await transaction(deps.db, (tx) =>
+          announce(tx, {
+            tenantId: context.tenantId,
+            agentId: agentOf(context),
+            text,
+            at: deps.clock.now(),
+          }),
+        );
+        return { announced: true };
+      },
+    }),
+  ];
+}

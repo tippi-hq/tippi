@@ -1,0 +1,47 @@
+{
+  "name": "@tippi/engine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "check:boot": "node scripts/check-boot.mjs",
+    "start": "node --disable-warning=ExperimentalWarning dist/main.js"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "@types/ws": "8.18.2",
+    "tsx": "4.23.16"
+  },
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.15.0",
+    "@agentclientprotocol/sdk": "2.15.0",
+    "@ai-sdk/anthropic": "4.0.120",
+    "@ai-sdk/google": "4.0.139",
+    "@ai-sdk/openai": "4.0.134",
+    "@ai-sdk/openai-compatible": "3.0.105",
+    "@tippi/protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@huggingface/transformers": "4.3.2",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "ai": "7.1.5",
+    "kysely": "0.29.9",
+    "pg": "8.23.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "sqlite-vec": "0.1.9",
+    "ulid": "3.0.2",
+    "ws": "8.23.2",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  }
+}

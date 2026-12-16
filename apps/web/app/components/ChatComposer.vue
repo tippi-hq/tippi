@@ -1,0 +1,52 @@
+<script setup lang="ts">
+/** The message box: attach files (CHAT-3), see or pick the agent, then send or stop (CHAT-2). */
+defineProps<{ status: 'ready' | 'submitted' | 'streaming'; disabled?: boolean; placeholder?: string }>();
+const emit = defineEmits<{ submit: []; stop: [] }>();
+const prompt = defineModel<string>({ required: true });
+const files = defineModel<File[]>('files', { required: true });
+const { sendWith } = usePreferences();
+// The box is styled through class: ChatPrompt hands its ui object to the textarea inside it too.
+</script>
+
+<template>
+  <UChatPrompt
+    v-model="prompt"
+    v-model:files="files"
+    variant="naked"
+    :rows="2"
+    :submit-on-enter="sendWith === 'enter'"
+    :attachment="{ removable: true }"
+    :disabled="disabled"
+    :placeholder="placeholder ?? 'Reply, or attach files'"
+    class="tp-field gap-0 rounded-[10px] border border-(--border-input) bg-(--raised) p-0 shadow-(--shadow-sm) before:hidden"
+    :ui="{
+      files: 'mt-0 px-3 pt-2.5',
+      body: 'gap-0',
+      base: 'px-3 pt-2.5 pb-0.5 text-[13px] leading-5 text-(--text)',
+      footer: 'gap-0.5 px-1.5 pt-1 pb-1.5',
+    }"
+    @submit="emit('submit')"
+  >
+    <template #footer="{ open }">
+      <div class="flex min-w-0 items-center gap-0.5">
+        <UButton icon="i-tabler-paperclip" color="neutral" variant="ghost" square aria-label="Attach files" class="size-6.5" @click="open()" />
+        <slot name="agent" />
+      </div>
+      <UChatPromptSubmit
+        :status="status"
+        color="primary"
+        variant="solid"
+        icon="i-tabler-arrow-up"
+        streaming-icon="i-tabler-player-stop-filled"
+        submitted-icon="i-tabler-player-stop-filled"
+        streaming-color="primary"
+        streaming-variant="solid"
+        submitted-color="primary"
+        submitted-variant="solid"
+        square
+        class="size-6.5 rounded-md p-0 [--icon-stroke:2.25]"
+        @stop="emit('stop')"
+      />
+    </template>
+  </UChatPrompt>
+</template>

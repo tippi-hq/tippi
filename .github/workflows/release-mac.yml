@@ -2,6 +2,7 @@ name: release-mac
 
 # Every merge to main that passes CI ships a signed, notarized tippi DMG as a GitHub release.
 # The patch version goes up by one each release; set major and minor in apps/engine/package.json.
+# Signing secrets live in the "release" environment: set them with apps/macos/scripts/set-release-secrets.sh.
 on:
   workflow_run:
     workflows: [ci]
@@ -19,19 +20,26 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    # Only pushes to this repo's main release; a fork's run never reaches the secrets.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: macos-26
+    # The signing secrets live in this environment, which only accepts jobs from main.
+    environment: release
     env:
       COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
       SIGN_IDENTITY: "Developer ID Application: BitQit Private Limited (2YQW256Z8K)"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.COMMIT }}
           # The build number counts commits, and the version reads earlier release tags.
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm

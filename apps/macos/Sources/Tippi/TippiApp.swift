@@ -195,7 +195,8 @@ struct MenuContent: View {
             openWindow(id: "main")
             NSApp.activate()
         }
-        Toggle("Open at login", isOn: Binding(get: { openAtLogin }, set: setOpenAtLogin))
+        // A closure, not the method itself: Swift 6.3 crashes converting a method to this setter.
+        Toggle("Open at login", isOn: Binding(get: { openAtLogin }, set: { setOpenAtLogin($0) }))
             // Settings in the page can change it too.
             .onAppear { openAtLogin = LoginItem.isEnabled }
         Divider()

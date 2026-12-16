@@ -2,9 +2,9 @@
 import PackageDescription
 
 // The thin macOS shell: window, menu bar, launch at login, the engine process and the sandbox host.
-// Built with SwiftPM and assembled into Dotkin.app by scripts/bundle.sh.
+// Built with SwiftPM and assembled into tippi.app by scripts/bundle.sh.
 let package = Package(
-    name: "Dotkin",
+    name: "Tippi",
     platforms: [.macOS(.v26)],
     dependencies: [
         // Linux sandboxes on the Mac (docs/platform-tech-decisions.md, "Sandboxes"). Exact: it is
@@ -15,14 +15,14 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "Dotkin",
-            dependencies: ["DotkinSandbox"],
-            path: "Sources/Dotkin",
+            name: "Tippi",
+            dependencies: ["TippiSandbox"],
+            path: "Sources/Tippi",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // Kept apart from the UI so it builds and tests without AppKit.
         .target(
-            name: "DotkinSandbox",
+            name: "TippiSandbox",
             dependencies: [
                 .product(name: "Containerization", package: "containerization"),
                 .product(name: "ContainerizationArchive", package: "containerization"),
@@ -32,13 +32,13 @@ let package = Package(
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
             ],
-            path: "Sources/DotkinSandbox",
+            path: "Sources/TippiSandbox",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
-            name: "DotkinSandboxTests",
-            dependencies: ["DotkinSandbox"],
-            path: "Tests/DotkinSandboxTests",
+            name: "TippiSandboxTests",
+            dependencies: ["TippiSandbox"],
+            path: "Tests/TippiSandboxTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]

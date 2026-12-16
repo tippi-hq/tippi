@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import DotkinSandbox
+@testable import TippiSandbox
 
 private let id = "01KCJ5Z8Q3M4N5P6R7S8T9V0WX"
 

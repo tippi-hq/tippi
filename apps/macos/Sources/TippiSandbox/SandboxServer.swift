@@ -4,8 +4,8 @@ import NIOHTTP1
 import NIOPosix
 import OSLog
 
-/// Where the engine reaches the sandbox host. The engine gets these as DOTKIN_SANDBOX_URL and
-/// DOTKIN_SANDBOX_TOKEN.
+/// Where the engine reaches the sandbox host. The engine gets these as TIPPI_SANDBOX_URL and
+/// TIPPI_SANDBOX_TOKEN.
 public struct SandboxEndpoint: Sendable {
     public let url: String
     public let token: String
@@ -18,7 +18,7 @@ public enum SandboxServer {
     private typealias Connection = NIOAsyncChannel<HTTPServerRequestPart, HTTPServerResponsePart>
     private typealias Outbound = NIOAsyncChannelOutboundWriter<HTTPServerResponsePart>
     private static let maxBodyBytes = 1 << 20
-    private static let logger = Logger(subsystem: "app.dotkin.mac", category: "sandbox")
+    private static let logger = Logger(subsystem: "dev.tippi.mac", category: "sandbox")
 
     private enum Reply {
         case json(Int, Data)

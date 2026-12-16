@@ -1,0 +1,109 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// The engine-served web UI. Links that leave the engine open in the default browser.
+struct WebView: NSViewRepresentable {
+    let url: URL
+    let origin: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator(origin: origin) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(Self.shellScript)
+        configuration.userContentController.add(context.coordinator, name: "window")
+        configuration.userContentController.addScriptMessageHandler(
+            LoginItemBridge(), contentWorld: .page, name: LoginItemBridge.name
+        )
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
+        view.allowsBackForwardNavigationGestures = true
+        view.underPageBackgroundColor = .tippiBackground
+        view.load(URLRequest(url: url))
+        return view
+    }
+
+    func updateNSView(_ view: WKWebView, context: Context) {
+        // A restarted engine has a new port and token: load its bootstrap link.
+        guard context.coordinator.origin != origin else { return }
+        context.coordinator.origin = origin
+        view.load(URLRequest(url: url))
+    }
+
+    /// Tells the page it runs in the Mac app, and lets the empty parts of its top row move the
+    /// window, as a title bar would: a web view never moves the window itself.
+    private static let shellScript = WKUserScript(
+        source: """
+        document.documentElement.dataset.shell = 'mac';
+        addEventListener('mousedown', (event) => {
+          if (event.button !== 0 || event.clientY > \(WindowChrome.topBarHeight)) return;
+          if (event.target.closest('a, button, input, textarea, select, label, [contenteditable], [tabindex]:not([tabindex="-1"])')) return;
+          window.webkit.messageHandlers.window.postMessage(event.detail === 2 ? 'double-click' : 'drag');
+        });
+        """,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+    )
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        var origin: URL
+
+        init(origin: URL) { self.origin = origin }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let window = message.webView?.window else { return }
+            guard message.body as? String == "double-click" else {
+                if let event = NSApp.currentEvent { window.performDrag(with: event) }
+                return
+            }
+            // The user's choice in Desktop & Dock: "Double-click a window's title bar to".
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": window.performMiniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
+        }
+
+        private func isEngine(_ url: URL?) -> Bool {
+            url?.host() == origin.host() && url?.port == origin.port
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor action: WKNavigationAction
+        ) async -> WKNavigationActionPolicy {
+            if isEngine(action.request.url) { return .allow }
+            if let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme) {
+                NSWorkspace.shared.open(url)
+            }
+            return .cancel
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for action: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = action.request.url { NSWorkspace.shared.open(url) }
+            return nil
+        }
+
+        /// WebKit on macOS shows no file picker unless the app does: without this, attaching does nothing.
+        func webView(
+            _ webView: WKWebView,
+            runOpenPanelWith parameters: WKOpenPanelParameters,
+            initiatedByFrame frame: WKFrameInfo
+        ) async -> [URL]? {
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.canChooseDirectories = parameters.allowsDirectories
+            guard let window = webView.window else {
+                return panel.runModal() == .OK ? panel.urls : nil
+            }
+            return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
+        }
+    }
+}

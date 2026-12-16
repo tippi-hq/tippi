@@ -53,17 +53,17 @@ public actor SandboxHost {
     private var live: [String: Live] = [:]
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
-    private let logger = Logger(subsystem: "app.dotkin.mac", category: "sandbox")
+    private let logger = Logger(subsystem: "dev.tippi.mac", category: "sandbox")
 
     public init(root: URL) throws {
         assets = try SandboxAssets(root: root)
     }
 
-    /// `$DOTKIN_HOME/sandbox`, else beside the engine's data in Application Support.
+    /// `$TIPPI_HOME/sandbox`, else beside the engine's data in Application Support.
     public static func defaultRoot(environment: [String: String]) -> URL {
         let home =
-            environment["DOTKIN_HOME"].map { URL(filePath: $0) }
-            ?? URL.applicationSupportDirectory.appending(path: "Dotkin")
+            environment["TIPPI_HOME"].map { URL(filePath: $0) }
+            ?? URL.applicationSupportDirectory.appending(path: "tippi")
         return home.appending(path: "sandbox")
     }
 

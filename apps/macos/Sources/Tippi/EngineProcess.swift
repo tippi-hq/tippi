@@ -1,4 +1,4 @@
-import DotkinSandbox
+import TippiSandbox
 import Foundation
 import Observation
 import OSLog
@@ -10,7 +10,7 @@ import OSLog
 final class EngineProcess {
     enum State: Equatable {
         case starting
-        case ready(url: URL, origin: URL, token: String)
+        case ready(url: URL, origin: URL)
         case failed(String)
     }
 
@@ -22,7 +22,7 @@ final class EngineProcess {
     private var process: Process?
     private var quickFailures = 0
     private var stopping = false
-    private let logger = Logger(subsystem: "app.dotkin.mac", category: "engine")
+    private let logger = Logger(subsystem: "dev.tippi.mac", category: "engine")
     private static let maxQuickFailures = 5
 
     func start() {
@@ -31,7 +31,7 @@ final class EngineProcess {
         do {
             try launch()
         } catch {
-            state = .failed("Dotkin’s engine could not start: \(error.localizedDescription)")
+            state = .failed("tippi’s engine could not start: \(error.localizedDescription)")
         }
     }
 
@@ -56,12 +56,12 @@ final class EngineProcess {
             engine.appending(path: "app/dist/main.js").path,
         ]
         var environment = ProcessInfo.processInfo.environment
-        environment["DOTKIN_WEB_DIR"] = resources.appending(path: "web").path
-        environment["DOTKIN_ROLES_DIR"] = resources.appending(path: "roles").path
-        environment["DOTKIN_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        environment["TIPPI_WEB_DIR"] = resources.appending(path: "web").path
+        environment["TIPPI_ROLES_DIR"] = resources.appending(path: "roles").path
+        environment["TIPPI_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         if let sandbox {
-            environment["DOTKIN_SANDBOX_URL"] = sandbox.url
-            environment["DOTKIN_SANDBOX_TOKEN"] = sandbox.token
+            environment["TIPPI_SANDBOX_URL"] = sandbox.url
+            environment["TIPPI_SANDBOX_TOKEN"] = sandbox.token
         }
         process.environment = environment
 
@@ -97,15 +97,13 @@ final class EngineProcess {
         guard
             let ready = try? JSONDecoder().decode(ReadyLine.self, from: line),
             let url = URL(string: ready.url),
-            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "token" })?.value,
             let origin = URL(string: "http://127.0.0.1:\(ready.port)")
         else {
-            state = .failed("Dotkin’s engine started but did not report where it is.")
+            state = .failed("tippi’s engine started but did not report where it is.")
             return
         }
         logger.info("engine ready on port \(ready.port)")
-        state = .ready(url: url, origin: origin, token: token)
+        state = .ready(url: url, origin: origin)
     }
 
     private func exited(status: Int32, after seconds: TimeInterval) {
@@ -114,7 +112,7 @@ final class EngineProcess {
         logger.error("engine exited with status \(status)")
         quickFailures = seconds < 30 ? quickFailures + 1 : 0
         if quickFailures >= Self.maxQuickFailures {
-            state = .failed("Dotkin’s engine keeps stopping. Its log is in ~/Library/Logs/Dotkin.")
+            state = .failed("tippi’s engine keeps stopping. Its log is in ~/Library/Logs/tippi.")
             return
         }
         state = .starting
@@ -139,7 +137,7 @@ private struct ReadyLine: Decodable {
 enum ShellError: LocalizedError {
     case missingResources
 
-    var errorDescription: String? { "The app bundle is incomplete. Reinstall Dotkin." }
+    var errorDescription: String? { "The app bundle is incomplete. Reinstall tippi." }
 }
 
 /// Collects bytes until the first newline. Used from one reader thread at a time.
@@ -157,7 +155,7 @@ private final class LineBuffer: @unchecked Sendable {
 enum EngineLog {
     static func handle() throws -> FileHandle {
         let directory = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Logs/Dotkin")
+            .appending(path: "Library/Logs/tippi")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "engine.log")
         if !FileManager.default.fileExists(atPath: file.path) {

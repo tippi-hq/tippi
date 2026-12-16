@@ -26,7 +26,7 @@ actor SandboxAssets {
     private let downloads: URL
     private var preparing: Task<Void, Never>?
     private var detail: String?
-    private let logger = Logger(subsystem: "app.dotkin.mac", category: "sandbox")
+    private let logger = Logger(subsystem: "dev.tippi.mac", category: "sandbox")
 
     init(root: URL) throws {
         imageStore = try ImageStore(path: root.appending(path: "store"))

@@ -1,13 +1,13 @@
 name: release-mac
 
-# Every merge to main that passes CI ships a signed, notarized tippi DMG as a GitHub release.
+# Once a day, the newest main commit that passed CI ships as a signed, notarized tippi DMG on
+# GitHub releases, unless it shipped already. Run it by hand to release sooner.
 # The patch version goes up by one each release; set major and minor in apps/engine/package.json.
 # Signing secrets live in the "release" environment: set them with apps/macos/scripts/set-release-secrets.sh.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
+  schedule:
+    # 02:00 in India (20:30 UTC), so the day's build is waiting in the morning.
+    - cron: "30 20 * * *"
   workflow_dispatch:
 
 # Releases run one at a time, so two never take the same version.
@@ -15,22 +15,46 @@ concurrency:
   group: release-mac
   cancel-in-progress: false
 
-permissions:
-  contents: write
-
 jobs:
+  # On a small Linux runner, so a day without changes never starts a Mac.
+  pick:
+    # Forks don't release.
+    if: github.repository == 'tippi-hq/tippi'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.pick.outputs.commit }}
+    steps:
+      - name: Pick the commit
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+            --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          if [ -z "$commit" ]; then
+            echo "No push to main has passed CI yet."
+            exit 0
+          fi
+          # A release tags its commit, so a tagged commit has shipped.
+          if gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].object.sha' | grep -qx "$commit"; then
+            echo "$commit is released already: nothing new on main."
+            exit 0
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
   release:
-    # Only pushes to this repo's main release; a fork's run never reaches the secrets.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+    needs: pick
+    if: needs.pick.outputs.commit != ''
     runs-on: macos-26
     # The signing secrets live in this environment, which only accepts jobs from main.
     environment: release
+    permissions:
+      contents: write
     env:
-      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      COMMIT: ${{ needs.pick.outputs.commit }}
       SIGN_IDENTITY: "Developer ID Application: BitQit Private Limited (2YQW256Z8K)"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

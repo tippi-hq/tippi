@@ -10,7 +10,6 @@ struct TippiApp: App {
     var body: some Scene {
         Window("tippi", id: "main") {
             MainView(engine: appDelegate.engine, notifications: appDelegate.notifications)
-                .frame(minWidth: 800, minHeight: 560)
                 .background(Color(nsColor: .tippiBackground))
                 .background(WindowChrome())
                 // No title bar of its own: the page runs under it and the window buttons sit in
@@ -80,13 +79,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct MainView: View {
     let engine: EngineProcess
     let notifications: Notifications
+    /// Grows with the page's text size (see PageZoomBridge).
+    @State private var minWidth = WindowChrome.minWidth
 
     var body: some View {
+        content.frame(minWidth: minWidth, minHeight: 560)
+    }
+
+    @ViewBuilder private var content: some View {
         switch engine.state {
         case .starting:
             StartingView()
         case let .ready(url, origin):
-            WebView(url: url, origin: origin, notifications: notifications)
+            WebView(url: url, origin: origin, notifications: notifications) { minWidth = $0 }
                 .ignoresSafeArea()
         case let .failed(message):
             ContentUnavailableView {
@@ -136,6 +141,9 @@ struct StartingView: View {
 struct WindowChrome: NSViewRepresentable {
     /// The height of the compact toolbar row the window buttons are centred in.
     static let topBarHeight = 40
+    /// Below this width the page switches to its narrow layout (its lg breakpoint, 1024 CSS
+    /// pixels), which hides the sidebar and has no room for the window buttons.
+    static let minWidth: CGFloat = 1024
 
     func makeNSView(context: Context) -> NSView { NSView() }
 

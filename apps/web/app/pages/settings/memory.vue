@@ -165,7 +165,7 @@ async function clearAll() {
       />
       <SettingsRow v-for="{ memory, agent } in shown" :key="memory.id" :label="memory.content">
         <template #label>
-          <span class="block truncate" :title="memory.content">{{ memory.content }}</span>
+          <span class="block truncate select-text" :title="memory.content">{{ memory.content }}</span>
         </template>
         <UBadge :label="KIND_LABELS[memory.kind]" variant="outline" />
         <span class="flex w-26 items-center gap-1.5 text-[12px] text-(--text-3)">

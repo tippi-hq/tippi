@@ -22,8 +22,9 @@ const field = {
 };
 const menu = {
   content: 'bg-(--raised) shadow-(--shadow) ring-0 rounded-lg',
-  item: 'h-7 px-2 py-0 gap-2 items-center text-[12.5px] text-(--text) before:inset-0 before:rounded-sm data-highlighted:not-data-disabled:before:bg-(--hover) data-highlighted:not-data-disabled:text-(--text)',
+  item: 'min-h-7 px-2 py-1 gap-2 items-center text-[12.5px] text-(--text) before:inset-0 before:rounded-sm data-highlighted:not-data-disabled:before:bg-(--hover) data-highlighted:not-data-disabled:text-(--text)',
   itemLeadingIcon: 'size-3.75 text-(--icon)',
+  itemDescription: 'text-[11.5px] leading-4 text-(--text-3)',
   separator: 'mx-0.5 my-1 bg-(--border)',
 };
 
@@ -282,7 +283,7 @@ export default defineAppConfig({
       slots: {
         root: 'bg-(--raised) ring-0 shadow-(--shadow) rounded-lg p-3',
         title: 'text-[12.5px]',
-        description: 'text-[12px] text-(--text-2)',
+        description: 'text-[12px] text-(--text-2) select-text',
       },
     },
     dashboardPanel: {
@@ -290,7 +291,7 @@ export default defineAppConfig({
     },
     dashboardNavbar: {
       slots: {
-        root: 'h-11 border-(--border) px-0 sm:px-0 ps-[calc(--spacing(3.5)+var(--tp-header-inset,0px))] pe-2.5 sm:ps-[calc(--spacing(3.5)+var(--tp-header-inset,0px))] sm:pe-2.5',
+        root: 'h-11 border-(--border) px-0 sm:px-0 ps-3.5 pe-2.5 sm:ps-3.5 sm:pe-2.5',
         title: 'text-[13px] font-semibold text-(--strong)',
       },
     },

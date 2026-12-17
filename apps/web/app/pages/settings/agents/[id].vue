@@ -217,7 +217,6 @@ onMounted(load);
             v-model="instructions"
             aria-label="Instructions, in Markdown"
             rows="13"
-            spellcheck="false"
             maxlength="20000"
             class="tp-field block min-h-66 w-full resize-y rounded-md border border-(--border-input) bg-(--input) px-2.5 py-2 font-mono text-[12px] leading-[19px] text-(--text) outline-none focus-visible:border-(--border-strong)"
             @blur="saveInstructions"

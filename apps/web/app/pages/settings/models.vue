@@ -173,7 +173,7 @@ onMounted(async () => {
         </template>
         <template #label>
           {{ each.name }}
-          <span class="ms-1 font-mono text-[11px] font-normal text-(--text-3)">{{ each.command }}</span>
+          <span class="ms-1 font-mono text-[11px] font-normal text-(--text-3) select-text">{{ each.command }}</span>
         </template>
         <UButton v-if="each.canAdd" label="Use" color="neutral" variant="soft" :loading="busy" @click="addSubscription(each.kind)" />
         <UProgress v-if="each.download && 'progress' in each.download" :model-value="each.download.progress" size="xs" class="w-24" aria-label="Codex download" />
@@ -230,7 +230,7 @@ onMounted(async () => {
           />
         </SettingsRow>
         <div v-if="each.source && each.models.length" class="flex flex-col py-1.5 ps-15.5 pe-3.5">
-          <span v-for="model in each.models" :key="model.id" class="truncate py-1 font-mono text-[12px] text-(--text-2)">{{ model.id }}</span>
+          <span v-for="model in each.models" :key="model.id" class="truncate py-1 font-mono text-[12px] text-(--text-2) select-text">{{ model.id }}</span>
         </div>
       </template>
     </SettingsSection>

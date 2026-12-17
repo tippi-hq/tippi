@@ -7,6 +7,8 @@ struct WebView: NSViewRepresentable {
     let url: URL
     let origin: URL
     let notifications: Notifications
+    /// Takes the window width the page needs at its current text size.
+    let setMinWidth: (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(origin: origin, notifications: notifications) }
 
@@ -14,6 +16,7 @@ struct WebView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(Self.shellScript)
         configuration.userContentController.add(context.coordinator, name: "window")
+        configuration.userContentController.add(PageZoomBridge(setMinWidth: setMinWidth), name: PageZoomBridge.name)
         configuration.userContentController.addScriptMessageHandler(
             LoginItemBridge(), contentWorld: .page, name: LoginItemBridge.name
         )
@@ -45,7 +48,9 @@ struct WebView: NSViewRepresentable {
     }
 
     /// Tells the page it runs in the Mac app, and lets the empty parts of its top row move the
-    /// window, as a title bar would: a web view never moves the window itself.
+    /// window, as a title bar would: a web view never moves the window itself. The web view's
+    /// right-click menu (Reload, Back) is left out, except in text fields and on selected text,
+    /// where it offers Cut, Copy and Paste.
     private static let shellScript = WKUserScript(
         source: """
         document.documentElement.dataset.shell = 'mac';
@@ -53,6 +58,10 @@ struct WebView: NSViewRepresentable {
           if (event.button !== 0 || event.clientY > \(WindowChrome.topBarHeight)) return;
           if (event.target.closest('a, button, input, textarea, select, label, [contenteditable], [tabindex]:not([tabindex="-1"])')) return;
           window.webkit.messageHandlers.window.postMessage(event.detail === 2 ? 'double-click' : 'drag');
+        });
+        addEventListener('contextmenu', (event) => {
+          if (event.target.closest('input, textarea, [contenteditable]') || !getSelection().isCollapsed) return;
+          event.preventDefault();
         });
         """,
         injectionTime: .atDocumentStart,
@@ -121,5 +130,24 @@ struct WebView: NSViewRepresentable {
             }
             return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
         }
+    }
+}
+
+/// Settings' text size. The page posts a zoom factor and the web view zooms as ⌘+ would: CSS zoom
+/// would leave viewport units and popover positions measured at the unzoomed size.
+final class PageZoomBridge: NSObject, WKScriptMessageHandler {
+    static let name = "pageZoom"
+    private let setMinWidth: (CGFloat) -> Void
+
+    init(setMinWidth: @escaping (CGFloat) -> Void) {
+        self.setMinWidth = setMinWidth
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let zoom = message.body as? Double, (0.5...3).contains(zoom), let view = message.webView else { return }
+        view.pageZoom = zoom
+        // Zoomed, the page still needs its minimum width in CSS pixels, as far as the screen allows.
+        let screen = view.window?.screen ?? NSScreen.main
+        setMinWidth(min(WindowChrome.minWidth * zoom, screen?.visibleFrame.width ?? .infinity))
     }
 }

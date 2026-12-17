@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { RoleCategory, RoleSummary } from '@tippi/protocol';
 
-/** Every role, filtered by category or search. Picked roles carry the name the user gives them. */
-const props = defineProps<{ roles: RoleSummary[]; single?: boolean }>();
+/** Every role, filtered by category or search. Picked roles carry the name the user gives them.
+ *  `contained` scrolls the roles in a fixed box, so what follows the picker stays in view. */
+const props = defineProps<{ roles: RoleSummary[]; contained?: boolean }>();
 const picked = defineModel<string[]>('picked', { required: true });
-const names = defineModel<Record<string, string>>('names', { required: true });
+/** Names the user gave picked roles; a picker that hands off to a form can leave this unbound. */
+const names = defineModel<Record<string, string>>('names', { default: () => ({}) });
 
 const CATEGORIES: { value: RoleCategory | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -30,7 +32,7 @@ function toggle(role: RoleSummary) {
     picked.value = picked.value.filter((id) => id !== role.id);
     return;
   }
-  picked.value = props.single ? [role.id] : [...picked.value, role.id];
+  picked.value = [...picked.value, role.id];
 }
 
 function rename(role: RoleSummary, name: string) {
@@ -67,7 +69,10 @@ function rename(role: RoleSummary, name: string) {
         />
       </label>
     </div>
-    <fieldset class="grid h-89 auto-rows-min grid-cols-4 gap-2 overflow-y-auto pe-1 max-md:grid-cols-2">
+    <fieldset
+      class="grid auto-rows-min grid-cols-4 gap-2 max-md:grid-cols-2"
+      :class="{ 'h-89 overflow-y-auto pe-1': contained }"
+    >
       <legend class="sr-only">Roles</legend>
       <RoleCard
         v-for="role in shown"

@@ -10,19 +10,19 @@ const { options, refresh: loadModels } = useModelChoices();
 const roles = ref<RoleSummary[]>([]);
 /** The picked role's id as the picker's one-item list; empty when starting from scratch. */
 const picked = ref<string[]>([]);
-const names = ref<Record<string, string>>({});
 const scratch = ref(false);
 const hiring = ref(false);
 const form = reactive({ name: '', jobDescription: '', models: [] as ModelChoice[] });
 
 const role = computed(() => roles.value.find((each) => each.id === picked.value[0]));
-const name = computed(() => (role.value ? (names.value[role.value.id] ?? role.value.agentName) : form.name).trim());
+const name = computed(() => form.name.trim());
 const ready = computed(() => name.value !== '' && form.jobDescription.trim() !== '' && form.models.length > 0);
 
-// A role fills in the personality, for the user to make their own.
+// A role fills in the name and personality, for the user to make their own.
 watch(role, (next) => {
   if (!next) return;
   scratch.value = false;
+  form.name = next.agentName;
   form.jobDescription = next.jobDescription;
 });
 
@@ -31,6 +31,11 @@ function startFromScratch() {
   scratch.value = true;
   form.name = '';
   form.jobDescription = '';
+}
+
+function backToRoles() {
+  picked.value = [];
+  scratch.value = false;
 }
 
 async function hire() {
@@ -66,7 +71,14 @@ onMounted(async () => {
     <template #header>
       <UDashboardNavbar title="Hire an agent">
         <template #right>
-          <UButton label="Start from scratch" icon="i-tabler-pencil" color="neutral" variant="ghost" @click="startFromScratch" />
+          <UButton
+            v-if="!role && !scratch"
+            label="Start from scratch"
+            icon="i-tabler-pencil"
+            color="neutral"
+            variant="ghost"
+            @click="startFromScratch"
+          />
         </template>
       </UDashboardNavbar>
     </template>
@@ -82,10 +94,19 @@ onMounted(async () => {
           :actions="[{ label: 'Set up models', to: '/settings/models' }]"
         />
 
-        <RolePicker v-model:picked="picked" v-model:names="names" :roles="roles" single />
-
-        <UForm v-if="role || scratch" :state="form" class="flex max-w-110 flex-col gap-4" @submit="hire">
-          <UFormField v-if="scratch" label="Name" required>
+        <!-- Picking a role, or starting from scratch, swaps the roles for the form. -->
+        <UForm v-if="role || scratch" :state="form" class="mx-auto flex w-full max-w-110 flex-col gap-4" @submit="hire">
+          <div class="flex items-center gap-3">
+            <UButton icon="i-tabler-arrow-left" color="neutral" variant="ghost" square aria-label="Back to roles" @click="backToRoles" />
+            <RoleAvatar v-if="role" :svg="role.avatar" class="size-10" />
+            <div class="min-w-0">
+              <p class="truncate text-[13px] leading-[18px] font-medium text-(--strong)">{{ role?.name ?? 'From scratch' }}</p>
+              <p class="truncate text-[12px] leading-[17px] text-(--text-3)">
+                {{ role?.summary ?? 'Describe the agent yourself.' }}
+              </p>
+            </div>
+          </div>
+          <UFormField label="Name" required>
             <UInput v-model="form.name" maxlength="80" class="w-full" />
           </UFormField>
           <UFormField
@@ -100,6 +121,7 @@ onMounted(async () => {
             <UButton type="submit" :label="name ? `Hire ${name}` : 'Hire'" size="md" :loading="hiring" :disabled="!ready" />
           </div>
         </UForm>
+        <RolePicker v-else v-model:picked="picked" :roles="roles" />
       </div>
     </template>
   </UDashboardPanel>

@@ -119,7 +119,7 @@ onMounted(async () => {
       <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">
         <pre
           ref="terminal"
-          class="min-h-0 flex-1 overflow-auto rounded-lg border border-(--border) bg-(--code-bg) px-3 py-2 font-mono text-[12px] leading-5 text-(--code)"
+          class="min-h-0 flex-1 overflow-auto rounded-lg border border-(--border) bg-(--code-bg) px-3 py-2 font-mono text-[12px] leading-5 text-(--code) select-text"
           role="log"
           aria-live="polite"
           aria-label="Sandbox terminal output"
@@ -141,7 +141,7 @@ onMounted(async () => {
 
       <div v-else-if="tab === 'browser'" class="flex min-h-0 flex-1 flex-col gap-2">
         <template v-if="frame">
-          <p class="truncate text-[12px] text-(--text-2)" :title="frame.url">{{ frame.title || frame.url }}</p>
+          <p class="truncate text-[12px] text-(--text-2) select-text" :title="frame.url">{{ frame.title || frame.url }}</p>
           <img
             v-if="frame.screenshot"
             :src="`data:image/jpeg;base64,${frame.screenshot}`"

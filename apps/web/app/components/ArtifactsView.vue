@@ -127,7 +127,7 @@ watch(url, () => loadText().catch(report));
         />
       </div>
 
-      <div class="min-h-0 flex-1 overflow-auto border-t border-(--border)">
+      <div class="min-h-0 flex-1 overflow-auto border-t border-(--border) select-text">
         <img v-if="url && isImage" :src="url" :alt="selected?.name" class="m-auto max-w-full p-3" />
         <ChatMarkdown v-else-if="isMarkdown && text !== undefined" :value="text" class="p-3.5 text-[13px] leading-5" />
         <div

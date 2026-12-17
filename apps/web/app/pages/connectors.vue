@@ -231,7 +231,7 @@ onMounted(() =>
                   </button>
                   <span
                     class="truncate text-(--text-2)"
-                    :class="{ 'font-mono text-[11.5px]': connector.kind === 'mcp' }"
+                    :class="{ 'font-mono text-[11.5px] select-text': connector.kind === 'mcp' }"
                   >{{ connector.detail }}</span>
                   <span class="truncate text-(--text-3)">{{ agentsWith(connector) }}</span>
                   <ConnectorStatusLabel :status="connector.status" />

@@ -225,7 +225,7 @@ onMounted(async () => {
           title="Hire your first agents"
           lead="Pick at least one and name it. Hire more any time."
         />
-        <RolePicker v-model:picked="pickedRoles" v-model:names="names" :roles="roles" />
+        <RolePicker v-model:picked="pickedRoles" v-model:names="names" :roles="roles" contained />
         <div class="flex items-center gap-3">
           <UButton label="Back" icon="i-tabler-chevron-left" color="neutral" variant="ghost" @click="step = 'model'" />
           <span class="flex-1" />

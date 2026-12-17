@@ -16,7 +16,7 @@ defineProps<{ label: string; description?: string; mono?: boolean; soon?: boolea
       <span
         v-if="description"
         class="truncate text-(--text-3)"
-        :class="mono ? 'font-mono text-[11.5px] leading-[17px]' : 'text-[12px] leading-[17px]'"
+        :class="mono ? 'font-mono text-[11.5px] leading-[17px] select-text' : 'text-[12px] leading-[17px]'"
         :title="description"
       >{{ description }}</span>
     </span>

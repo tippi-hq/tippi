@@ -90,7 +90,7 @@ watch(
       <dl>
         <div v-for="fact in facts" :key="fact.label" class="flex min-h-6.5 items-center text-[12.5px]">
           <dt class="w-24 shrink-0 text-(--text-3)">{{ fact.label }}</dt>
-          <dd class="min-w-0 truncate text-(--text)" :class="{ 'font-mono text-[11.5px]': fact.mono }" :title="fact.value">
+          <dd class="min-w-0 truncate text-(--text)" :class="{ 'font-mono text-[11.5px] select-text': fact.mono }" :title="fact.value">
             {{ fact.value }}
           </dd>
         </div>
@@ -117,7 +117,7 @@ watch(
 
       <section v-if="connector.permissions.scopes.length" aria-labelledby="scopes">
         <h3 id="scopes" class="mb-1 text-[12px] font-medium text-(--text-3)">Account permissions</h3>
-        <ul class="flex flex-col gap-1 font-mono text-[11.5px] break-all text-(--text-2)">
+        <ul class="flex flex-col gap-1 font-mono text-[11.5px] break-all text-(--text-2) select-text">
           <li v-for="scope in connector.permissions.scopes" :key="scope">{{ scope }}</li>
         </ul>
       </section>

@@ -20,6 +20,7 @@ const choices = computed(() =>
       label: agent.name,
       value: agent.id,
       description: agent.models[0]?.modelId,
+      agent,
     })),
 );
 
@@ -102,10 +103,25 @@ watch(choices, () => {
                 :search-input="false"
                 variant="ghost"
                 aria-label="Agent"
+                :content="{ align: 'start' }"
+                :ui="{ content: 'w-60' }"
                 class="h-6.5 min-w-0 text-(--text-2)"
               >
+                <template #item-leading="{ item }">
+                  <AgentAvatar :agent="item.agent" class="size-6" />
+                </template>
                 <template #content-bottom>
-                  <UButton label="Hire an agent" icon="i-tabler-user-plus" color="neutral" variant="ghost" to="/hire" block />
+                  <div class="border-t border-(--border) p-1">
+                    <UButton
+                      label="Hire an agent"
+                      icon="i-tabler-user-plus"
+                      color="neutral"
+                      variant="ghost"
+                      to="/hire"
+                      block
+                      class="h-7 justify-start px-2 text-[12.5px] text-(--text)"
+                    />
+                  </div>
                 </template>
               </USelectMenu>
             </template>

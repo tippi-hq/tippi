@@ -144,30 +144,22 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
     <UDashboardSidebar
       v-model:collapsed="sidebarCollapsed"
       collapsible
+      :inert="sidebarCollapsed"
       :default-size="240"
       :collapsed-size="0"
       :ui="{
-        root: 'min-w-0 overflow-hidden border-e-0 bg-(--app)',
-        header: 'h-10 gap-3.5 px-2 ps-4',
-        body: 'gap-0 px-2 py-0',
-        footer: 'h-11 gap-1.5 px-2 py-0 ps-3',
+        // Not Nuxt UI's min-h-svh: under CSS zoom (text size in a browser) it outgrows the window.
+        root: 'tp-slide min-h-0 min-w-0 overflow-hidden border-e-0 bg-(--app)',
+        header: 'h-auto p-0',
+        // While the width closes, the contents keep theirs and fade, so they clip instead of wrapping.
+        body: 'gap-0 px-2 py-0 transition-opacity duration-200 lg:w-60 in-data-[collapsed=true]:opacity-0',
+        // Ends where the panel does, 8px above the window's edge.
+        footer: 'gap-1.5 px-2 pt-1 pb-2 ps-3 transition-opacity duration-200 lg:w-60 in-data-[collapsed=true]:opacity-0',
       }"
     >
       <template #header>
-        <!-- The Mac window buttons sit in this row, as designed. -->
-        <span class="hidden w-13 shrink-0 in-data-[shell=mac]:block" />
-        <NuxtLink to="/" aria-label="New chat" class="text-(--logo)">
-          <TippiLogo wordmark class="h-3.75" />
-        </NuxtLink>
-        <span class="flex-1" />
-        <UDashboardSidebarCollapse
-          color="neutral"
-          variant="ghost"
-          size="sm"
-          icon="i-tabler-layout-sidebar-left-collapse"
-          class="size-6.5"
-          aria-label="Collapse sidebar"
-        />
+        <!-- On wide windows this only holds the row's place: the row itself is drawn over the window below. -->
+        <SidebarHeader v-model:collapsed="sidebarCollapsed" class="w-full lg:invisible" />
       </template>
 
       <SettingsNav v-if="inSettings" />
@@ -204,11 +196,11 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
       </template>
 
       <template #footer>
-        <div class="flex h-9 min-w-0 flex-1 items-center gap-2 px-1.5">
+        <div class="flex min-w-0 flex-1 items-center gap-2 px-1.5">
           <span
-            class="relative flex size-5.5 shrink-0 items-center justify-center rounded-full bg-(--btn2) text-(--text)"
+            class="relative flex size-7.5 shrink-0 items-center justify-center rounded-full bg-(--btn2) text-(--text)"
           >
-            <UIcon name="i-tabler-device-laptop" class="size-3" />
+            <UIcon name="i-tabler-device-laptop" class="size-4" />
             <span
               v-if="!connected"
               class="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-2 border-(--app) bg-(--warn)"
@@ -241,21 +233,16 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
       placeholder="Search chats, agents and pages"
     />
 
+    <!-- The top row never moves: collapsing closes the menu and chats under it, and the panel
+         slides beneath it, so the row becomes a title bar over the panel. -->
+    <SidebarHeader
+      v-model:collapsed="sidebarCollapsed"
+      class="absolute start-0 top-0 z-10 w-60 bg-(--app) max-lg:hidden"
+    />
     <div
-      class="relative m-2 flex min-w-0 flex-1 overflow-hidden rounded-[10px] border border-(--border) bg-(--panel) shadow-(--shadow-sm) lg:ms-0"
-      :class="{ 'tp-collapsed lg:ms-2': sidebarCollapsed }"
+      class="tp-slide relative m-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] border border-(--border) bg-(--panel) shadow-(--shadow-sm)"
+      :class="sidebarCollapsed ? 'lg:mt-10' : 'lg:ms-0'"
     >
-      <!-- With the sidebar closed, panel headers make room for this button (see .tp-collapsed). -->
-      <UButton
-        v-if="sidebarCollapsed"
-        icon="i-tabler-layout-sidebar-left-expand"
-        color="neutral"
-        variant="ghost"
-        square
-        aria-label="Expand sidebar"
-        class="absolute start-2.5 top-2.25 z-10 size-6.5 max-lg:hidden in-data-[shell=mac]:start-17.5"
-        @click="sidebarCollapsed = false"
-      />
       <slot />
     </div>
   </UDashboardGroup>

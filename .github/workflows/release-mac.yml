@@ -89,6 +89,10 @@ jobs:
           fi
           apps/macos/scripts/bundle.sh
 
+      # AGENTS.md > Build & packaging. Fix the cause; don't raise the budget without asking.
+      - name: Check the bundle
+        run: apps/macos/scripts/check-bundle.sh apps/macos/build/tippi.app
+
       - name: Package the disk image
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -98,7 +102,14 @@ jobs:
           ditto apps/macos/build/tippi.app "$stage/tippi.app"
           ln -s /Applications "$stage/Applications"
           dmg="$RUNNER_TEMP/tippi-$VERSION.dmg"
-          hdiutil create -volname tippi -srcfolder "$stage" -fs APFS -format UDZO "$dmg"
+          # LZMA: about a third smaller than zlib (UDZO), and opens on any macOS tippi supports.
+          hdiutil create -volname tippi -srcfolder "$stage" -fs APFS -format ULMO "$dmg"
+          size_mb=$(( $(stat -f %z "$dmg") / 1000000 ))
+          echo "DMG size: ${size_mb} MB (budget 60 MB)"
+          if [ "$size_mb" -gt 60 ]; then
+            echo "::error::The DMG is ${size_mb} MB, over its 60 MB budget. See AGENTS.md > Build & packaging."
+            exit 1
+          fi
           codesign --sign "$SIGN_IDENTITY" --timestamp "$dmg"
           echo "DMG=$dmg" >> "$GITHUB_ENV"
 

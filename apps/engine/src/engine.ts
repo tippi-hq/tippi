@@ -4,6 +4,7 @@ import { loadRoles, type Role } from './agents/roles.js';
 import { Approvals, approvalDecided } from './chat/approvals.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
+import { CodexInstall } from './cli-agents/codex-install.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
@@ -53,6 +54,7 @@ interface EngineParts {
   memory: MemoryStore;
   roles: () => Promise<readonly Role[]>;
   grants: ToolGrants;
+  codex: CodexInstall;
   port: { value: number };
   files: WorkspaceFiles;
   approvals: Approvals;
@@ -67,6 +69,8 @@ export interface EngineOptions {
   keychain?: Keychain;
   /** Tests pass a fake; the app runs a local model, loaded on first use. */
   embedder?: Embedder;
+  /** Tests pass one that downloads from a fake registry. */
+  codex?: CodexInstall;
 }
 
 /** The composition root: wires the plain-TypeScript core. Nest only exposes it over HTTP. */
@@ -89,6 +93,8 @@ export class Engine {
   readonly roles: () => Promise<readonly Role[]>;
   /** Tools lent to CLI agents over MCP, per task. */
   readonly grants: ToolGrants;
+  /** The Codex CLI, downloaded on first use (MOD-2). */
+  readonly codex: CodexInstall;
   /** Workspace folders on this machine (WS-2). */
   readonly files: WorkspaceFiles;
   /** Workspace sandboxes (WS-3). */
@@ -118,6 +124,7 @@ export class Engine {
     this.memory = parts.memory;
     this.roles = parts.roles;
     this.grants = parts.grants;
+    this.codex = parts.codex;
     this.files = parts.files;
     this.sandbox = parts.sandbox;
     this.approvals = parts.approvals;
@@ -173,6 +180,7 @@ export class Engine {
     );
     const files = new WorkspaceFiles(db, clock, config.home);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
+    const codex = options.codex ?? new CodexInstall(join(config.home, 'tools', 'codex'));
     const sandbox = createSandbox(config, db, events, clock, files);
     const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
     const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
@@ -184,6 +192,7 @@ export class Engine {
       browserTool(sandbox, events),
       codingTool({
         grants,
+        codex,
         home: config.home,
         lend: () => sandboxTools,
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
@@ -204,6 +213,7 @@ export class Engine {
       tools,
       files,
       grants,
+      codex,
       approvals,
       home: config.home,
     };
@@ -228,6 +238,7 @@ export class Engine {
       approvals,
       roles,
       grants,
+      codex,
       port,
       files,
       sandbox,

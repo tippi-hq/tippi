@@ -7,6 +7,7 @@ import {
   ArtifactVersion,
   Attachment,
   AvailableModel,
+  CodexStatus,
   ComposioSetup,
   Connector,
   ConnectStarted,
@@ -111,6 +112,8 @@ export class TippiClient {
     available: (sourceId: string) =>
       this.#request(z.array(AvailableModel), 'GET', `/v1/models/sources/${sourceId}/models`),
     detect: () => this.#request(z.array(DetectedSource), 'GET', '/v1/models/detect'),
+    codex: () => this.#request(CodexStatus, 'GET', '/v1/models/codex'),
+    downloadCodex: () => this.#request(CodexStatus, 'POST', '/v1/models/codex/download'),
   };
 
   sessions = {

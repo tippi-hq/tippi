@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type Approval,
@@ -18,6 +19,7 @@ import { loadRoles } from '../src/agents/roles.js';
 import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { Notifier } from '../src/notifications/notifier.js';
@@ -143,6 +145,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       models: mockModels(() => model),
       tools: toolCatalog([sendNote]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals,

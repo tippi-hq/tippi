@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message, ServerEvent } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
@@ -9,6 +10,7 @@ import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
@@ -104,6 +106,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       ),
       tools: toolCatalog([]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),

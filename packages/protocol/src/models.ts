@@ -76,3 +76,19 @@ export const DetectedSource = z.object({
   models: z.array(AvailableModel),
 });
 export type DetectedSource = z.infer<typeof DetectedSource>;
+
+/**
+ * The Codex CLI that Codex subscriptions run on. tippi uses the user's own `codex` when it is
+ * new enough, and otherwise downloads it on first use instead of shipping it in the app.
+ */
+export const CodexStatus = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('ready') }),
+  z.object({ state: z.literal('missing') }),
+  z.object({
+    state: z.literal('downloading'),
+    receivedBytes: z.number().int().nonnegative(),
+    totalBytes: z.number().int().positive().nullable(),
+  }),
+  z.object({ state: z.literal('failed'), error: z.string() }),
+]);
+export type CodexStatus = z.infer<typeof CodexStatus>;

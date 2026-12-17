@@ -101,6 +101,29 @@ Breaking any of these is a blocking review comment.
 - Prefer small, maintained, zero-dependency packages. Check the install size and transitive deps.
 - The engine must stay fast to start (< 1 s locally). Load heavy modules lazily.
 
+## Build & packaging (macOS app)
+
+The shipped app has a size budget. At the last audit the DMG was 489 MB, and only about 3 MB of it was our own code. These rules stop that happening again.
+
+**Budget:** `tippi.app` ≤ 200 MB unpacked, and the DMG ≤ 60 MB. Lower these as we trim.
+
+### Rules
+- Ship only the architecture being built (darwin-arm64). Never ship `linux`, `win32` or `x64` binaries from any package.
+- The engine ships as a bundled `dist` (esbuild, through `apps/engine/scripts/bundle.mjs`) plus native add-ons only. Don't copy a full `node_modules` into the app.
+- Never ship source maps (`*.map`), type definitions (`*.d.ts`), `@types/*`, tests, examples, docs or READMEs.
+- Never ship devDependencies.
+- Copy symlinks as symlinks. A dylib must not be in the bundle twice.
+- `onnxruntime-web` is the browser build and isn't used under Node. Exclude it.
+- Large optional binaries, such as the Codex CLI, are downloaded on first use, not bundled.
+- Before adding a dependency over 5 MB, say so in the PR, with its size and why it's needed.
+
+### Required check
+After every packaging change, run:
+
+    apps/macos/scripts/check-bundle.sh apps/macos/build/tippi.app
+
+It must pass. If it fails, fix the cause. Don't raise the budget or add exceptions to the script without asking a human.
+
 ## Tests
 
 - Every behaviour change ships with a test. Every bug fix ships with a test that failed before the fix.
@@ -159,4 +182,5 @@ Change these only through a decisions doc update:
 | Tests | Vitest |
 | Schema validation | Zod |
 | Runtime | Node LTS |
+| Engine bundle (Mac app) | esbuild |
 | Swift | latest stable Xcode, Swift concurrency, SwiftUI for the thin shell UI |

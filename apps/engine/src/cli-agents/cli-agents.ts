@@ -44,7 +44,8 @@ function searchPath(): string[] {
   return [...new Set([...fromEnv, ...common])];
 }
 
-async function which(binary: string): Promise<string | undefined> {
+/** The first executable named `binary` on the search path. */
+export async function which(binary: string): Promise<string | undefined> {
   for (const dir of searchPath()) {
     const candidate = join(dir, binary);
     try {
@@ -57,8 +58,15 @@ async function which(binary: string): Promise<string | undefined> {
   return undefined;
 }
 
-/** How to start each CLI as an ACP agent speaking over stdio. */
-export async function launchSpec(kind: CliAgentKind, modelId: string): Promise<CliLaunch> {
+/**
+ * How to start each CLI as an ACP agent speaking over stdio. `codexPath` finds or downloads the
+ * Codex CLI, which the app doesn't ship.
+ */
+export async function launchSpec(
+  kind: CliAgentKind,
+  modelId: string,
+  codexPath: () => Promise<string>,
+): Promise<CliLaunch> {
   const model = modelId === 'default' ? '' : modelId;
   switch (kind) {
     case 'claude-code': {
@@ -75,9 +83,9 @@ export async function launchSpec(kind: CliAgentKind, modelId: string): Promise<C
       };
     }
     case 'codex': {
-      // Bundled (Apache-2.0); it uses the user's own Codex sign-in.
+      // The adapter is bundled (Apache-2.0); it uses the user's own Codex sign-in.
       const entry = fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp'));
-      return { command: process.execPath, args: [entry], env: {} };
+      return { command: process.execPath, args: [entry], env: { CODEX_PATH: await codexPath() } };
     }
     case 'antigravity': {
       const agy = await which('agy');

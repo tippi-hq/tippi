@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build tippi.app: the Swift shell, a Node runtime, the engine, the web UI and the roles,
-# signed inside-out with the hardened runtime.
+# signed inside-out with the hardened runtime. The app has a size budget: check it with
+# check-bundle.sh, and see AGENTS.md > Build & packaging.
 #
 #   TIPPI_SIGN_IDENTITY  codesigning identity. Default "-" signs ad hoc, which needs no key and
 #                         so never prompts for the keychain: right for local builds. Releases
@@ -50,10 +51,16 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$RESOURCES/AppIcon.icns"
 
-# A flat node_modules: code signing rejects the symlinks of pnpm's default layout.
-pnpm -C "$ROOT" --filter @tippi/engine --config.node-linker=hoisted deploy --prod --legacy \
-  "$RESOURCES/engine/app"
+# The engine as one bundled file, plus the few packages that must stay on disk (native code,
+# and the Codex adapter), trimmed to darwin-arm64.
+node "$ROOT/apps/engine/scripts/bundle.mjs" "$RESOURCES/engine/app"
 cp "$NODE" "$RESOURCES/engine/node"
+# Local and debug symbols are a fifth of Node and half of the shell, and nothing reads them:
+# native add-ons link only Node's exported symbols. Both are signed again below.
+for binary in "$APP/Contents/MacOS/Tippi" "$RESOURCES/engine/node"; do
+  codesign --remove-signature "$binary"
+  strip -x -S "$binary"
+done
 cp -R "$ROOT/apps/web/.output/public" "$RESOURCES/web"
 mkdir -p "$RESOURCES/roles"
 # No trailing slash: BSD cp copies a folder's contents, not the folder, when given one.

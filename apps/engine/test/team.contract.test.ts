@@ -1,4 +1,5 @@
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -8,6 +9,7 @@ import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
@@ -112,6 +114,7 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       models: mockModels(() => model),
       tools: toolCatalog(teamTools({ db: harness.db, clock: systemClock, agents, roles })),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),

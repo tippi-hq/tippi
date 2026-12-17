@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { SubscriptionSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
+import type { CodexInstall } from '../cli-agents/codex-install.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
 import { sessionPath, workspaceDir } from '../workspaces/paths.js';
 import { runTool } from './run-tool.js';
@@ -10,6 +11,7 @@ import { defineTool, type EngineTool } from './tool.js';
 
 export interface CodingToolDeps {
   grants: ToolGrants;
+  codex: CodexInstall;
   home: string;
   /** Sandbox and file tools the coding agent works through. */
   lend: () => readonly EngineTool[];
@@ -91,6 +93,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
             },
           ],
           mcpServers: [grant.server],
+          codex: deps.codex,
           signal: context.signal,
           onText: () => undefined,
           onActivity: (activity) => {

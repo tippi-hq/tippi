@@ -39,6 +39,7 @@
 ## Engine
 
 - Node LTS. On the desktop the app bundle carries its own Node runtime and the deployed engine, so users install nothing (decided 2026-12-15, replacing "a single binary"). Node's single-executable apps don't fit an ESM engine that loads modules lazily and a native SQLite extension. The app signs ad hoc for local builds, and with the BitQit Developer ID, hardened runtime and notarization for releases.
+  - **What the app carries** (decided 2026-12-17, TP-253). The 0.1.0 DMG was 489 MB, and only about 3 MB of it was our code. The engine now ships as an esbuild bundle of the compiled engine (esbuild runs over `tsc` output, because it can't emit the decorator metadata Nest needs), plus the only packages that must stay files: `onnxruntime-node` and `sqlite-vec` (native code, darwin-arm64 only) and `codex-acp` (its own process). Node and the Swift shell are stripped of local symbols. There are no source maps, type definitions or other platforms' binaries. A bundled licence file keeps the notices of every bundled package. The budget is 200 MB for the app and 60 MB for the DMG (LZMA); the app was 177 MB and the DMG 48 MB when it was set. `apps/macos/scripts/check-bundle.sh` enforces it in the release workflow; see AGENTS.md > Build & packaging.
   - **Mac releases** (decided 2026-12-16). Every merge to `main` that passes CI builds the app, signs it with the Developer ID, notarizes and staples a DMG, and publishes it as a GitHub release (`.github/workflows/release-mac.yml`). The signing secrets live in a `release` environment that only `main` can use. Each release raises the patch version by one past the last `v*` tag; major and minor come from `apps/engine/package.json`. Users update by downloading the new DMG until in-app updates are decided.
 - Ready in under 1 s locally, under 2 s on a server. NestJS boot time is measured in CI against this.
 - Strict TypeScript, schema validation at boundaries, few pinned dependencies.
@@ -56,6 +57,7 @@
   - One contract test suite runs against both backends.
 - **CLI agents:** Claude Code, Codex and Antigravity run as ACP workers for coding and specialised tasks.
   - **How they run** (decided 2026-12-15). Each CLI runs on the host as the user's own install, with the user's own sign-in, so no credentials ever enter a sandbox (WS-9). The engine drives it over ACP: our small adapter for Claude Code (`claude -p` with its built-in tools turned off), the bundled `codex-acp`, and `agy acp`.
+  - **The Codex CLI isn't in the app** (decided 2026-12-17, TP-253). It's 350 MB. The engine uses the user's own `codex` if it is at least the version `codex-acp` is built for. Otherwise it downloads that version's darwin-arm64 npm tarball once into `<home>/tools/codex` and checks it against the sha512 in `pnpm-lock.yaml`, with a test keeping the two in step. The download starts when the user adds Codex, shows its progress in Settings › Models, and shows as a step when a task has to wait for it. When offline, it fails with a clear error and a Retry button.
   - **Tools.** The CLI gets the task's engine tools, lent for one prompt over an MCP endpoint (`/mcp`) with a one-off grant token. For coding, those are the sandbox shell and the workspace file tools, so commands and edits happen in the workspace sandbox (WS-7). Tool permission requests for the CLI's own tools are refused.
   - **Limit.** Codex and Antigravity can still run some of their own read-only commands on the host under their own sandboxing. Claude Code can't, because its built-in tools are off.
   - **Subscriptions as models (MOD-2).** An agent whose model is a subscription writes its chat replies through that CLI in the same way.
@@ -74,7 +76,7 @@
 - One data layer (Kysely) serves both. Migrations use only portable column types, so both databases share one schema.
 - Memory lives in the engine database, never in sandboxes.
 - **Memory search:** hybrid, combining full-text search with vectors.
-  - The vectors come from a bundled local embedding model, the same model locally and in the cloud, so vectors move unchanged. It runs in Node with transformers.js (ONNX), loaded lazily so it never slows engine start.
+  - The vectors come from a local embedding model, the same model locally and in the cloud, so vectors move unchanged. It runs in Node with transformers.js (ONNX), loaded lazily so it never slows engine start. The model isn't in the app (decided 2026-12-17, TP-253): it downloads on first use (about 23 MB) and then works offline. Until it has downloaded, search uses full-text matches alone, and a background backfill adds the vectors later.
   - Text is the source of truth. Vectors are tagged with their model and can be rebuilt.
 
 ## Sandboxes

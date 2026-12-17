@@ -5,6 +5,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { loadConfig } from '../src/config.js';
 import { transaction } from '../src/db/transaction.js';
 import { Engine } from '../src/engine.js';
@@ -22,9 +23,17 @@ describe('engine API v1', () => {
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'tippi-server-'));
+    // Newer than any real Codex, so the user's own never counts; downloads never answer.
+    const codexRelease = {
+      version: '999.0.0',
+      url: 'https://registry.test/codex.tgz',
+      integrity: '',
+    };
+    const neverAnswers = (() => new Promise<Response>(() => undefined)) as typeof fetch;
     engine = await Engine.open(loadConfig({ TIPPI_HOME: home }), {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
+      codex: new CodexInstall(join(home, 'codex'), codexRelease, neverAnswers),
     });
     app = await createServer(engine, PORT);
     await app.listen(PORT, '127.0.0.1');
@@ -166,6 +175,18 @@ describe('engine API v1', () => {
       url: 'file:///etc/passwd',
     });
     expect(badServer.statusCode).toBe(400);
+  });
+
+  it('starts downloading Codex when it is added, and reports progress', async () => {
+    expect((await inject('GET', '/v1/models/codex')).json()).toEqual({ state: 'missing' });
+    const added = await inject('POST', '/v1/models/sources', auth, { kind: 'codex' });
+    expect(added.statusCode).toBe(201);
+    expect((await inject('GET', '/v1/models/codex')).json()).toMatchObject({
+      state: 'downloading',
+    });
+    const again = await inject('POST', '/v1/models/codex/download');
+    expect(again.statusCode).toBe(202);
+    expect(again.json()).toMatchObject({ state: 'downloading' });
   });
 
   it('streams events over the socket only with the token', async () => {

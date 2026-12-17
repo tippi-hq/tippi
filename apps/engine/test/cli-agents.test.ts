@@ -8,6 +8,7 @@ import type { ToolActivity } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
+import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { defineTool } from '../src/tools/tool.js';
 
@@ -38,6 +39,7 @@ describe('Claude Code over ACP', () => {
         { type: 'image', data: 'iVBORw0K', mimeType: 'image/png' },
       ],
       mcpServers: [],
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       signal: new AbortController().signal,
       onText: (delta) => deltas.push(delta),
       onActivity: (activity) => activities.push(activity),

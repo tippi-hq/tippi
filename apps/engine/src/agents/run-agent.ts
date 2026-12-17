@@ -8,6 +8,7 @@ import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
 import { cliReply } from '../chat/cli-reply.js';
 import { withoutImages } from '../chat/prompt.js';
+import type { CodexInstall } from '../cli-agents/codex-install.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -30,6 +31,7 @@ export interface RunAgentDeps {
   models: Pick<ModelStore, 'resolve' | 'target'>;
   tools: ToolCatalog;
   grants: ToolGrants;
+  codex: CodexInstall;
   approvals: Approvals;
   /** Engine home: workspace folders live under it. */
   home: string;
@@ -100,6 +102,7 @@ export async function runAgent(
       return cliReply({
         context,
         grants: deps.grants,
+        codex: deps.codex,
         home: deps.home,
         kind: SubscriptionSourceKind.parse(target.kind),
         modelId: target.modelId,

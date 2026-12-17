@@ -9,6 +9,7 @@ import type {
 import type { ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
 import { type CliAgentKind, launchSpec } from './cli-agents.js';
+import type { CodexInstall, DownloadProgress } from './codex-install.js';
 import { GRANT_SERVER_NAME } from './tool-grants.js';
 
 export interface AcpRunOptions {
@@ -19,6 +20,8 @@ export interface AcpRunOptions {
   /** Images are sent only to agents that take them. */
   prompt: ContentBlock[];
   mcpServers: McpServer[];
+  /** Finds or downloads the Codex CLI when `kind` is codex. */
+  codex: CodexInstall;
   signal: AbortSignal;
   onText(delta: string): void;
   onActivity(activity: ToolActivity): void;
@@ -52,7 +55,7 @@ const CANCEL_GRACE_MS = 2000;
  */
 export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult> {
   const { client, ndJsonStream, PROTOCOL_VERSION } = await import('@agentclientprotocol/sdk');
-  const launch = await launchSpec(options.kind, options.modelId);
+  const launch = await launchSpec(options.kind, options.modelId, () => codexPath(options));
   const child = spawn(launch.command, launch.args, {
     cwd: options.cwd,
     env: { ...process.env, ...launch.env },
@@ -136,6 +139,35 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     });
   } finally {
     child.kill('SIGTERM');
+  }
+}
+
+/** The Codex binary, with a download shown as a step of the task while it runs. */
+async function codexPath(options: AcpRunOptions): Promise<string> {
+  let shown = -1;
+  const show = (state: ToolActivity['state'], percent?: number) =>
+    options.onActivity({
+      type: 'tool',
+      callId: 'codex-download',
+      tool: 'download',
+      label: percent === undefined ? 'Downloading Codex' : `Downloading Codex… ${percent}%`,
+      state,
+    });
+  const onProgress = ({ receivedBytes, totalBytes }: DownloadProgress) => {
+    const percent = totalBytes ? Math.floor((receivedBytes / totalBytes) * 100) : 0;
+    if (percent === shown) return;
+    shown = percent;
+    show('running', percent);
+  };
+  try {
+    const path = await options.codex.path(onProgress);
+    if (shown >= 0) show('done');
+    return path;
+  } catch (error) {
+    show('failed');
+    throw new CliAgentError(error instanceof Error ? error.message : 'Codex is not available', {
+      cause: error,
+    });
   }
 }
 

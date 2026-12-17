@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@n
 import {
   AddModelSource,
   type AvailableModel,
+  type CodexStatus,
   type DetectedSource,
   Id,
   type ModelSource,
@@ -22,8 +23,14 @@ export class ModelsController {
   }
 
   @Post('sources')
-  addSource(@Body() body: unknown): Promise<ModelSource> {
-    return this.engine.models.addSource(this.engine.tenantId, parseInput(AddModelSource, body));
+  async addSource(@Body() body: unknown): Promise<ModelSource> {
+    const source = await this.engine.models.addSource(
+      this.engine.tenantId,
+      parseInput(AddModelSource, body),
+    );
+    // Fetch Codex now, while the user sets up, rather than when the first task needs it.
+    if (source.kind === 'codex') await this.engine.codex.prepare();
+    return source;
   }
 
   /** Checks a key and lists what it offers, without saving it. */
@@ -42,6 +49,18 @@ export class ModelsController {
   @Get('sources/:id/models')
   models(@Param('id') id: string): Promise<AvailableModel[]> {
     return this.engine.models.models(this.engine.tenantId, parseInput(Id, id));
+  }
+
+  @Get('codex')
+  codex(): Promise<CodexStatus> {
+    return this.engine.codex.status();
+  }
+
+  /** Downloads Codex if it isn't on this Mac. Answers at once; `GET codex` follows it. */
+  @Post('codex/download')
+  @HttpCode(202)
+  downloadCodex(): Promise<CodexStatus> {
+    return this.engine.codex.prepare();
   }
 
   /** Local model servers and subscription CLIs found on this machine (MOD-2, MOD-3). */

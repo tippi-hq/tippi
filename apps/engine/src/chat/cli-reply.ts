@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { ModelFailure } from '../agents/model-failure.js';
 import { CliAgentError } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
+import type { CodexInstall } from '../cli-agents/codex-install.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
@@ -17,6 +18,7 @@ import { sessionPath, workspaceDir } from '../workspaces/paths.js';
 export interface CliReplyOptions {
   context: StageContext;
   grants: ToolGrants;
+  codex: CodexInstall;
   home: string;
   kind: CliAgentKind;
   modelId: string;
@@ -70,6 +72,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         cwd,
         prompt: transcript(options.instructions, options.messages),
         mcpServers: [grant.server],
+        codex: options.codex,
         signal: context.signal,
         onText: options.onDelta,
         // Calls to our own tools are reported by the grant, with readable labels.

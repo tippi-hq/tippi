@@ -3,6 +3,7 @@ import type { DropdownMenuItem } from '@nuxt/ui';
 import {
   type AgentUsage,
   ApiKeySourceKind,
+  type CodexStatus,
   type DetectedSource,
   LocalSourceKind,
   type ModelSource,
@@ -15,6 +16,7 @@ type Local = (typeof LocalSourceKind.options)[number];
 
 /** The command each subscription's app installs, as the user would type it. */
 const COMMANDS: Record<Subscription, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'agy' };
+const CODEX_POLL_MS = 1000;
 
 const tippi = useTippi();
 const toast = useToast();
@@ -25,6 +27,9 @@ const detected = ref<DetectedSource[]>([]);
 const usage = ref<Record<string, AgentUsage>>({});
 const keyOpen = ref(false);
 const busy = ref(false);
+/** The app doesn't ship the Codex CLI: tippi downloads it if the user's own is missing or old. */
+const codex = ref<CodexStatus>();
+let left = false;
 
 const added = (kind: string) => sources.value.find((source) => source.kind === kind);
 const found = (kind: string) => detected.value.find((each) => each.kind === kind);
@@ -34,11 +39,51 @@ const subscriptions = computed(() =>
   SubscriptionSourceKind.options.map((kind) => {
     const source = added(kind);
     let status = 'Not found on this Mac';
-    if (source) status = 'Signed in through its own app';
+    if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
     else if (found(kind)) status = 'Found on this Mac';
-    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, canAdd: !source && !!found(kind) };
+    const download = kind === 'codex' && source ? codexDownload(codex.value) : undefined;
+    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, canAdd: !source && !!found(kind), download };
   }),
 );
+
+const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
+function codexLine(status: CodexStatus | undefined): string | undefined {
+  switch (status?.state) {
+    case 'downloading':
+      return status.totalBytes
+        ? `Downloading Codex… ${megabytes(status.receivedBytes)} of ${megabytes(status.totalBytes)} MB`
+        : `Downloading Codex… ${megabytes(status.receivedBytes)} MB`;
+    case 'missing':
+      return 'Codex downloads the first time it’s used';
+    case 'failed':
+      return status.error;
+    default:
+      return undefined;
+  }
+}
+/** The progress bar while Codex downloads (null when its size is unknown), or the button to start it. */
+function codexDownload(status: CodexStatus | undefined) {
+  if (status?.state === 'downloading') {
+    return { progress: status.totalBytes ? (status.receivedBytes / status.totalBytes) * 100 : null };
+  }
+  if (status?.state === 'missing') return { action: 'Download' };
+  if (status?.state === 'failed') return { action: 'Retry' };
+  return undefined;
+}
+
+/** Ask the engine about Codex until any download ends. */
+async function followCodex(started?: Promise<CodexStatus>) {
+  try {
+    codex.value = await (started ?? tippi.models.codex());
+  } catch (error) {
+    toast.add({ title: 'Could not check on Codex', description: errorMessage(error), color: 'error' });
+    return;
+  }
+  if (codex.value.state === 'downloading' && !left) setTimeout(followCodex, CODEX_POLL_MS);
+}
+onUnmounted(() => {
+  left = true;
+});
 const keys = computed(() => sources.value.filter((source) => ApiKeySourceKind.safeParse(source.kind).success));
 const locals = computed(() =>
   LocalSourceKind.options.map((kind) => {
@@ -82,8 +127,9 @@ const sourceActions = (source: ModelSource): DropdownMenuItem[] => [
   { label: 'Remove', icon: 'i-tabler-trash', color: 'error', onSelect: () => remove(source) },
 ];
 
-function addSubscription(kind: Subscription) {
-  return run(() => tippi.models.addSource({ kind }), `${SOURCE_NAMES[kind]} added`);
+async function addSubscription(kind: Subscription) {
+  await run(() => tippi.models.addSource({ kind }), `${SOURCE_NAMES[kind]} added`);
+  if (kind === 'codex') await followCodex();
 }
 
 function toggleLocal(kind: Local, on: boolean) {
@@ -100,6 +146,7 @@ onMounted(async () => {
     [detected.value] = await Promise.all([tippi.models.detect(), loadModels(), refreshAgents(), loadRoles()]);
     const entries = await Promise.all(agents.value.map(async (agent) => [agent.id, await tippi.agents.usage(agent.id)] as const));
     usage.value = Object.fromEntries(entries);
+    if (added('codex')) await followCodex();
   } catch (error) {
     toast.add({ title: 'Could not load your models', description: errorMessage(error), color: 'error' });
   }
@@ -129,6 +176,14 @@ onMounted(async () => {
           <span class="ms-1 font-mono text-[11px] font-normal text-(--text-3)">{{ each.command }}</span>
         </template>
         <UButton v-if="each.canAdd" label="Use" color="neutral" variant="soft" :loading="busy" @click="addSubscription(each.kind)" />
+        <UProgress v-if="each.download && 'progress' in each.download" :model-value="each.download.progress" size="xs" class="w-24" aria-label="Codex download" />
+        <UButton
+          v-if="each.download && 'action' in each.download"
+          :label="each.download.action"
+          color="neutral"
+          variant="soft"
+          @click="followCodex(tippi.models.downloadCodex())"
+        />
         <UDropdownMenu v-if="each.source" :items="sourceActions(each.source)" :content="{ align: 'end' }">
           <UButton icon="i-tabler-dots" color="neutral" variant="ghost" square class="size-6.5" :aria-label="`More actions for ${each.name}`" />
         </UDropdownMenu>

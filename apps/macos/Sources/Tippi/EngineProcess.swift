@@ -18,6 +18,8 @@ final class EngineProcess {
     /// Where the engine reaches the sandbox host. Nil if it could not start: the engine then runs
     /// without sandboxes.
     var sandbox: SandboxEndpoint?
+    /// Each line the engine writes after its ready line: a notification to post or withdraw.
+    var onNotice: ((Data) -> Void)?
 
     private var process: Process?
     private var quickFailures = 0
@@ -73,23 +75,37 @@ final class EngineProcess {
             let status = ended.terminationStatus
             Task { @MainActor in self?.exited(status: status, after: Date().timeIntervalSince(started)) }
         }
-        readReadyLine(from: output)
+        readLines(from: output, of: process)
         try process.run()
         self.process = process
     }
 
-    /// The engine prints exactly one JSON line on stdout when it is listening.
-    private func readReadyLine(from pipe: Pipe) {
+    /// The engine prints one JSON line on stdout when it is listening, then one per notice. Lines
+    /// are handled in order, and each launch's first line is its own ready line.
+    private func readLines(from pipe: Pipe, of process: Process) {
         let buffer = LineBuffer()
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let (lines, continuation) = AsyncStream.makeStream(of: Data.self)
+        pipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
+                continuation.finish()
                 return
             }
-            guard let line = buffer.append(data) else { return }
-            handle.readabilityHandler = nil
-            Task { @MainActor in self?.ready(line: line) }
+            for line in buffer.append(data) { continuation.yield(line) }
+        }
+        Task { [weak self] in
+            var first = true
+            for await line in lines {
+                guard let self else { return }
+                if first {
+                    first = false
+                    // A ready line from an engine that has since exited points nowhere.
+                    if self.process === process { self.ready(line: line) }
+                } else {
+                    self.onNotice?(line)
+                }
+            }
         }
     }
 
@@ -140,14 +156,19 @@ enum ShellError: LocalizedError {
     var errorDescription: String? { "The app bundle is incomplete. Reinstall tippi." }
 }
 
-/// Collects bytes until the first newline. Used from one reader thread at a time.
+/// Splits bytes into lines, keeping a partial last line for the next chunk. Used from one reader
+/// thread at a time.
 private final class LineBuffer: @unchecked Sendable {
     private var data = Data()
 
-    func append(_ chunk: Data) -> Data? {
+    func append(_ chunk: Data) -> [Data] {
         data.append(chunk)
-        guard let end = data.firstIndex(of: UInt8(ascii: "\n")) else { return nil }
-        return data[..<end]
+        var lines: [Data] = []
+        while let end = data.firstIndex(of: UInt8(ascii: "\n")) {
+            lines.append(Data(data[data.startIndex..<end]))
+            data.removeSubrange(data.startIndex...end)
+        }
+        return lines
     }
 }
 

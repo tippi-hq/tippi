@@ -205,15 +205,22 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
   });
 
-  it('answers with what to fix when none of its models is set up', async () => {
+  it('fails the reply, saying what to fix, when none of its models is set up', async () => {
     const { session } = await agents.hire(TENANT, {
       roleId: 'content-writer',
       models: [{ sourceId: REMOVED_SOURCE, modelId: 'gone' }],
     });
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
-    expect((await reply(sent.reply.id, 'complete')).content).toContain(
+    expect((await reply(sent.reply.id, 'failed')).content).toContain(
       "I don't have a model to think with",
     );
+    // The reply is marked failed just before its task fails: wait for the task too.
+    await expect
+      .poll(async () => sent.reply.taskId && (await harness.tasks.get(TENANT, sent.reply.taskId)))
+      .toMatchObject({
+        state: 'failed',
+        result: { error: expect.stringContaining("I don't have a model") },
+      });
   });
 
   it('moves to the next model in its chain when one fails', async () => {

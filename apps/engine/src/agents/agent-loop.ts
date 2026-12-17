@@ -204,7 +204,12 @@ function toTaskError(failure: Failure, error: unknown): Error {
     case 'aborted':
       return error instanceof Error ? error : new Error('Aborted');
     case 'auth':
-      return new EscalationError('The model provider rejected the API key. Update it in Settings.');
+      return new EscalationError(
+        'The model provider rejected the API key. Update it in Settings.',
+        {
+          failure: true,
+        },
+      );
     case 'transient':
       return new RetryableError('Model provider unavailable', failure.retryAfterMs, {
         cause: error,

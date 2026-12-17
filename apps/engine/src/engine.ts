@@ -15,6 +15,7 @@ import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
+import { Notifier } from './notifications/notifier.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { createWake, type Wake } from './queue/wake.js';
@@ -57,6 +58,7 @@ interface EngineParts {
   approvals: Approvals;
   sandbox: SandboxManager;
   connectors: Connectors;
+  notifier: Notifier;
 }
 
 export interface EngineOptions {
@@ -93,6 +95,8 @@ export class Engine {
   readonly sandbox: SandboxManager;
   /** Composio toolkits and MCP servers (J8). */
   readonly connectors: Connectors;
+  /** Notifications for the user's channels (APP-1a). */
+  readonly notifier: Notifier;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -118,6 +122,7 @@ export class Engine {
     this.sandbox = parts.sandbox;
     this.approvals = parts.approvals;
     this.connectors = parts.connectors;
+    this.notifier = parts.notifier;
     this.#port = parts.port;
   }
 
@@ -227,6 +232,7 @@ export class Engine {
       files,
       sandbox,
       connectors,
+      notifier: new Notifier({ db, clock, events, agents, chat, approvals }),
     });
   }
 

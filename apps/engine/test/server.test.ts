@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { loadConfig } from '../src/config.js';
@@ -36,7 +37,7 @@ describe('engine API v1', () => {
   });
 
   const inject = (
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     headers: Record<string, string> = auth,
     payload?: object,
@@ -137,6 +138,18 @@ describe('engine API v1', () => {
       (await inject('PATCH', '/v1/memories/01ARZ3NDEKTSV4RRFFQ69G5FAV', auth, { content: 'x' }))
         .statusCode,
     ).toBe(404);
+  });
+
+  it('keeps the notification settings and validates them', async () => {
+    const settings = await inject('GET', '/v1/notifications/settings');
+    expect(settings.json()).toEqual(DEFAULT_NOTIFICATION_SETTINGS);
+    const quiet = { ...DEFAULT_NOTIFICATION_SETTINGS, sound: true, desktop: false };
+    expect((await inject('PUT', '/v1/notifications/settings', auth, quiet)).statusCode).toBe(204);
+    expect((await inject('GET', '/v1/notifications/settings')).json()).toEqual(quiet);
+    const missingType = { ...quiet, types: { approval: true } };
+    expect((await inject('PUT', '/v1/notifications/settings', auth, missingType)).statusCode).toBe(
+      400,
+    );
   });
 
   it('lists connectors and asks for a Composio key before connecting', async () => {

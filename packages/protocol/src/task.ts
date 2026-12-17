@@ -55,7 +55,12 @@ export const WaitReason = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('approval'), approvalId: Id }),
   z.object({ kind: z.literal('until'), at: Timestamp }),
   z.object({ kind: z.literal('child'), taskId: Id }),
-  z.object({ kind: z.literal('user'), question: z.string() }),
+  z.object({
+    kind: z.literal('user'),
+    question: z.string(),
+    /** Set when the task stopped after an error, not to ask something. */
+    error: z.boolean().optional(),
+  }),
 ]);
 export type WaitReason = z.infer<typeof WaitReason>;
 

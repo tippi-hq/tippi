@@ -6,6 +6,9 @@
 #                         so never prompts for the keychain: right for local builds. Releases
 #                         pass "Developer ID Application: BitQit Private Limited (2YQW256Z8K)".
 #   TIPPI_NODE           Node binary to ship (default: the node on PATH)
+#   TIPPI_PROVISION_PROFILE  optional Developer ID provisioning profile with Time Sensitive
+#                         Notifications. With it, approvals and errors can break through Focus;
+#                         without it, they are ordinary notifications.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -65,6 +68,36 @@ find "$RESOURCES" -type f \( -name '*.dylib' -o -name '*.node' -o -perm +111 \) 
   case $(file -b "$file") in Mach-O*) sign "$file" ;; esac
 done
 sign --entitlements "$MAC/Node.entitlements" "$RESOURCES/engine/node"
-sign --entitlements "$MAC/tippi.entitlements" "$APP"
+ENTITLEMENTS="$MAC/tippi.entitlements"
+if [ -n "${TIPPI_PROVISION_PROFILE:-}" ]; then
+  # A profile only means something on an app signed by the team it was issued to.
+  case "$IDENTITY" in
+    "Developer ID"*) ;;
+    *) echo "TIPPI_PROVISION_PROFILE needs a Developer ID identity" >&2; exit 1 ;;
+  esac
+  PROFILE=$(mktemp)
+  security cms -D -i "$TIPPI_PROVISION_PROFILE" > "$PROFILE"
+  read_profile() { /usr/libexec/PlistBuddy -c "Print :Entitlements:$1" "$PROFILE"; }
+  # One value per assignment, so a key missing from the profile stops the build under set -e.
+  APP_ID=$(read_profile com.apple.application-identifier)
+  TEAM_ID=$(read_profile com.apple.developer.team-identifier)
+  TIME_SENSITIVE=$(read_profile com.apple.developer.usernotifications.time-sensitive)
+  [ "$TIME_SENSITIVE" = "true" ] || { echo "the profile does not grant Time Sensitive Notifications" >&2; exit 1; }
+  BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")
+  [ "$APP_ID" = "$TEAM_ID.$BUNDLE_ID" ] || { echo "the profile is for $APP_ID, not $TEAM_ID.$BUNDLE_ID" >&2; exit 1; }
+  case "$IDENTITY" in
+    *"($TEAM_ID)") ;;
+    *) echo "the profile is for team $TEAM_ID, not $IDENTITY" >&2; exit 1 ;;
+  esac
+  cp "$TIPPI_PROVISION_PROFILE" "$APP/Contents/embedded.provisionprofile"
+  ENTITLEMENTS=$(mktemp -d)/tippi.entitlements
+  cp "$MAC/tippi.entitlements" "$ENTITLEMENTS"
+  /usr/libexec/PlistBuddy \
+    -c "Add :com.apple.application-identifier string $APP_ID" \
+    -c "Add :com.apple.developer.team-identifier string $TEAM_ID" \
+    -c "Add :com.apple.developer.usernotifications.time-sensitive bool true" \
+    "$ENTITLEMENTS"
+fi
+sign --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --strict --deep "$APP"
 echo "Built $APP ($VERSION, build $BUILD)"

@@ -1,0 +1,226 @@
+import AppKit
+import OSLog
+import Security
+import UserNotifications
+import WebKit
+
+/// Shows the engine's notifications in Notification Center, one thread per chat. The engine
+/// decides what to notify; this only posts, withdraws and opens the chat when one is clicked.
+@MainActor
+final class Notifications: NSObject, UNUserNotificationCenterDelegate {
+    /// The chat the page shows, if any. No notification is posted for it while tippi is in front.
+    private(set) var viewing: String?
+    /// Where the page goes next, after a click. The page takes it when it loads or is told to.
+    private var pendingPath: String?
+    /// Opens or raises the main window. Set by a view that is always alive, since only views can.
+    var openWindow: (() -> Void)?
+    weak var webView: WKWebView?
+
+    private let center = UNUserNotificationCenter.current()
+    /// The last notice being applied. Each waits for the one before, so a withdraw never runs
+    /// before the post it cancels has been added.
+    private var applying: Task<Void, Never>?
+    /// IDs and states only, never a notification's text.
+    private let logger = Logger(subsystem: "dev.tippi.mac", category: "notifications")
+
+    override init() {
+        super.init()
+        center.delegate = self
+        Task {
+            let permission = await permission()
+            logger.notice("permission at launch: \(permission, privacy: .public)")
+        }
+    }
+
+    /// One line from the engine: a notify or a withdraw.
+    func handle(line: Data) {
+        guard let notice = try? JSONDecoder().decode(Notice.self, from: line) else {
+            logger.error("the engine wrote a line that is not a notice")
+            return
+        }
+        let previous = applying
+        applying = Task {
+            await previous?.value
+            switch notice.event {
+            case "notify": await post(notice)
+            case "withdraw": withdraw(ids: [notice.id])
+            default: break
+            }
+        }
+    }
+
+    private func post(_ notice: Notice) async {
+        guard let sessionId = notice.sessionId else { return }
+        if isLooking(at: sessionId) {
+            logger.notice("skipped \(notice.id, privacy: .public): its chat is on screen")
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = notice.title ?? "tippi"
+        content.body = notice.body ?? ""
+        content.threadIdentifier = sessionId
+        content.userInfo = ["sessionId": sessionId, "focusId": notice.focusId ?? ""]
+        if notice.sound == true { content.sound = .default }
+        content.interruptionLevel =
+            notice.urgency == "time-sensitive" && Self.mayBreakThroughFocus ? .timeSensitive : .active
+        let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
+        do {
+            try await center.add(request)
+            logger.notice("posted \(notice.id, privacy: .public)")
+        } catch {
+            logger.error("could not post \(notice.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func withdraw(ids: [String]) {
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    /// Opening a chat resolves everything it notified about.
+    private func withdrawChat(_ sessionId: String) {
+        Task {
+            let delivered = await center.deliveredNotifications()
+            withdraw(ids: delivered
+                .filter { $0.request.content.threadIdentifier == sessionId }
+                .map(\.request.identifier))
+        }
+    }
+
+    private func isLooking(at sessionId: String) -> Bool {
+        viewing == sessionId && NSApp.isActive && NSApp.keyWindow != nil
+    }
+
+    /// A page reloading in the background is not the user opening the chat: `appBecameActive`
+    /// withdraws once they come back.
+    func setViewing(_ sessionId: String) {
+        viewing = sessionId
+        if isLooking(at: sessionId) { withdrawChat(sessionId) }
+    }
+
+    /// Only the chat on screen can leave it: the next chat's page may have said so first.
+    func left(_ sessionId: String?) {
+        if sessionId == nil || viewing == sessionId { viewing = nil }
+    }
+
+    /// Coming back to tippi on a chat counts as opening it.
+    func appBecameActive() {
+        if let viewing { withdrawChat(viewing) }
+    }
+
+    /// Present even while tippi is in front: only the chat on screen is skipped, when posting.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let info = response.notification.request.content.userInfo
+        guard let sessionId = info["sessionId"] as? String else { return }
+        let focusId = info["focusId"] as? String ?? ""
+        await open(path: "/chat/\(sessionId)" + (focusId.isEmpty ? "" : "?focus=\(focusId)"))
+    }
+
+    private func open(path: String) {
+        pendingPath = path
+        openWindow?()
+        NSApp.activate()
+        webView?.evaluateJavaScript("dispatchEvent(new Event('tippi-open'))")
+    }
+
+    fileprivate func takePendingPath() -> String? {
+        defer { pendingPath = nil }
+        return pendingPath
+    }
+
+    fileprivate func permission() async -> String {
+        switch await center.notificationSettings().authorizationStatus {
+        case .notDetermined: "undetermined"
+        case .denied: "denied"
+        default: "granted"
+        }
+    }
+
+    fileprivate func requestPermission() async -> String {
+        do {
+            _ = try await center.requestAuthorization(options: [.alert, .sound])
+        } catch {
+            // The page still gets the resulting status, which is what it shows.
+            logger.error("asking for permission failed: \(error.localizedDescription, privacy: .public)")
+        }
+        return await permission()
+    }
+
+    fileprivate func openSystemSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Time-sensitive needs an entitlement only release builds carry; ad hoc builds go without.
+    private static let mayBreakThroughFocus: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let entitlement = "com.apple.developer.usernotifications.time-sensitive" as CFString
+        return SecTaskCopyValueForEntitlement(task, entitlement, nil) as? Bool == true
+    }()
+}
+
+/// A line from the engine (DesktopNotice in packages/protocol).
+private struct Notice: Decodable {
+    let event: String
+    let id: String
+    let urgency: String?
+    let sessionId: String?
+    let focusId: String?
+    let title: String?
+    let body: String?
+    let sound: Bool?
+}
+
+/// The page's side of notifications. It posts `{ kind }` messages:
+/// `viewing` and `left` (with `sessionId`), `permission`, `request-permission`, `open-settings`, and
+/// `take-open`, which answers with the path a clicked notification wants open, or null.
+@MainActor
+final class NotificationsBridge: NSObject, WKScriptMessageHandlerWithReply {
+    static let name = "notifications"
+    private let notifications: Notifications
+
+    init(_ notifications: Notifications) {
+        self.notifications = notifications
+    }
+
+    func userContentController(
+        _ controller: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) async -> (Any?, String?) {
+        guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else {
+            return (nil, "Expected { kind }")
+        }
+        switch kind {
+        case "viewing":
+            guard let sessionId = body["sessionId"] as? String else { return (nil, "Expected sessionId") }
+            notifications.setViewing(sessionId)
+            return (nil, nil)
+        case "left":
+            notifications.left(body["sessionId"] as? String)
+            return (nil, nil)
+        case "permission":
+            return (await notifications.permission(), nil)
+        case "request-permission":
+            return (await notifications.requestPermission(), nil)
+        case "open-settings":
+            notifications.openSystemSettings()
+            return (nil, nil)
+        case "take-open":
+            return (notifications.takePendingPath(), nil)
+        default:
+            return (nil, "Unknown kind \(kind)")
+        }
+    }
+}

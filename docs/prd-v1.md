@@ -24,9 +24,10 @@ v1 is chat with agents:
 - **Agents**, each with its own personality and its own models: a primary and up to two backups (AGT-3). Hiring starts from a role template, which the user edits.
 - **Connectors** through Composio and MCP servers.
 - **Approvals in the chat:** an external action waits for the user's Approve or Decline in the chat that asked for it.
+- **Mac notifications** when an agent needs approval, hits an error or finishes, so the user can leave tippi in the menu bar (APP-1).
 - Agents working together, workspaces and sandboxes, coding agents and memory, as specified below.
 
-Deferred after v1, and removed from the code: playbooks and schedules (J5, PB-1..6), proactive watching (J6, PRO-1..7), the approval inbox, trust levels and the shadow week, per-agent budgets and monthly limits, the "pause all agents" switch, the task views and native notifications. Requirements below that cover them are marked *(Deferred after v1.)* The engine still runs every message as a task (TASK-1..6, 10, 11).
+Deferred after v1, and removed from the code: playbooks and schedules (J5, PB-1..6), proactive watching (J6, PRO-1..7), the approval inbox, trust levels and the shadow week, per-agent budgets and monthly limits, the "pause all agents" switch and the task views. Requirements below that cover them are marked *(Deferred after v1.)* The engine still runs every message as a task (TASK-1..6, 10, 11).
 
 ---
 
@@ -302,8 +303,14 @@ Each journey lists its acceptance criteria.
   - menu-bar status
   - launch at login
   - engine runs with the window closed
-  - native notifications *(deferred after v1)*
+  - native notifications (APP-1a)
   - the same UI is available in any browser at a local address protected by a token
+- **APP-1a (Notifications):** one framework: agents and the engine raise events, and each goes to every channel the user has on. v1 has the Mac channel; iPhone push (APP-2) uses the same framework later.
+  - Event types, each on or off: approval needed (also an agent's question), error, task finished (top-level tasks only, including an agent's own updates). Suggestions and scheduled runs come with their features.
+  - Approvals and errors are time-sensitive, finished tasks normal. The OS Focus settings decide what breaks through. tippi has no quiet hours or digests of its own.
+  - Every notification opens its chat at the event. Approvals are answered in the chat, never from the banner.
+  - One event, one notification: once resolved (decided, answered, or its chat opened), it is withdrawn.
+  - Mac: grouped per chat, delivered while the window is closed, sound on or off, none for the chat on screen. macOS permission is asked after the user's first message, not in onboarding.
 - **APP-2 (iOS):**
   - QR pairing with the Mac
   - chat, approvals, notifications, task views

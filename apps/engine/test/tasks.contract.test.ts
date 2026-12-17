@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { transaction } from '../src/db/transaction.js';
 import { readJournal } from '../src/tasks/journal.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
-import type { StageContext } from '../src/tasks/stage-context.js';
+import { EscalationError, type StageContext } from '../src/tasks/stage-context.js';
 import type { StageOutcome } from '../src/tasks/stage-machine.js';
 import type { NewTask, StoredTask } from '../src/tasks/task-store.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -95,6 +95,21 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
       'work',
       'check',
     ]);
+  });
+
+  it('marks a question that comes from a failure, so it can be reported as an error', async () => {
+    handlers.set('broken', {
+      ...simple,
+      work: async () => {
+        throw new EscalationError('The model provider rejected the API key.', { failure: true });
+      },
+    });
+    const task = await create({ kind: 'broken' });
+    expect((await settled(task.id, ['waiting'])).waitingFor).toEqual({
+      kind: 'user',
+      question: 'The model provider rejected the API key.',
+      error: true,
+    });
   });
 
   it('never lets a stage before Release finish the task', async () => {

@@ -120,7 +120,7 @@ export class TaskRunner {
       if (!(error instanceof EscalationError)) throw error;
       outcome = {
         kind: 'wait',
-        reason: { kind: 'user', question: error.message },
+        reason: { kind: 'user', question: error.message, ...(error.failure && { error: true }) },
         note: 'escalated',
       };
     } finally {
@@ -142,7 +142,11 @@ export class TaskRunner {
       await this.#journal(tx, task, task.stage, 'task.error', { error: name });
       const updated = await this.deps.tasks.update(tx, task, {
         state: 'waiting',
-        waitingFor: { kind: 'user', question: `Stopped after an error (${name}). Retry or stop?` },
+        waitingFor: {
+          kind: 'user',
+          question: `Stopped after an error (${name}). Retry or stop?`,
+          error: true,
+        },
       });
       this.#publish(tx, updated);
     });

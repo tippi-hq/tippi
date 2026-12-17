@@ -1,0 +1,142 @@
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  type DesktopNotice,
+  NotificationSettings,
+  type NotificationType,
+  type NotificationUrgency,
+} from '@tippi/protocol';
+import type { AgentStore } from '../agents/agent-store.js';
+import type { Approvals } from '../chat/approvals.js';
+import type { ChatStore } from '../chat/chat-store.js';
+import type { Clock } from '../clock.js';
+import type { Db } from '../db/database.js';
+import { parseJson } from '../db/json.js';
+import type { EngineEvent, EngineEvents } from '../events.js';
+import { log } from '../log.js';
+import { isFinal } from '../tasks/task-store.js';
+import { type Draft, excerpt, stepsFor } from './notices.js';
+
+const SETTING = 'notifications';
+
+const URGENCY: Record<NotificationType, NotificationUrgency> = {
+  approval: 'time-sensitive',
+  error: 'time-sensitive',
+  finished: 'normal',
+};
+
+const FALLBACK_BODY: Record<NotificationType, string> = {
+  approval: 'Needs your approval.',
+  error: 'Something went wrong.',
+  finished: 'Finished.',
+};
+
+export interface NotifierDeps {
+  db: Db;
+  clock: Clock;
+  events: EngineEvents;
+  agents: AgentStore;
+  chat: ChatStore;
+  approvals: Pick<Approvals, 'ofTask'>;
+}
+
+/**
+ * Turns engine events into notifications for the user's channels. v1 has one channel, the Mac
+ * app, which gets each notice through `deliver`; the user's settings decide what goes out.
+ */
+export class Notifier {
+  /** Question notices posted since start, so a task published again does not ask twice. */
+  readonly #questions = new Set<string>();
+  /** One event at a time, so a withdraw never overtakes the notify it cancels. */
+  #pending: Promise<void> = Promise.resolve();
+
+  constructor(private readonly deps: NotifierDeps) {}
+
+  async settings(tenantId: string): Promise<NotificationSettings> {
+    const row = await this.deps.db.kysely
+      .selectFrom('settings')
+      .select('value')
+      .where('tenant_id', '=', tenantId)
+      .where('key', '=', SETTING)
+      .executeTakeFirst();
+    return row
+      ? parseJson(NotificationSettings, row.value, 'settings.notifications')
+      : DEFAULT_NOTIFICATION_SETTINGS;
+  }
+
+  async setSettings(tenantId: string, settings: NotificationSettings): Promise<void> {
+    const value = JSON.stringify(settings);
+    const now = this.deps.clock.now();
+    await this.deps.db.kysely
+      .insertInto('settings')
+      .values({ tenant_id: tenantId, key: SETTING, value, updated_at: now })
+      .onConflict((conflict) =>
+        conflict.columns(['tenant_id', 'key']).doUpdateSet({ value, updated_at: now }),
+      )
+      .execute();
+  }
+
+  /** Deliver this tenant's notices until the returned function is called. */
+  start(tenantId: string, deliver: (notice: DesktopNotice) => void): () => void {
+    return this.deps.events.subscribe((event) => {
+      if (event.tenantId !== tenantId) return;
+      this.#pending = this.#pending
+        .then(() => this.#handle(event, deliver))
+        .catch((error: unknown) => log.error('notifications.failed', error));
+    });
+  }
+
+  /** Resolves once every event received so far is handled. */
+  settled(): Promise<void> {
+    return this.#pending;
+  }
+
+  async #handle({ tenantId, event }: EngineEvent, deliver: (notice: DesktopNotice) => void) {
+    for (const step of stepsFor(event)) {
+      if (step.kind === 'withdraw') {
+        // Always sent: a question posted before a restart is not in the set, and withdrawing
+        // what was never posted does nothing.
+        this.#questions.delete(step.id);
+        deliver({ event: 'withdraw', id: step.id });
+        continue;
+      }
+      // A waiting task is published again on pause and retry: its question is already out.
+      if (this.#questions.has(step.draft.id)) continue;
+      const settings = await this.settings(tenantId);
+      if (!settings.desktop || !settings.types[step.draft.type]) continue;
+      deliver(await this.#notice(tenantId, step.draft, settings.sound));
+      if (step.draft.id.startsWith('question:')) this.#questions.add(step.draft.id);
+    }
+    // A task that ends while asking for approval leaves the approval pending: nothing to approve.
+    if (event.type === 'task' && isFinal(event.task)) {
+      for (const approval of await this.deps.approvals.ofTask(tenantId, event.task.id)) {
+        if (approval.status === 'pending')
+          deliver({ event: 'withdraw', id: `approval:${approval.id}` });
+      }
+    }
+  }
+
+  async #notice(tenantId: string, draft: Draft, sound: boolean): Promise<DesktopNotice> {
+    const { agents, chat } = this.deps;
+    const [agent, session, reply] = await Promise.all([
+      agents.get(tenantId, draft.agentId),
+      chat.getSession(tenantId, draft.sessionId),
+      draft.body === undefined && draft.focusId
+        ? chat.getMessage(tenantId, draft.focusId)
+        : undefined,
+    ]);
+    const title = [agent?.name ?? 'tippi', session?.title].filter(Boolean).join(' · ');
+    const text = draft.body ?? reply?.content ?? '';
+    return {
+      event: 'notify',
+      id: draft.id,
+      type: draft.type,
+      urgency: URGENCY[draft.type],
+      sessionId: draft.sessionId,
+      focusId: draft.focusId ?? null,
+      // A chat title may end in half an emoji, which the Mac app cannot decode.
+      title: title.toWellFormed(),
+      body: excerpt(text) || FALLBACK_BODY[draft.type],
+      sound,
+    };
+  }
+}

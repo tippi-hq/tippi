@@ -6,6 +6,9 @@ const { agents, refresh: refreshAgents } = useAgents();
 const { sessions, refresh: refreshSessions, upsert } = useSessions();
 const { activity, track, refresh: refreshStatus, unread, remember } = useChatStatus();
 const connected = useEngineConnected();
+const toast = useToast();
+const macNotifications = useMacNotifications();
+const notificationPrompt = useNotificationPrompt();
 const connectorCount = ref(0);
 const searchOpen = ref(false);
 const sidebarCollapsed = ref(false);
@@ -93,9 +96,30 @@ function refresh() {
 
 defineShortcuts({ meta_n: () => navigateTo('/') });
 
+/** macOS asks right after the user's first message, never during onboarding. Once is enough. */
+let askedForNotifications = false;
+async function askForNotifications(messageId: string) {
+  if (askedForNotifications || !macNotifications.available) return;
+  askedForNotifications = true;
+  await askForPermission(macNotifications, (state) => {
+    notificationPrompt.value = { messageId, state };
+  });
+}
+
+/** A clicked notification opens its chat, whether this page was already up or just loaded. */
+async function openFromNotification() {
+  const path = await macNotifications.takeOpenPath();
+  if (path) await navigateTo(path);
+}
+
 useEngineEvents((event) => {
   if (event.type === 'session') upsert(event.session);
   if (event.type === 'task') track(event.task);
+  if (event.type === 'message' && event.message.author === 'user') {
+    askForNotifications(event.message.id).catch((error: unknown) =>
+      toast.add({ title: 'Couldn’t ask macOS for notifications', description: errorMessage(error), color: 'error' }),
+    );
+  }
 });
 watch(sessions, remember);
 // Events missed while disconnected are read again, never assumed.
@@ -110,6 +134,9 @@ const clock = setInterval(() => {
 }, MINUTE);
 onScopeDispose(() => clearInterval(clock));
 onMounted(refresh);
+onMounted(openFromNotification);
+window.addEventListener('tippi-open', openFromNotification);
+onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotification));
 </script>
 
 <template>

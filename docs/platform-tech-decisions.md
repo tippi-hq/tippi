@@ -145,7 +145,7 @@
   - background engine service
   - Apple Containerization
   - computer use
-  - notifications: deferred after v1 (decided 2026-12-15). Approvals wait in the chat.
+  - notifications (APP-1a, decided 2026-12-16; un-deferred). The engine maps its events to notices and applies the user's settings. It writes each notice as a JSON line on stdout after its ready line, for the shell that started it, so no new endpoint exists. The shell posts and withdraws them with UserNotifications. IDs come from existing rows (`approval:<id>`, `task:<id>`), so no notifications table exists. Time-sensitive needs a Developer ID provisioning profile, which release builds embed when one is provided. Ad hoc local builds post ordinary notifications.
 
   Its only dependency on our servers is the relay (push and Composio), which can be swapped out.
   - **UI is served by the connected engine:** the local engine on `127.0.0.1` (random port, per-launch token, origin check), or the cloud. The UI always matches the engine's version.
@@ -212,7 +212,7 @@
   - the app as the only channel
   - multi-agent requests
   - desktop computer use
-- **Deferred** (decided 2026-12-15): plain-English playbooks and schedules, proactive watching, the trust ladder and shadow week, budgets and monthly limits, the pause-all switch, task views, native notifications.
+- **Deferred** (decided 2026-12-15): plain-English playbooks and schedules, proactive watching, the trust ladder and shadow week, budgets and monthly limits, the pause-all switch, task views.
 - **On hold:** task records.
 - **Out:**
   - taste ledger and learning

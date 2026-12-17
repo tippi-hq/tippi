@@ -16,6 +16,8 @@ const connected = useEngineConnected();
 const { sessions, refresh: refreshSessions } = useSessions();
 const { open: openTab } = useChatTabs();
 const { markSeen } = useChatStatus();
+const macNotifications = useMacNotifications();
+const notificationPrompt = useNotificationPrompt();
 
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
@@ -153,18 +155,31 @@ function retry(message: Message) {
   return act(() => tippi.messages.retry(message.id).then(upsert));
 }
 
+/** A notification opens the chat at what it was about. */
+async function scrollToFocus() {
+  const focus = route.query.focus;
+  if (typeof focus !== 'string') return;
+  await nextTick();
+  document.getElementById(focus)?.scrollIntoView({ block: 'center' });
+}
+
 useEngineEvents(onEvent);
 // Events missed while disconnected are read again, never assumed.
 watch(connected, (isConnected) => isConnected && load());
 watch(
   sessionId,
-  async (id) => {
+  async (id, previous) => {
     openTab(id);
+    if (previous) await macNotifications.left(previous);
+    await macNotifications.viewing(id);
     await load();
     paneOpen.value = artifacts.value.length > 0;
+    await scrollToFocus();
   },
   { immediate: true },
 );
+watch(() => route.query.focus, scrollToFocus);
+onUnmounted(() => macNotifications.left(sessionId.value));
 // The chat in view is read as it changes.
 watch(session, (current) => current && markSeen([current]), { immediate: true });
 </script>
@@ -195,11 +210,17 @@ watch(session, (current) => current && markSeen([current]), { immediate: true })
             <template v-for="entry in timeline" :key="entry.id">
               <ChatMessage
                 v-if="entry.kind === 'message'"
+                :id="entry.id"
                 :message="entry.message"
                 :workspace-id="session?.workspaceId"
                 @retry="retry(entry.message)"
               />
-              <ApprovalCard v-else :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+              <ApprovalCard v-else :id="entry.id" :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+              <NotificationPrompt
+                v-if="agent && notificationPrompt?.messageId === entry.id"
+                :state="notificationPrompt.state"
+                :agent-name="agent.name"
+              />
             </template>
           </div>
         </div>

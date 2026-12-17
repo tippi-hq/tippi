@@ -80,7 +80,14 @@ jobs:
       - name: Build tippi.app
         env:
           TIPPI_SIGN_IDENTITY: ${{ env.SIGN_IDENTITY }}
-        run: apps/macos/scripts/bundle.sh
+          PROVISION_PROFILE: ${{ secrets.MACOS_PROVISION_PROFILE }}
+        run: |
+          # Optional: without the profile, notifications can't be time-sensitive.
+          if [ -n "$PROVISION_PROFILE" ]; then
+            export TIPPI_PROVISION_PROFILE="$RUNNER_TEMP/tippi.provisionprofile"
+            printf '%s' "$PROVISION_PROFILE" | base64 --decode > "$TIPPI_PROVISION_PROFILE"
+          fi
+          apps/macos/scripts/bundle.sh
 
       - name: Package the disk image
         env:

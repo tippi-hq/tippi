@@ -1,7 +1,15 @@
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Approval, Message, ServerEvent, Session } from '@tippi/protocol';
-import { simulateReadableStream } from 'ai';
+import {
+  type Approval,
+  DEFAULT_NOTIFICATION_SETTINGS,
+  type DesktopNotice,
+  type Message,
+  type ServerEvent,
+  type Session,
+  type Task,
+} from '@tippi/protocol';
+import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -12,7 +20,9 @@ import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
+import { Notifier } from '../src/notifications/notifier.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
+import { toTaskDto } from '../src/tasks/task-store.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
@@ -28,11 +38,35 @@ const usage = {
   outputTokens: { total: 5, text: 5, reasoning: undefined },
 };
 
-/** Calls `send_note` once, then answers in text after seeing the tool's result. */
-function noteModel() {
+const toolCall = (toolName: string, input: string) => ({
+  stream: simulateReadableStream({
+    chunks: [
+      { type: 'tool-call' as const, toolCallId: 'call-1', toolName, input },
+      {
+        type: 'finish' as const,
+        finishReason: { unified: 'tool-calls' as const, raw: undefined },
+        usage,
+      },
+    ],
+  }),
+});
+
+/**
+ * Calls `send_note` once, then answers in text after seeing the tool's result. With `keyRevoked`,
+ * the provider rejects the key instead of answering.
+ */
+function noteModel({ keyRevoked = false } = {}) {
   return new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
       const sawResult = prompt.some((message) => message.role === 'tool');
+      if (sawResult && keyRevoked) {
+        throw new APICallError({
+          message: 'Invalid API key',
+          url: 'https://provider.test',
+          requestBodyValues: {},
+          statusCode: 401,
+        });
+      }
       if (sawResult) {
         return {
           stream: simulateReadableStream({
@@ -49,26 +83,14 @@ function noteModel() {
           }),
         };
       }
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: 'tool-call' as const,
-              toolCallId: 'call-1',
-              toolName: 'send_note',
-              input: '{"to":"sam","text":"hello"}',
-            },
-            {
-              type: 'finish' as const,
-              finishReason: { unified: 'tool-calls' as const, raw: undefined },
-              usage,
-            },
-          ],
-        }),
-      };
+      return toolCall('send_note', '{"to":"sam","text":"hello"}');
     },
   });
 }
+
+/** Never stops calling tools, so the agent runs out of turns and asks the user how to go on. */
+const restlessModel = () =>
+  new MockLanguageModelV4({ doStream: async () => toolCall('no_such_tool', '{}') });
 
 describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let harness: Harness;
@@ -78,10 +100,11 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let events: ServerEvent[];
   let service: ChatService;
   let sent: { to: string; text: string }[];
+  let model: MockLanguageModelV4;
 
   beforeEach(async () => {
     sent = [];
-    const model = noteModel();
+    model = noteModel();
     const sendNote = defineTool({
       name: 'send_note',
       group: 'web',
@@ -190,5 +213,194 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     await expect(approvals.decide(TENANT, approval.id, { decision: 'approve' })).rejects.toThrow(
       'Already decided',
     );
+  });
+
+  describe('notifications', () => {
+    let notifier: Notifier;
+    let notices: DesktopNotice[];
+
+    beforeEach(() => {
+      notifier = new Notifier({
+        db: harness.db,
+        clock: systemClock,
+        events: harness.events,
+        agents,
+        chat,
+        approvals,
+      });
+      notices = [];
+      notifier.start(TENANT, (notice) => notices.push(notice));
+    });
+
+    const posted = () => notices.filter((notice) => notice.event === 'notify');
+    /** Wait until the task's event went out, then until the notifier handled it. */
+    const handled = async (reply: Message, state: string) => {
+      await expect
+        .poll(() =>
+          events.some(
+            (event) =>
+              event.type === 'task' && event.task.id === reply.taskId && event.task.state === state,
+          ),
+        )
+        .toBe(true);
+      await notifier.settled();
+    };
+
+    it('asks for approval, withdraws it once decided, then says the task finished', async () => {
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      const approval = await pending(session);
+      const agent = await agents.get(TENANT, session.agentId);
+      const title = `${agent?.name} · ${session.title}`;
+      await expect.poll(posted).toEqual([
+        {
+          event: 'notify',
+          id: `approval:${approval.id}`,
+          type: 'approval',
+          urgency: 'time-sensitive',
+          sessionId: session.id,
+          focusId: approval.id,
+          title,
+          body: 'Send a note to sam',
+          sound: false,
+        },
+      ]);
+
+      await approvals.decide(TENANT, approval.id, { decision: 'approve' });
+      await settled(reply, 'done');
+      await expect.poll(() => posted().length).toBe(2);
+      expect(notices).toContainEqual({ event: 'withdraw', id: `approval:${approval.id}` });
+      expect(posted()[1]).toEqual({
+        event: 'notify',
+        id: `task:${reply.taskId}`,
+        type: 'finished',
+        urgency: 'normal',
+        sessionId: session.id,
+        focusId: reply.id,
+        title,
+        body: (await chat.getMessage(TENANT, reply.id))?.content,
+        sound: false,
+      });
+    });
+
+    it('sends nothing for a type the user turned off, or with Mac notifications off', async () => {
+      expect(await notifier.settings(TENANT)).toEqual(DEFAULT_NOTIFICATION_SETTINGS);
+      const finishedOff = {
+        ...DEFAULT_NOTIFICATION_SETTINGS,
+        types: { ...DEFAULT_NOTIFICATION_SETTINGS.types, finished: false },
+      };
+      await notifier.setSettings(TENANT, finishedOff);
+      expect(await notifier.settings(TENANT)).toEqual(finishedOff);
+      const first = await ask();
+      await settled(first.reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(first.session)).id, { decision: 'approve' });
+      await handled(first.reply, 'done');
+      expect(posted().map((notice) => notice.type)).toEqual(['approval']);
+
+      await notifier.setSettings(TENANT, { ...DEFAULT_NOTIFICATION_SETTINGS, desktop: false });
+      const second = await ask();
+      await handled(second.reply, 'waiting');
+      expect(posted()).toHaveLength(1);
+    });
+
+    it('withdraws a pending approval when its task is stopped', async () => {
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      const approval = await pending(session);
+      if (!reply.taskId) throw new Error('no task');
+      await harness.runner.kill(TENANT, reply.taskId);
+      await handled(reply, 'discarded');
+      expect(notices).toContainEqual({ event: 'withdraw', id: `approval:${approval.id}` });
+    });
+
+    it('carries out an approved action even when the reply then fails, then reports the error', async () => {
+      model = noteModel({ keyRevoked: true });
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      // No Retry while the approval is open: retrying would discard it.
+      expect((await chat.getMessage(TENANT, reply.id))?.status).toBe('complete');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await handled(reply, 'failed');
+      expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
+      expect((await chat.getMessage(TENANT, reply.id))?.status).toBe('failed');
+      expect(posted().at(-1)).toMatchObject({
+        id: `task:${reply.taskId}`,
+        type: 'error',
+        body: expect.stringContaining('rejected the API key'),
+      });
+    });
+
+    it("reports an agent's question in a chat as needing the user, not as finished", async () => {
+      model = restlessModel();
+      const { reply } = await ask();
+      await handled(reply, 'done');
+      expect(posted()).toMatchObject([
+        { id: `task:${reply.taskId}`, type: 'approval', urgency: 'time-sensitive' },
+      ]);
+      expect((await chat.getMessage(TENANT, reply.id))?.content).toContain('Continue, or change');
+    });
+
+    it('keeps a chat title cut mid-emoji decodable', async () => {
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      const stored = reply.taskId ? await harness.tasks.get(TENANT, reply.taskId) : undefined;
+      if (!stored) throw new Error('no task');
+      const halfEmoji = 'Plan 😀'.slice(0, 6);
+      await harness.db.kysely
+        .updateTable('sessions')
+        .set({ title: halfEmoji })
+        .where('id', '=', session.id)
+        .execute();
+      harness.events.emit({
+        tenantId: TENANT,
+        event: { type: 'task', task: { ...toTaskDto(stored), state: 'done' } },
+      });
+      await notifier.settled();
+      const title = posted().at(-1)?.title;
+      expect(title?.isWellFormed()).toBe(true);
+      expect(title).toContain('Plan');
+    });
+
+    it('posts a question once however often its task is published, and an error stop as an error', async () => {
+      const { reply } = await ask();
+      await settled(reply, 'waiting');
+      const stored = reply.taskId ? await harness.tasks.get(TENANT, reply.taskId) : undefined;
+      if (!stored) throw new Error('no task');
+      const publish = (change: Partial<Task>) =>
+        harness.events.emit({
+          tenantId: TENANT,
+          event: { type: 'task', task: { ...toTaskDto(stored), ...change } },
+        });
+      const stopped = {
+        state: 'waiting',
+        waitingFor: {
+          kind: 'user',
+          question: 'Stopped after an error. Retry or stop?',
+          error: true,
+        },
+      } as const;
+      // Pause and retry publish the waiting task again, unchanged.
+      publish(stopped);
+      publish(stopped);
+      await notifier.settled();
+      const question = `question:${stored.id}`;
+      expect(posted().filter((notice) => notice.id === question)).toMatchObject([
+        { type: 'error', body: 'Stopped after an error. Retry or stop?' },
+      ]);
+      // After a restart the engine has forgotten what it posted: it withdraws anyway.
+      const restarted = new Notifier({
+        db: harness.db,
+        clock: systemClock,
+        events: harness.events,
+        agents,
+        chat,
+        approvals,
+      });
+      const afterRestart: DesktopNotice[] = [];
+      restarted.start(TENANT, (notice) => afterRestart.push(notice));
+      publish({ state: 'running', waitingFor: null });
+      await restarted.settled();
+      expect(afterRestart).toContainEqual({ event: 'withdraw', id: question });
+    });
   });
 });

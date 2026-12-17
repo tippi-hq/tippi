@@ -7,7 +7,7 @@ import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
 import { releaseApproved } from '../tasks/release-gate.js';
 import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
-import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { EscalationError, recordedStep, type StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
 import { requestOutcomes } from '../team/requests.js';
@@ -20,6 +20,11 @@ import { conversation, instructionsFor } from './prompt.js';
 export const CHAT_TASK = 'chat';
 
 const ChatInput = z.object({ messageId: z.string(), replyId: z.string() });
+
+/** How the reply ended: an answer, a question for the user, or a failure it explains. */
+const ReplyEnding = z.enum(['answer', 'question', 'failure']);
+type ReplyEnding = z.infer<typeof ReplyEnding>;
+const REPLY_ENDING = 'reply-ending';
 
 export class ChatError extends Error {
   constructor(
@@ -167,6 +172,9 @@ export function chatHandlers(deps: ChatDeps): StageHandlers {
 async function releaseReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
   const { task } = context;
   const { replyId } = ChatInput.parse(task.input);
+  const ending = recordedStep(context.journal, 'work', REPLY_ENDING, ReplyEnding) ?? 'answer';
+  // Complete for now even if it failed: a failed reply offers Retry, which would discard the
+  // approvals and teammate requests still to settle below.
   await transaction(deps.db, (tx) =>
     deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'complete' }),
   );
@@ -211,7 +219,17 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
         ),
     });
   }
-  return { kind: 'done', result: { replyId }, note: 'Reply posted' };
+  // A failed reply still settles its approvals above; then the task fails, so the user is told
+  // something went wrong rather than that the agent finished.
+  if (ending === 'failure') {
+    await transaction(deps.db, (tx) =>
+      deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'failed' }),
+    );
+    const reply = await deps.chat.getMessage(task.tenantId, replyId);
+    return { kind: 'fail', reason: reply?.content || 'The reply failed.' };
+  }
+  const result = ending === 'question' ? { replyId, question: true } : { replyId };
+  return { kind: 'done', result, note: 'Reply posted' };
 }
 
 async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
@@ -225,6 +243,7 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   const publish = (event: Parameters<EngineEvents['emit']>[0]['event']) =>
     deps.events.emit({ tenantId: task.tenantId, event });
   let content: string;
+  let ending: ReplyEnding = 'answer';
   try {
     content = await runAgent(deps, context, agent, {
       instructions: instructionsFor(agent, deps.clock.now()),
@@ -245,6 +264,7 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
     // In chat, a question for the user is the reply: their next message answers it.
     if (!(error instanceof EscalationError)) throw error;
     content = error.message;
+    ending = error.failure ? 'failure' : 'question';
   }
   // Artifacts the task wrote are shown with the reply and preview inline (CHAT-3).
   const artifacts = await deps.files.artifactsOf(task.tenantId, task.id);
@@ -261,5 +281,6 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
       })),
     }),
   );
+  await context.step(REPLY_ENDING, ReplyEnding, async () => ending);
   return { kind: 'advance', note: `Wrote a reply using ${activities.size} tool calls` };
 }

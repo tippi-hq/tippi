@@ -9,7 +9,7 @@ struct TippiApp: App {
 
     var body: some Scene {
         Window("tippi", id: "main") {
-            MainView(engine: appDelegate.engine)
+            MainView(engine: appDelegate.engine, notifications: appDelegate.notifications)
                 .frame(minWidth: 800, minHeight: 560)
                 .background(Color(nsColor: .tippiBackground))
                 .background(WindowChrome())
@@ -27,8 +27,7 @@ struct TippiApp: App {
         MenuBarExtra {
             MenuContent(engine: appDelegate.engine)
         } label: {
-            Image(nsImage: menuBarIcon())
-                .accessibilityLabel("tippi")
+            MenuBarLabel(notifications: appDelegate.notifications)
         }
     }
 }
@@ -36,9 +35,12 @@ struct TippiApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = EngineProcess()
+    /// Created with the delegate, so a click that launched tippi still reaches it.
+    let notifications = Notifications()
     private var sandboxes: SandboxHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        engine.onNotice = { [notifications] line in notifications.handle(line: line) }
         Task {
             await startSandboxHost()
             engine.start()
@@ -58,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        notifications.appBecameActive()
+    }
+
     /// Agents keep working with the window closed; the menu bar item stays.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -73,13 +79,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct MainView: View {
     let engine: EngineProcess
+    let notifications: Notifications
 
     var body: some View {
         switch engine.state {
         case .starting:
             StartingView()
         case let .ready(url, origin):
-            WebView(url: url, origin: origin)
+            WebView(url: url, origin: origin, notifications: notifications)
                 .ignoresSafeArea()
         case let .failed(message):
             ContentUnavailableView {
@@ -183,6 +190,19 @@ func menuBarIcon() -> NSImage {
     let image = renderer.nsImage ?? NSImage(size: NSSize(width: 16, height: 16))
     image.isTemplate = true
     return image
+}
+
+/// The menu bar icon. It is always on screen, so it lends notifications the way to open the
+/// window, which only a view has.
+struct MenuBarLabel: View {
+    let notifications: Notifications
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(nsImage: menuBarIcon())
+            .accessibilityLabel("tippi")
+            .onAppear { notifications.openWindow = { openWindow(id: "main") } }
+    }
 }
 
 struct MenuContent: View {

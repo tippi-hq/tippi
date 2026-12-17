@@ -6,8 +6,9 @@ import WebKit
 struct WebView: NSViewRepresentable {
     let url: URL
     let origin: URL
+    let notifications: Notifications
 
-    func makeCoordinator() -> Coordinator { Coordinator(origin: origin) }
+    func makeCoordinator() -> Coordinator { Coordinator(origin: origin, notifications: notifications) }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -16,7 +17,11 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(
             LoginItemBridge(), contentWorld: .page, name: LoginItemBridge.name
         )
+        configuration.userContentController.addScriptMessageHandler(
+            NotificationsBridge(notifications), contentWorld: .page, name: NotificationsBridge.name
+        )
         let view = WKWebView(frame: .zero, configuration: configuration)
+        notifications.webView = view
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true
@@ -30,6 +35,13 @@ struct WebView: NSViewRepresentable {
         guard context.coordinator.origin != origin else { return }
         context.coordinator.origin = origin
         view.load(URLRequest(url: url))
+    }
+
+    /// With the window closed, no chat is on screen.
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.notifications.left(nil)
+        // A closed window's page must not take the path a notification click is opening.
+        if coordinator.notifications.webView === view { coordinator.notifications.webView = nil }
     }
 
     /// Tells the page it runs in the Mac app, and lets the empty parts of its top row move the
@@ -49,8 +61,12 @@ struct WebView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var origin: URL
+        let notifications: Notifications
 
-        init(origin: URL) { self.origin = origin }
+        init(origin: URL, notifications: Notifications) {
+            self.origin = origin
+            self.notifications = notifications
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let window = message.webView?.window else { return }

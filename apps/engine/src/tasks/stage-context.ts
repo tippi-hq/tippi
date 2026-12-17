@@ -10,9 +10,13 @@ import type { NewTask, StoredTask, TaskStore } from './task-store.js';
 
 /** Stop the task and ask its owner. The message is shown to the user. */
 export class EscalationError extends Error {
-  constructor(question: string) {
+  /** True when something failed, rather than the task needing an answer to go on. */
+  readonly failure: boolean;
+
+  constructor(question: string, options: { failure?: boolean } = {}) {
     super(question);
     this.name = 'EscalationError';
+    this.failure = options.failure ?? false;
   }
 }
 

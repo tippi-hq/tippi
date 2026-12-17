@@ -37,14 +37,26 @@ async function main(): Promise<void> {
   const engine = await Engine.open(config);
   const port = config.port || (await freePort(config.host));
   const app = await createServer(engine, port);
+  // Notifications go to the Mac app, which started the engine and reads its stdout. Subscribe
+  // before start, so tasks resumed at boot notify too, and hold them until the ready line is out.
+  let held: string[] | undefined = [];
+  if (config.parentPid) {
+    engine.notifier.start(engine.tenantId, (notice) => {
+      const line = `${JSON.stringify(notice)}\n`;
+      if (held) held.push(line);
+      else process.stdout.write(line);
+    });
+  }
   await engine.start();
   await app.listen(port, config.host);
   const bootMs = Math.round(performance.now());
   log.info('engine.ready', { port, bootMs, database: config.database.kind });
-  // The one line on stdout: the shell reads it to find the engine and open the UI.
+  // The first line on stdout: the shell reads it to find the engine and open the UI.
   process.stdout.write(
     `${JSON.stringify({ event: 'ready', port, url: `http://127.0.0.1:${port}/?token=${config.token}` })}\n`,
   );
+  for (const line of held) process.stdout.write(line);
+  held = undefined;
 
   const shutdown = async (signal: string) => {
     log.info('engine.stopping', { signal });
@@ -52,13 +64,23 @@ async function main(): Promise<void> {
     await engine.stop();
     process.exit(0);
   };
-  const onSignal = (signal: string) =>
+  let stopping = false;
+  const onSignal = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
     shutdown(signal).catch((error: unknown) => {
       log.error('engine.stop_failed', error);
       process.exit(1);
     });
+  };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
+  // Notices go to stdout for the engine's whole life. If the Mac app died, the pipe is closed:
+  // stop as if it had quit, rather than crash on the write error.
+  process.stdout.on('error', (error) => {
+    log.error('engine.stdout_failed', error);
+    onSignal('parent-exit');
+  });
   const { parentPid } = config;
   if (parentPid) {
     const watch = setInterval(() => {

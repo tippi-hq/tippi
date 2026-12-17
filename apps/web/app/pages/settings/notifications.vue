@@ -1,55 +1,106 @@
+<script setup lang="ts">
+import type { NotificationSettings, NotificationType } from '@tippi/protocol';
+import type { NotificationPermission } from '~/composables/useMacNotifications';
+
+const tippi = useTippi();
+const toast = useToast();
+const mac = useMacNotifications();
+
+const TYPES: { type: NotificationType; label: string; description?: string }[] = [
+  { type: 'approval', label: 'An agent needs my approval', description: 'Or has a question for you.' },
+  { type: 'finished', label: 'An agent finishes a task' },
+  { type: 'error', label: 'An agent hits an error' },
+];
+
+const settings = ref<NotificationSettings>();
+const permission = ref<NotificationPermission>();
+
+const saveLatest = savesInOrder({
+  latest: () => settings.value,
+  send: (value) => tippi.notifications.setSettings(value),
+  failed: async (error) => {
+    toast.add({ title: 'Could not save that', description: errorMessage(error), color: 'error' });
+    // Show what the engine kept, not a snapshot that later changes may have moved past.
+    await load();
+  },
+});
+
+function save(change: Partial<NotificationSettings>) {
+  if (!settings.value) return;
+  settings.value = { ...settings.value, ...change };
+  return saveLatest();
+}
+
+const setType = (type: NotificationType, on: boolean) =>
+  settings.value && save({ types: { ...settings.value.types, [type]: on } });
+
+async function readPermission() {
+  if (mac.available) permission.value = await mac.permission();
+}
+
+async function load() {
+  try {
+    settings.value = await tippi.notifications.settings();
+  } catch (error) {
+    toast.add({ title: 'Could not load notification settings', description: errorMessage(error), color: 'error' });
+  }
+}
+
+onMounted(() => Promise.all([load(), readPermission()]));
+// Coming back from System Settings, the answer may have changed.
+window.addEventListener('focus', readPermission);
+onScopeDispose(() => window.removeEventListener('focus', readPermission));
+</script>
+
 <template>
   <SettingsPage title="Notifications" description="When and how tippi gets your attention.">
-    <SettingsSection title="Where" soon>
-      <SettingsRow label="Notifications on this Mac">
-        <USwitch :model-value="true" aria-label="Notifications on this Mac" />
-      </SettingsRow>
-      <SettingsRow label="Play a sound">
-        <USwitch :model-value="false" aria-label="Play a sound" />
-      </SettingsRow>
-      <SettingsRow label="Push to iPhone" description="Needs a tippi account.">
-        <UButton label="Sign in" color="neutral" variant="soft" />
-      </SettingsRow>
+    <SettingsSection title="Where">
+      <template v-if="mac.available">
+        <SettingsRow
+          v-if="permission === 'denied'"
+          label="macOS is blocking tippi’s notifications"
+          description="Allow them in System Settings to see anything here."
+        >
+          <UButton label="Open System Settings" color="neutral" variant="soft" @click="mac.openSystemSettings()" />
+        </SettingsRow>
+        <SettingsRow label="Notifications on this Mac">
+          <USwitch
+            :model-value="settings?.desktop"
+            :disabled="!settings"
+            aria-label="Notifications on this Mac"
+            @update:model-value="save({ desktop: $event })"
+          />
+        </SettingsRow>
+        <SettingsRow label="Play a sound">
+          <USwitch
+            :model-value="settings?.sound"
+            :disabled="!settings?.desktop"
+            aria-label="Play a sound"
+            @update:model-value="save({ sound: $event })"
+          />
+        </SettingsRow>
+      </template>
+      <SettingsRow
+        v-else
+        label="Notifications show in the tippi Mac app"
+        description="What you choose below applies there."
+      />
     </SettingsSection>
 
-    <SettingsSection title="Notify me when" soon>
-      <SettingsRow label="An agent needs my approval">
-        <USwitch :model-value="true" aria-label="An agent needs my approval" />
+    <SettingsSection title="Notify me when">
+      <SettingsRow v-for="each in TYPES" :key="each.type" :label="each.label" :description="each.description">
+        <USwitch
+          :model-value="settings?.types[each.type]"
+          :disabled="!settings"
+          :aria-label="each.label"
+          @update:model-value="setType(each.type, $event)"
+        />
       </SettingsRow>
-      <SettingsRow label="An agent finishes a task">
-        <USwitch :model-value="true" aria-label="An agent finishes a task" />
-      </SettingsRow>
-      <SettingsRow label="An agent hits an error">
-        <USwitch :model-value="true" aria-label="An agent hits an error" />
-      </SettingsRow>
-      <SettingsRow label="An agent has a suggestion" description="Things it noticed while watching your apps.">
+      <SettingsRow label="An agent has a suggestion" description="Things it noticed while watching your apps." soon>
         <USwitch :model-value="true" aria-label="An agent has a suggestion" />
       </SettingsRow>
-      <SettingsRow label="A scheduled run completes">
+      <SettingsRow label="A scheduled run completes" soon>
         <USwitch :model-value="false" aria-label="A scheduled run completes" />
-      </SettingsRow>
-    </SettingsSection>
-
-    <SettingsSection title="Digests" soon>
-      <SettingsRow label="Morning digest" description="What happened overnight and what needs you today.">
-        <USelect model-value="8:30" :items="['8:30']" aria-label="Morning digest time" class="w-20" />
-        <USwitch :model-value="true" aria-label="Morning digest" />
-      </SettingsRow>
-      <SettingsRow label="End-of-day digest">
-        <USelect model-value="18:00" :items="['18:00']" aria-label="End-of-day digest time" class="w-20" />
-        <USwitch :model-value="true" aria-label="End-of-day digest" />
-      </SettingsRow>
-    </SettingsSection>
-
-    <SettingsSection title="Quiet hours" soon>
-      <SettingsRow label="Hold notifications">
-        <USelect model-value="22:00" :items="['22:00']" aria-label="From" class="w-20" />
-        <span class="text-[12px] text-(--text-3)">to</span>
-        <USelect model-value="7:00" :items="['7:00']" aria-label="To" class="w-20" />
-        <USwitch :model-value="true" aria-label="Hold notifications" />
-      </SettingsRow>
-      <SettingsRow label="Let approvals through" description="Agents waiting on you can still reach you.">
-        <USwitch :model-value="false" aria-label="Let approvals through" />
       </SettingsRow>
     </SettingsSection>
   </SettingsPage>

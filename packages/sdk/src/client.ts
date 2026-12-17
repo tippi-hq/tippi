@@ -21,6 +21,7 @@ import {
   ModelSource,
   type NewMemory,
   type NewSession,
+  NotificationSettings,
   RoleSummary,
   SandboxStatus,
   type SendMessage,
@@ -190,6 +191,12 @@ export class TippiClient {
       this.#request(ConnectStarted, 'POST', '/v1/connectors/composio/connect', input),
     addMcpServer: (input: AddMcpServer) =>
       this.#request(Connector, 'POST', '/v1/connectors/mcp', input),
+  };
+
+  notifications = {
+    settings: () => this.#request(NotificationSettings, 'GET', '/v1/notifications/settings'),
+    setSettings: (settings: NotificationSettings) =>
+      this.#request(NoContent, 'PUT', '/v1/notifications/settings', settings),
   };
 
   async #request<T extends z.ZodType>(

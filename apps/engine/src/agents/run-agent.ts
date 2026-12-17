@@ -146,5 +146,5 @@ export async function runAgent(
       failure = error;
     }
   }
-  throw failure?.taskError ?? new EscalationError(NO_MODEL);
+  throw failure?.taskError ?? new EscalationError(NO_MODEL, { failure: true });
 }

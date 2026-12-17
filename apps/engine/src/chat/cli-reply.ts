@@ -84,6 +84,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         throw new ModelFailure(
           new EscalationError(
             `${error.message}. If it asks you to sign in, open it once in Terminal and sign in.`,
+            { failure: true },
           ),
         );
       }

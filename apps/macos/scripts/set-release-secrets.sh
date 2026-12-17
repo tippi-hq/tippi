@@ -9,6 +9,8 @@
 #   p12-password      the password that opens the .p12
 #   AuthKey_<ID>.p8   an App Store Connect API key; <ID> is its key ID
 #   issuer-id         optional: the API issuer ID. Asked for when missing.
+#   *.provisionprofile  optional: a Developer ID profile for dev.tippi.mac with Time Sensitive
+#                     Notifications, so approvals and errors can break through Focus.
 set -eu
 
 DIR=${1:?usage: set-release-secrets.sh <folder> [owner/repo]}
@@ -60,6 +62,10 @@ set_secret MACOS_CERTIFICATE_PASSWORD < p12-password
 set_secret APPLE_API_KEY_P8 < "$P8"
 printf '%s' "$KEY_ID" | set_secret APPLE_API_KEY_ID
 printf '%s' "$ISSUER_ID" | set_secret APPLE_API_ISSUER_ID
+# The profile is optional, but two would leave which one ships to chance.
+if ls ./*.provisionprofile >/dev/null 2>&1; then
+  base64 -i "$(only '*.provisionprofile')" | set_secret MACOS_PROVISION_PROFILE
+fi
 
 echo "Set in $REPO, environment $ENVIRONMENT:"
 gh secret list --repo "$REPO" --env "$ENVIRONMENT"

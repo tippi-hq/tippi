@@ -11,7 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "lint": "biome check .",
-    "format": "biome format --write ."
+    "format": "biome format --write .",
+    "cw": "sh -c 'cw setup \"$0\" && for f in apps/*/.env; do [ -f \"$f\" ] && cp \"$f\" \"gwt/$0/$f\"; done; code \"gwt/$0\"'"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

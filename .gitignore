@@ -16,3 +16,5 @@ apps/macos/.build/
 apps/macos/build/
 # Agent worktrees (Claude Code)
 .claude/worktrees/
+# Worktrees made by pnpm cw
+gwt/

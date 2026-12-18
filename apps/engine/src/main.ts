@@ -1,5 +1,5 @@
 import { createServer as createNetServer } from 'node:net';
-import type { DesktopNotice, PowerLine } from '@tippi/protocol';
+import type { DesktopNotice, PowerLine, RecentChatsLine } from '@tippi/protocol';
 import { loadConfig } from './config.js';
 import { Engine } from './engine.js';
 import { log } from './log.js';
@@ -39,17 +39,19 @@ async function main(): Promise<void> {
   const engine = await Engine.open(config);
   const port = config.port || (await freePort(config.host));
   const app = await createServer(engine, port);
-  // Notifications go to the Mac app, which started the engine and reads its stdout. Subscribe
-  // before start, so tasks resumed at boot notify too, and hold them until the ready line is out.
-  // Power lines (when to wake the Mac for a scheduled run) go the same way.
+  // Notifications and the menu bar's chats go to the Mac app, which started the engine and reads
+  // its stdout. Subscribe before start, so tasks resumed at boot count too, and hold the lines
+  // until the ready line is out. Power lines (when to wake the Mac for a scheduled run) go the
+  // same way.
   let held: string[] | undefined = [];
-  const toShell = (value: DesktopNotice | PowerLine) => {
+  const toShell = (value: DesktopNotice | PowerLine | RecentChatsLine) => {
     const line = `${JSON.stringify(value)}\n`;
     if (held) held.push(line);
     else process.stdout.write(line);
   };
   if (config.parentPid) {
     engine.notifier.start(engine.tenantId, toShell);
+    engine.recentChats.start(engine.tenantId, toShell);
     startPower(engine, engine.tenantId, toShell);
   }
   await engine.start();
@@ -80,7 +82,7 @@ async function main(): Promise<void> {
   };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
-  // Notices go to stdout for the engine's whole life. If the Mac app died, the pipe is closed:
+  // Lines go to stdout for the engine's whole life. If the Mac app died, the pipe is closed:
   // stop as if it had quit, rather than crash on the write error.
   process.stdout.on('error', (error) => {
     log.error('engine.stdout_failed', error);

@@ -59,6 +59,8 @@ export class AgentsController {
       parseInput(UpdateAgent, body),
     );
     if (!agent) throw new NotFoundException();
+    // The menu bar names each chat's agent; a rename raises no chat event.
+    this.engine.recentChats.refresh();
     return agent;
   }
 

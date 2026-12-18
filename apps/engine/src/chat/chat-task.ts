@@ -1,4 +1,4 @@
-import type { Agent, Message, SendMessage } from '@tippi/protocol';
+import { type Agent, FINAL_TASK_STATES, type Message, type SendMessage } from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
@@ -92,6 +92,21 @@ export class ChatService {
     if (reply.taskId) await this.deps.runner.kill(tenantId, reply.taskId);
   }
 
+  /** Stop all of the chat's unfinished work, as the Mac menu bar's Stop does (APP-1). */
+  async stopChat(tenantId: string, sessionId: string): Promise<void> {
+    if (!(await this.deps.chat.getSession(tenantId, sessionId))) {
+      throw new ChatError('Session not found', 'not-found');
+    }
+    const unfinished = await this.deps.db.kysely
+      .selectFrom('tasks')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', sessionId)
+      .where('state', 'not in', FINAL_TASK_STATES)
+      .execute();
+    for (const { id } of unfinished) await this.deps.runner.kill(tenantId, id);
+  }
+
   /** Write this reply again, from a fresh task (CHAT-2). */
   async retry(tenantId: string, replyId: string): Promise<Message> {
     const reply = await this.#reply(tenantId, replyId);
@@ -167,6 +182,8 @@ export class ChatService {
       content: '',
       attachments: [],
       status: 'streaming',
+      // Empty until it ends; ending is what makes the chat unread.
+      quiet: true,
     });
   }
 }

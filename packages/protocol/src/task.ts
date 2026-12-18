@@ -64,6 +64,17 @@ export const WaitReason = z.discriminatedUnion('kind', [
 ]);
 export type WaitReason = z.infer<typeof WaitReason>;
 
+/** What an unfinished task means for its chat: working, or waiting for the user. */
+export type ChatActivity = 'running' | 'waiting';
+
+/** A task waiting on a teammate or a timer is still working; one waiting on the user is not. */
+export function chatActivityOf(task: Pick<Task, 'state' | 'waitingFor'>): ChatActivity {
+  const kind = task.waitingFor?.kind;
+  return task.state === 'waiting' && (kind === 'approval' || kind === 'user')
+    ? 'waiting'
+    : 'running';
+}
+
 /** Small references a task's handlers need; never content. */
 export const TaskInput = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
 export type TaskInput = z.infer<typeof TaskInput>;

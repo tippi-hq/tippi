@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatActivity } from '~/composables/useChatStatus';
+import type { ChatActivity } from '@tippi/protocol';
 
 /**
  * A spinner while a chat's agent works, a pulsing amber dot while it waits for the user, and a

@@ -74,6 +74,8 @@ export interface SessionRow {
   title: string;
   created_at: number;
   updated_at: number;
+  /** The `updated_at` the user last saw: the chat is unread while it is older. */
+  seen_at: number;
 }
 
 export interface MessageRow {

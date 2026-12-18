@@ -15,11 +15,23 @@ final class EngineProcess {
     }
 
     private(set) var state: State = .starting
+
+    /// The running engine's address and per-launch token, for the shell's own calls to its API.
+    var access: (origin: URL, token: String)? {
+        guard
+            case let .ready(url, origin) = state,
+            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "token" })?.value
+        else { return nil }
+        return (origin, token)
+    }
     /// Where the engine reaches the sandbox host. Nil if it could not start: the engine then runs
     /// without sandboxes.
     var sandbox: SandboxEndpoint?
-    /// Each line the engine writes after its ready line: a notice or a power line.
+    /// Each line the engine writes after its ready line: a notification, or the menu bar's chats.
     var onLine: ((Data) -> Void)?
+    /// An engine's output ended, after its last line: what it reported no longer holds.
+    var onExit: (() -> Void)?
 
     private var process: Process?
     private var quickFailures = 0
@@ -80,8 +92,7 @@ final class EngineProcess {
         self.process = process
     }
 
-    /// The engine prints one JSON line on stdout when it is listening, then one per notice or change
-    /// in power. Lines
+    /// The engine prints one JSON line on stdout when it is listening, then one per update. Lines
     /// are handled in order, and each launch's first line is its own ready line.
     private func readLines(from pipe: Pipe, of process: Process) {
         let buffer = LineBuffer()
@@ -107,6 +118,10 @@ final class EngineProcess {
                     self.onLine?(line)
                 }
             }
+            // Its output is over, notices included: what it reported no longer holds, unless a
+            // newer engine has reported since.
+            guard let self, self.process == nil || self.process === process else { return }
+            self.onExit?()
         }
     }
 

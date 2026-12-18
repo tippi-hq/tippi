@@ -8,7 +8,10 @@ export const Session = z.object({
   agentId: Id,
   title: z.string(),
   createdAt: Timestamp,
+  /** The chat's last activity: a message posted or a reply finished. */
   updatedAt: Timestamp,
+  /** Changed since the user last opened it, in any app. */
+  unread: z.boolean(),
 });
 export type Session = z.infer<typeof Session>;
 
@@ -85,3 +88,25 @@ export type DecideApproval = z.infer<typeof DecideApproval>;
 
 export const NewSession = z.object({ agentId: Id, title: z.string().max(200).optional() });
 export type NewSession = z.infer<typeof NewSession>;
+
+/** A chat in the Mac menu bar's list (APP-1). */
+export const RecentChat = z.object({
+  sessionId: Id,
+  title: z.string(),
+  agentName: z.string(),
+  status: z.enum(['waiting', 'running', 'unread', 'idle']),
+  /** What the agent is doing while running, or asks of the user while waiting. */
+  step: z.string().nullable(),
+  updatedAt: Timestamp,
+});
+export type RecentChat = z.infer<typeof RecentChat>;
+
+/**
+ * Written on stdout, after the ready line, whenever the menu bar's list changes, for the Mac app
+ * that started the engine. Notifications share the channel (DesktopNotice).
+ */
+export const RecentChatsLine = z.object({
+  event: z.literal('chats'),
+  chats: z.array(RecentChat).max(10),
+});
+export type RecentChatsLine = z.infer<typeof RecentChatsLine>;

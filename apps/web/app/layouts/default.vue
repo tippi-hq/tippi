@@ -4,7 +4,7 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui';
 const route = useRoute();
 const { agents, refresh: refreshAgents } = useAgents();
 const { sessions, refresh: refreshSessions, upsert } = useSessions();
-const { activity, track, refresh: refreshStatus, unread, remember } = useChatStatus();
+const { activity, track, refresh: refreshStatus } = useChatStatus();
 const connected = useEngineConnected();
 const toast = useToast();
 const macNotifications = useMacNotifications();
@@ -41,9 +41,10 @@ watch(
 /** Each chat row as designed: bright while working, open or unread; heavier when unread. */
 const chatRows = computed(() =>
   sessions.value.map((session) => {
-    const isUnread = unread(session);
     const state = activity.value[session.id];
     const current = route.path === `/chat/${session.id}`;
+    // The open chat is marked read as it changes; it never shows a dot while that round trip runs.
+    const isUnread = session.unread && !current;
     let color = 'text-(--side)';
     if (current || isUnread) color = 'text-(--strong)';
     else if (state === 'running') color = 'text-(--text)';
@@ -121,7 +122,6 @@ useEngineEvents((event) => {
     );
   }
 });
-watch(sessions, remember);
 // Events missed while disconnected are read again, never assumed.
 watch(connected, (isConnected) => isConnected && refresh());
 // The connectors page changes the count; read it again when leaving it.

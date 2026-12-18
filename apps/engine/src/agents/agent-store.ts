@@ -106,6 +106,8 @@ export class AgentStore {
         content: role?.greeting ?? `Hi, I'm ${name}. What should I work on first?`,
         attachments: [],
         status: 'complete',
+        // Hiring opens this chat: a new team is not a wall of unread chats.
+        quiet: true,
       });
       const agent = agentFromRow(row);
       return { agent, session };

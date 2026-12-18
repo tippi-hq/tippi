@@ -282,6 +282,36 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     expect(task?.result).toEqual({ replyId: continued.id });
   });
 
+  it('marks the chat unread when the reply carried on after an approval ends, not as it starts', async () => {
+    let finish = () => {};
+    const finishing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        const output = lastToolOutput(prompt);
+        if (!output) return toolCall('send_note', '{"to":"sam","text":"hello"}', 'Sending it.');
+        await finishing;
+        return answer(`Saw ${output}`);
+      },
+    });
+    const { session, reply } = await ask();
+    await settled(reply, 'waiting');
+    await chat.markSeen(TENANT, session.id);
+    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    await expect
+      .poll(async () => {
+        const last = await lastReply(session);
+        return last.id !== reply.id && last.status;
+      })
+      .toBe('streaming');
+    expect((await chat.getSession(TENANT, session.id))?.unread).toBe(false);
+
+    finish();
+    await settled(reply, 'done');
+    expect((await chat.getSession(TENANT, session.id))?.unread).toBe(true);
+  });
+
   it('retries a reply split at an approval as one new attempt, stopping its other parts', async () => {
     const { session, reply } = await ask();
     await settled(reply, 'waiting');

@@ -9,6 +9,7 @@ import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { loadConfig } from '../src/config.js';
 import { transaction } from '../src/db/transaction.js';
 import { Engine } from '../src/engine.js';
+import { newId } from '../src/ids.js';
 import { systemTimeZone } from '../src/schedules/rule.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
@@ -105,6 +106,26 @@ describe('engine API v1', () => {
     const messages = await inject('GET', `/v1/sessions/${session.id}/messages`);
     expect(messages.json()).toEqual([expect.objectContaining({ author: 'agent' })]);
     expect((await inject('POST', '/v1/agents', auth, { roleId: 'nope' })).statusCode).toBe(400);
+  });
+
+  it('marks a chat read, and refuses one that does not exist', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    expect((await inject('POST', `/v1/sessions/${session.id}/seen`)).statusCode).toBe(204);
+    const sessions = (await inject('GET', '/v1/sessions')).json();
+    expect(sessions.find((each: { id: string }) => each.id === session.id)).toMatchObject({
+      unread: false,
+    });
+    expect((await inject('POST', `/v1/sessions/${newId()}/seen`)).statusCode).toBe(404);
+  });
+
+  it('stops a chat, and refuses one that does not exist', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    expect((await inject('POST', `/v1/sessions/${session.id}/stop`)).statusCode).toBe(204);
+    expect((await inject('POST', `/v1/sessions/${newId()}/stop`)).statusCode).toBe(404);
   });
 
   it('lets the user view, search, add, edit and delete memories', async () => {

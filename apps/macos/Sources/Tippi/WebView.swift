@@ -34,6 +34,8 @@ struct WebView: NSViewRepresentable {
         view.allowsBackForwardNavigationGestures = true
         view.underPageBackgroundColor = .tippiBackground
         view.load(URLRequest(url: url))
+        // Once in its window, take the keyboard: the page counts as looked at only with focus.
+        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
 

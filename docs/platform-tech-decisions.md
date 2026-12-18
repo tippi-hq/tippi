@@ -145,7 +145,7 @@
 ## Apps
 
 - **macOS:** requires **macOS 26 or later on Apple silicon** (decided 2026-12-14; older versions may come later). Thin Swift shell with WKWebView. Native parts:
-  - menu bar
+  - menu bar (APP-1, decided 2026-12-17). The engine picks, orders and describes the chats it lists, and writes them as a `chats` JSON line on the same stdout channel as notifications whenever the list changes. The shell only draws them. Its Stop calls `POST /v1/sessions/:id/stop` with the per-launch token. Read state lives in the engine (`sessions.seen_at`), not in the page.
   - background engine service
   - Apple Containerization
   - computer use

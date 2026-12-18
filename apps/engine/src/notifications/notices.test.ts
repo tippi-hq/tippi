@@ -203,4 +203,10 @@ describe('excerpt', () => {
     expect(cut).toBe(`${'a'.repeat(98)}😀…`);
     expect(cut.isWellFormed()).toBe(true);
   });
+
+  it('mends text that arrives with an emoji already cut in half', () => {
+    const label = 'Asking Bea: 😀'.slice(0, -1);
+    expect(label.isWellFormed()).toBe(false);
+    expect(excerpt(label).isWellFormed()).toBe(true);
+  });
 });

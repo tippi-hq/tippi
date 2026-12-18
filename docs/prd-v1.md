@@ -300,7 +300,7 @@ Each journey lists its acceptance criteria.
 
 ### Apps
 - **APP-1 (Mac):**
-  - menu-bar status
+  - menu-bar status: a panel with New chat and up to 10 chats, those waiting on the user first, then working, then unread, then the most recent. Each shows its agent, status and current step, opens on click, and can be stopped while working. The icon shows a dot, never a count, while a chat waits on the user. Unread is kept by the engine, so every app agrees.
   - launch at login
   - engine runs with the window closed
   - native notifications (APP-1a)

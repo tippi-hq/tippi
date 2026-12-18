@@ -55,6 +55,8 @@ export async function postRun(
     attachments: [],
     status: taskId ? 'streaming' : 'complete',
     parts: [part],
+    // A run under way is empty until it ends, and ending is what makes the chat unread.
+    quiet: taskId !== null,
   });
 }
 

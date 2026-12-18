@@ -87,11 +87,12 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// The main window in front, not just tippi: the menu bar panel is a key window of its own.
     private func isLooking(at sessionId: String) -> Bool {
-        viewing == sessionId && NSApp.isActive && NSApp.keyWindow != nil
+        viewing == sessionId && NSApp.isActive && webView?.window?.isKeyWindow == true
     }
 
-    /// A page reloading in the background is not the user opening the chat: `appBecameActive`
+    /// A page reloading in the background is not the user opening the chat: `windowBecameKey`
     /// withdraws once they come back.
     func setViewing(_ sessionId: String) {
         viewing = sessionId
@@ -103,9 +104,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         if sessionId == nil || viewing == sessionId { viewing = nil }
     }
 
-    /// Coming back to tippi on a chat counts as opening it.
-    func appBecameActive() {
-        if let viewing { withdrawChat(viewing) }
+    /// Coming back to the main window on a chat counts as opening it; opening the menu bar panel
+    /// does not.
+    func windowBecameKey(_ window: NSWindow?) {
+        guard let viewing, let window, window === webView?.window else { return }
+        withdrawChat(viewing)
     }
 
     /// Present even while tippi is in front: only the chat on screen is skipped, when posting.
@@ -126,10 +129,13 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         await open(path: "/chat/\(sessionId)" + (focusId.isEmpty ? "" : "?focus=\(focusId)"))
     }
 
-    private func open(path: String) {
+    /// Opens the window on a page of the app, such as a chat: from a notification or the menu bar.
+    func open(path: String) {
         pendingPath = path
         openWindow?()
         NSApp.activate()
+        // The page counts as looked at only with focus; a fresh window's web view takes it itself.
+        if let webView { webView.window?.makeFirstResponder(webView) }
         webView?.evaluateJavaScript("dispatchEvent(new Event('tippi-open'))")
     }
 

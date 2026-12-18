@@ -331,6 +331,28 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     expect(await fireJobs(job.id)).toHaveLength(0);
   });
 
+  it('marks the chat unread when a run ends, not when it starts', async () => {
+    const max = await hire();
+    await chat.markSeen(TENANT, max.session.id);
+    let finish = () => {};
+    const finishing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    state.beforeCall = () => finishing;
+    await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await runPosts(max.session.id))[0]?.status, { timeout: 5000 })
+      .toBe('streaming');
+    expect((await chat.getSession(TENANT, max.session.id))?.unread).toBe(false);
+
+    finish();
+    await expect
+      .poll(async () => (await chat.getSession(TENANT, max.session.id))?.unread, { timeout: 5000 })
+      .toBe(true);
+    expect((await runPosts(max.session.id))[0]?.status).toBe('complete');
+  });
+
   it('shows a later reply the run as the turn it answered, then what the agent wrote', async () => {
     const max = await hire();
     // The job was set up from this message.

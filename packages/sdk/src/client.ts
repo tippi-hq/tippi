@@ -124,6 +124,8 @@ export class TippiClient {
     list: (agentId?: string) =>
       this.#request(z.array(Session), 'GET', `/v1/sessions${query({ agentId })}`),
     create: (input: NewSession) => this.#request(Session, 'POST', '/v1/sessions', input),
+    /** The user opened the chat: it is read in every app. */
+    markSeen: (id: string) => this.#request(NoContent, 'POST', `/v1/sessions/${id}/seen`),
     messages: (id: string) => this.#request(z.array(Message), 'GET', `/v1/sessions/${id}/messages`),
     send: (id: string, input: SendMessage) =>
       this.#request(Sent, 'POST', `/v1/sessions/${id}/messages`, input),

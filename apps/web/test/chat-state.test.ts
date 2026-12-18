@@ -1,4 +1,3 @@
-import type { Session } from '@tippi/protocol';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, type Ref, ref } from 'vue';
 
@@ -19,15 +18,6 @@ vi.stubGlobal('localStorage', {
 
 const { useChatStatus } = await import('../app/composables/useChatStatus.js');
 const { useChatTabs } = await import('../app/composables/useChatTabs.js');
-
-const session = (id: string, updatedAt: number): Session => ({
-  id,
-  workspaceId: 'w',
-  agentId: 'a',
-  title: id,
-  createdAt: 0,
-  updatedAt,
-});
 
 beforeEach(() => {
   states.clear();
@@ -70,17 +60,6 @@ describe('chat status', () => {
     });
     track({ id: 't4', sessionId: 's1', state: 'running', waitingFor: null });
     expect(activity.value.s1).toBe('waiting');
-  });
-
-  it('marks a chat unread when it changes after the user saw it', () => {
-    const { unread, remember, markSeen } = useChatStatus();
-    expect(unread(session('s1', 5))).toBe(false);
-
-    remember([session('s1', 5)]);
-    expect(unread(session('s1', 9))).toBe(true);
-
-    markSeen([session('s1', 9)]);
-    expect(unread(session('s1', 9))).toBe(false);
   });
 });
 

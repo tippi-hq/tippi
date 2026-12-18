@@ -238,6 +238,8 @@ export class ReplyMessages {
         content: '',
         attachments: [],
         status: 'streaming',
+        // Empty until it ends; ending is what makes the chat unread.
+        quiet: true,
       });
     });
     return id;

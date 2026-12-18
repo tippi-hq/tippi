@@ -6,12 +6,13 @@ import {
   type Session,
   TaskState,
 } from '@tippi/protocol';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
 import type { MessageRow, SessionRow } from '../db/schema.js';
-import type { Tx } from '../db/transaction.js';
+import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
 
@@ -44,6 +45,8 @@ export interface NewMessage {
   content: string;
   attachments: Attachment[];
   status: Message['status'];
+  /** An empty start, such as a reply's: it leaves the chat as read or unread as it was. */
+  quiet?: boolean;
   /** Cards and run headers; tool steps are added as the reply is written. */
   parts?: MessagePart[];
 }
@@ -58,8 +61,16 @@ function sessionFromRow(row: SessionRow): Session {
     title: row.title,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
+    unread: Number(row.updated_at) > Number(row.seen_at),
   };
 }
+
+/**
+ * A reply ending is activity the user may not have seen yet. A failing model ends the reply as
+ * failed here; a task that throws waits on the user instead (TaskRunner.onDead), which every app
+ * shows as waiting rather than unread.
+ */
+const FINISHED: readonly Message['status'][] = ['complete', 'failed'];
 
 /**
  * A reply still marked streaming whose task has ended without finishing was stopped or failed.
@@ -112,6 +123,7 @@ export class ChatStore {
       title: session.title,
       created_at: now,
       updated_at: now,
+      seen_at: now,
     };
     await tx.db.insertInto('sessions').values(row).execute();
     const created = sessionFromRow(row);
@@ -158,11 +170,8 @@ export class ChatStore {
       updated_at: now,
     };
     await tx.db.insertInto('messages').values(row).execute();
-    await tx.db
-      .updateTable('sessions')
-      .set({ updated_at: now })
-      .where('id', '=', message.sessionId)
-      .execute();
+    const effect = message.author === 'user' ? 'read' : message.quiet ? 'quiet' : 'news';
+    await this.#touch(tx, message.tenantId, message.sessionId, now, effect);
     if (message.author === 'user') {
       await tx.db
         .updateTable('sessions')
@@ -171,8 +180,7 @@ export class ChatStore {
         .where('title', '=', UNTITLED)
         .execute();
     }
-    const session = await this.getSession(message.tenantId, message.sessionId, tx);
-    if (session) this.#publishSession(tx, message.tenantId, session);
+    await this.#publishSessionOf(tx, message.tenantId, message.sessionId);
     const created = messageFromRow({ ...row, task_state: null });
     this.#publish(tx, message.tenantId, created);
     return created;
@@ -184,6 +192,15 @@ export class ChatStore {
     id: string,
     change: Partial<Pick<Message, 'content' | 'parts' | 'status' | 'taskId' | 'attachments'>>,
   ): Promise<void> {
+    const now = this.clock.now();
+    // Only a reply that stops streaming is news: a stage replayed after a wait or a crash sets
+    // its status again.
+    const before = await tx.db
+      .selectFrom('messages')
+      .select('status')
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .executeTakeFirst();
     await tx.db
       .updateTable('messages')
       .set({
@@ -192,13 +209,33 @@ export class ChatStore {
         attachments: change.attachments && JSON.stringify(change.attachments),
         status: change.status,
         task_id: change.taskId,
-        updated_at: this.clock.now(),
+        updated_at: now,
       })
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();
     const updated = await this.getMessage(tenantId, id, tx);
-    if (updated) this.#publish(tx, tenantId, updated);
+    if (!updated) return;
+    if (before?.status === 'streaming' && change.status && FINISHED.includes(change.status)) {
+      await this.#touch(tx, tenantId, updated.sessionId, now, 'news');
+      await this.#publishSessionOf(tx, tenantId, updated.sessionId);
+    }
+    this.#publish(tx, tenantId, updated);
+  }
+
+  /** The user has seen everything in the chat so far. False if there is no such chat. */
+  async markSeen(tenantId: string, sessionId: string): Promise<boolean> {
+    return transaction(this.db, async (tx) => {
+      const result = await tx.db
+        .updateTable('sessions')
+        .set((eb) => ({ seen_at: eb.ref('updated_at') }))
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', sessionId)
+        .executeTakeFirst();
+      if (result.numUpdatedRows === 0n) return false;
+      await this.#publishSessionOf(tx, tenantId, sessionId);
+      return true;
+    });
   }
 
   async getMessage(tenantId: string, id: string, tx?: Tx): Promise<Message | undefined> {
@@ -237,6 +274,43 @@ export class ChatStore {
       .leftJoin('tasks', 'tasks.id', 'messages.task_id')
       .selectAll('messages')
       .select('tasks.state as task_state');
+  }
+
+  /**
+   * New activity in the chat: the user's own (`read`), an empty start that changes nothing they
+   * know (`quiet`), or `news` they haven't seen.
+   */
+  async #touch(
+    tx: Tx,
+    tenantId: string,
+    sessionId: string,
+    now: number,
+    effect: 'read' | 'quiet' | 'news',
+  ): Promise<void> {
+    // Never back: news may already sit a millisecond ahead of the clock (below).
+    const latest = sql<number>`case when updated_at > ${now} then updated_at else ${now} end`;
+    const change = {
+      read: { updated_at: now, seen_at: now },
+      quiet: {
+        updated_at: latest,
+        seen_at: sql<number>`case when seen_at >= updated_at then ${latest} else seen_at end`,
+      },
+      // Unseen news must pass what the user saw, even within the same millisecond.
+      news: {
+        updated_at: sql<number>`case when seen_at >= ${now} then seen_at + 1 else ${now} end`,
+      },
+    }[effect];
+    await tx.db
+      .updateTable('sessions')
+      .set(change)
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', sessionId)
+      .execute();
+  }
+
+  async #publishSessionOf(tx: Tx, tenantId: string, sessionId: string): Promise<void> {
+    const session = await this.getSession(tenantId, sessionId, tx);
+    if (session) this.#publishSession(tx, tenantId, session);
   }
 
   #publishSession(tx: Tx, tenantId: string, session: Session): void {

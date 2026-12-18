@@ -4,6 +4,7 @@ import { loadRoles, type Role } from './agents/roles.js';
 import { Approvals, approvalDecided } from './chat/approvals.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
+import { RecentChats } from './chat/recent-chats.js';
 import { CodexInstall } from './cli-agents/codex-install.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
@@ -71,6 +72,7 @@ interface EngineParts {
   runs: Runs;
   scheduler: Scheduler;
   zone: { value: string };
+  recentChats: RecentChats;
 }
 
 /** How often to look for the Mac moving time zones. */
@@ -123,6 +125,8 @@ export class Engine {
   /** The machine's time zone, which jobs without a pinned zone follow. */
   readonly #zone: { value: string };
   #zoneWatch: NodeJS.Timeout | undefined;
+  /** The Mac menu bar's list of chats (APP-1). */
+  readonly recentChats: RecentChats;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -154,6 +158,7 @@ export class Engine {
     this.runs = parts.runs;
     this.scheduler = parts.scheduler;
     this.#zone = parts.zone;
+    this.recentChats = parts.recentChats;
     this.#port = parts.port;
   }
 
@@ -279,6 +284,7 @@ export class Engine {
       runs,
       scheduler,
       zone,
+      recentChats: new RecentChats({ db, events, approvals }),
     });
   }
 

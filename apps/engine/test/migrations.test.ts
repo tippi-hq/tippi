@@ -7,6 +7,31 @@ import { describe, expect, it } from 'vitest';
 import { migrations } from '../src/db/database.js';
 import { nodeSqliteDialect } from '../src/db/sqlite.js';
 
+describe('migration 0017: chat read state', () => {
+  it('starts every existing chat as read', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');
+    const db = new Kysely<unknown>({ dialect: nodeSqliteDialect(path) });
+    const migrator = new Migrator({
+      db,
+      provider: { getMigrations: async () => migrations },
+      allowUnorderedMigrations: true,
+    });
+    try {
+      expect(
+        (await migrator.migrateTo('0016-scheduled-job-undo-and-run-now')).error,
+      ).toBeUndefined();
+      await sql`insert into sessions (id, tenant_id, workspace_id, agent_id, title, created_at,
+        updated_at) values ('s', 't', 'w', 'a', 'Chat', 1, 42)`.execute(db);
+
+      expect((await migrator.migrateToLatest()).error).toBeUndefined();
+      const rows = await sql<{ seen_at: number }>`select seen_at from sessions`.execute(db);
+      expect(rows.rows.map((row) => Number(row.seen_at))).toEqual([42]);
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
 describe('migration 0014: agent model chains', () => {
   it('gives each agent the models its aliases pointed at', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');

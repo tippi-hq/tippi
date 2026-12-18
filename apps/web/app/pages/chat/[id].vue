@@ -15,7 +15,6 @@ const toast = useToast();
 const connected = useEngineConnected();
 const { sessions, refresh: refreshSessions } = useSessions();
 const { open: openTab } = useChatTabs();
-const { markSeen } = useChatStatus();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
 const scheduledJobs = useScheduledJobs();
@@ -184,8 +183,25 @@ watch(
 );
 watch(() => route.query.focus, scrollToFocus);
 onUnmounted(() => macNotifications.left(sessionId.value));
-// The chat in view is read as it changes.
-watch(session, (current) => current && markSeen([current]), { immediate: true });
+// The chat in view is read as it changes, in every app; open in a window behind others, it
+// isn't. hasFocus counts focus inside the page's frames, such as an artifact preview.
+function markRead() {
+  const current = session.value;
+  if (!current?.unread || !document.hasFocus()) return;
+  // Not worth a toast on every click while the engine restarts: reconnecting reads the chats
+  // again, which tries once more.
+  tippi.sessions
+    .markSeen(current.id)
+    .catch((error: unknown) => console.warn('chat.mark_read_failed', errorMessage(error)));
+}
+watch(session, markRead, { immediate: true });
+// Coming back by clicking into a frame focuses the frame, not this window: focusin sees both.
+addEventListener('focus', markRead);
+document.addEventListener('focusin', markRead);
+onUnmounted(() => {
+  removeEventListener('focus', markRead);
+  document.removeEventListener('focusin', markRead);
+});
 </script>
 
 <template>

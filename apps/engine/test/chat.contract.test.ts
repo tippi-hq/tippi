@@ -203,6 +203,115 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     });
   });
 
+  it('marks a chat unread when a reply finishes, until the user sees it', async () => {
+    const unread = async (id: string) => (await chat.getSession(TENANT, id))?.unread;
+    // A new hire's greeting and the user's own message are no news to the user.
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    expect(await unread(session.id)).toBe(false);
+    mock.state.hang = true;
+    const stopped = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+    expect(await unread(session.id)).toBe(false);
+    await expect.poll(() => mock.model.doStreamCalls.length, { timeout: 5000 }).toBe(1);
+    await service.stop(TENANT, stopped.reply.id);
+    await reply(stopped.reply.id, 'stopped');
+    expect(await unread(session.id)).toBe(false);
+
+    mock.state.hang = false;
+    const sent = await service.send(TENANT, session.id, { content: 'Again', attachments: [] });
+    await reply(sent.reply.id, 'complete');
+    expect(await unread(session.id)).toBe(true);
+
+    expect(await chat.markSeen(TENANT, session.id)).toBe(true);
+    expect(await unread(session.id)).toBe(false);
+    // A release replayed after a crash marks the reply failed, then complete, again: nothing new.
+    for (const status of ['failed', 'complete'] as const) {
+      await transaction(harness.db, (tx) =>
+        chat.updateMessage(tx, TENANT, sent.reply.id, { status }),
+      );
+    }
+    expect(await unread(session.id)).toBe(false);
+    expect(events.findLast((event) => event.type === 'session')).toEqual({
+      type: 'session',
+      session: expect.objectContaining({ id: session.id, unread: false }),
+    });
+    expect(await chat.markSeen(TENANT, newId())).toBe(false);
+  });
+
+  it('marks a chat unread for news in the same millisecond the user last saw it', async () => {
+    const frozen = new ChatStore(harness.db, { now: () => 1000 }, harness.events);
+    const session = await transaction(harness.db, (tx) =>
+      frozen.createSession(tx, { tenantId: TENANT, workspaceId: 'w', agentId: 'a', title: 'Chat' }),
+    );
+    await transaction(harness.db, (tx) =>
+      frozen.insertMessage(tx, {
+        tenantId: TENANT,
+        sessionId: session.id,
+        author: 'agent',
+        agentId: 'a',
+        taskId: null,
+        replyTo: null,
+        content: 'Done.',
+        attachments: [],
+        status: 'complete',
+      }),
+    );
+    expect((await frozen.getSession(TENANT, session.id))?.unread).toBe(true);
+  });
+
+  it('leaves a chat as read or unread as it was when a reply or run starts empty', async () => {
+    const frozen = new ChatStore(harness.db, { now: () => 1000 }, harness.events);
+    const session = await transaction(harness.db, (tx) =>
+      frozen.createSession(tx, { tenantId: TENANT, workspaceId: 'w', agentId: 'a', title: 'Chat' }),
+    );
+    const post = (status: 'complete' | 'streaming', quiet: boolean) =>
+      transaction(harness.db, (tx) =>
+        frozen.insertMessage(tx, {
+          tenantId: TENANT,
+          sessionId: session.id,
+          author: 'agent',
+          agentId: 'a',
+          taskId: null,
+          replyTo: null,
+          content: '',
+          attachments: [],
+          status,
+          quiet,
+        }),
+      );
+    const unread = async () => (await frozen.getSession(TENANT, session.id))?.unread;
+
+    await post('streaming', true);
+    expect(await unread()).toBe(false);
+    // A run's result the user hasn't opened stays unread when the next run starts.
+    await post('complete', false);
+    await post('streaming', true);
+    expect(await unread()).toBe(true);
+    await frozen.markSeen(TENANT, session.id);
+    await post('streaming', true);
+    expect(await unread()).toBe(false);
+  });
+
+  it("never changes another tenant's chat", async () => {
+    const session = await transaction(harness.db, (tx) =>
+      chat.createSession(tx, { tenantId: TENANT, workspaceId: 'w', agentId: 'a', title: 'Chat' }),
+    );
+    const before = await chat.getSession(TENANT, session.id);
+    await transaction(harness.db, (tx) =>
+      chat.insertMessage(tx, {
+        tenantId: 'other-tenant',
+        sessionId: session.id,
+        author: 'agent',
+        agentId: 'a',
+        taskId: null,
+        replyTo: null,
+        content: 'Done.',
+        attachments: [],
+        status: 'complete',
+      }),
+    );
+    expect(await chat.getSession(TENANT, session.id)).toEqual(before);
+  });
+
   it('stops a reply mid-stream, then retries it in place', async () => {
     const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
     mock.state.hang = true;
@@ -218,6 +327,19 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const retried = await service.retry(TENANT, sent.reply.id);
     expect(retried.id).toBe(sent.reply.id);
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
+  });
+
+  it('stops all of a chat’s work at once', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    mock.state.hang = true;
+    const sent = await service.send(TENANT, session.id, {
+      content: 'Write a novel',
+      attachments: [],
+    });
+    await expect.poll(() => mock.model.doStreamCalls.length, { timeout: 5000 }).toBe(1);
+    await service.stopChat(TENANT, session.id);
+    await reply(sent.reply.id, 'stopped');
+    await expect(service.stopChat(TENANT, newId())).rejects.toMatchObject({ code: 'not-found' });
   });
 
   it('fails the reply, saying what to fix, when none of its models is set up', async () => {

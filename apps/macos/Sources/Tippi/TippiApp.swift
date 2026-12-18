@@ -24,10 +24,15 @@ struct TippiApp: App {
         .defaultSize(width: 1240, height: 820)
 
         MenuBarExtra {
-            MenuContent(engine: appDelegate.engine)
+            MenuPanel(
+                engine: appDelegate.engine,
+                notifications: appDelegate.notifications,
+                recentChats: appDelegate.recentChats
+            )
         } label: {
-            MenuBarLabel(notifications: appDelegate.notifications)
+            MenuBarLabel(notifications: appDelegate.notifications, recentChats: appDelegate.recentChats)
         }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -36,17 +41,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = EngineProcess()
     /// Created with the delegate, so a click that launched tippi still reaches it.
     let notifications = Notifications()
+    let recentChats = RecentChats()
     let power = Power()
     private var sandboxes: SandboxHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        engine.onLine = { [notifications, power] line in
-            if (try? JSONDecoder().decode(EngineLine.self, from: line))?.event == "power" {
-                power.handle(line: line)
-            } else {
-                notifications.handle(line: line)
+        engine.onLine = { [notifications, recentChats, power] line in
+            switch (try? JSONDecoder().decode(EngineLine.self, from: line))?.event {
+            case "chats": recentChats.handle(line: line)
+            case "power": power.handle(line: line)
+            default: notifications.handle(line: line)
             }
         }
+        engine.onExit = { [recentChats] in recentChats.clear() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowDidBecomeKey), name: NSWindow.didBecomeKeyNotification, object: nil
+        )
         Task {
             await startSandboxHost()
             engine.start()
@@ -66,8 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) {
-        notifications.appBecameActive()
+    @objc private func windowDidBecomeKey(_ notification: Notification) {
+        notifications.windowBecameKey(notification.object as? NSWindow)
     }
 
     /// Agents keep working with the window closed; the menu bar item stays.
@@ -173,6 +183,8 @@ extension NSColor {
     static let tippiSurface = themed(dark: 0x1E1E21, light: 0xE4E4E7)
     static let tippiBorder = themed(dark: 0x2F2F35, light: 0xD4D4D8)
     static let tippiLogo = themed(dark: 0xE4E4E7, light: 0x1E1E21)
+    /// Waiting on the user, and unread (--warn).
+    static let tippiWarn = themed(dark: 0xFBBF24, light: 0xB45309)
 
     private static func themed(dark: UInt32, light: UInt32) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -203,54 +215,44 @@ struct TippiMark: Shape {
     }
 }
 
-/// The mark as a template image, so the menu bar tints it for light and dark.
+/// The mark as a template image, so the menu bar tints it for light and dark. A dot in its bottom
+/// right corner, cut clear of the mark, says a chat is waiting on the user; there is never a count.
 @MainActor
-func menuBarIcon() -> NSImage {
-    let renderer = ImageRenderer(content: TippiMark().frame(width: 16, height: 16))
+func menuBarIcon(dot: Bool) -> NSImage {
+    let renderer = ImageRenderer(content: MenuBarMark(dot: dot))
     renderer.scale = 2
-    let image = renderer.nsImage ?? NSImage(size: NSSize(width: 16, height: 16))
+    let image = renderer.nsImage ?? NSImage(size: NSSize(width: 20, height: 16))
     image.isTemplate = true
     return image
+}
+
+private struct MenuBarMark: View {
+    let dot: Bool
+
+    var body: some View {
+        // Beside the ball: the bar's end fills the top right, where a dot reads as part of it.
+        ZStack(alignment: .bottomTrailing) {
+            TippiMark().frame(width: 16, height: 16).frame(maxWidth: .infinity, alignment: .leading)
+            if dot {
+                Circle().frame(width: 9, height: 9).offset(x: 1.5, y: 1.5).blendMode(.destinationOut)
+                Circle().frame(width: 6, height: 6)
+            }
+        }
+        .frame(width: 20, height: 16)
+        .compositingGroup()
+    }
 }
 
 /// The menu bar icon. It is always on screen, so it lends notifications the way to open the
 /// window, which only a view has.
 struct MenuBarLabel: View {
     let notifications: Notifications
+    let recentChats: RecentChats
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(nsImage: menuBarIcon())
-            .accessibilityLabel("tippi")
+        Image(nsImage: menuBarIcon(dot: recentChats.anyWaiting))
+            .accessibilityLabel(recentChats.anyWaiting ? "tippi, a chat is waiting for you" : "tippi")
             .onAppear { notifications.openWindow = { openWindow(id: "main") } }
-    }
-}
-
-struct MenuContent: View {
-    let engine: EngineProcess
-    @Environment(\.openWindow) private var openWindow
-    @State private var openAtLogin = LoginItem.isEnabled
-
-    var body: some View {
-        Button("Open tippi") {
-            openWindow(id: "main")
-            NSApp.activate()
-        }
-        // A closure, not the method itself: Swift 6.3 crashes converting a method to this setter.
-        Toggle("Open at login", isOn: Binding(get: { openAtLogin }, set: { setOpenAtLogin($0) }))
-            // Settings in the page can change it too.
-            .onAppear { openAtLogin = LoginItem.isEnabled }
-        Divider()
-        Button("Quit tippi") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
-    }
-
-    private func setOpenAtLogin(_ enabled: Bool) {
-        do {
-            try LoginItem.set(enabled)
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-        openAtLogin = LoginItem.isEnabled
     }
 }

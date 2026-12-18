@@ -87,8 +87,9 @@ const EXCERPT_LENGTH = 100;
 
 /** One line of at most `EXCERPT_LENGTH` characters, for a notification's body. */
 export function excerpt(text: string): string {
-  // Count code points, so an emoji is never cut in half into text the Mac app cannot decode.
-  const characters = Array.from(text.replace(/\s+/g, ' ').trim());
+  // Count code points, so an emoji is never cut in half into text the Mac app cannot decode; one
+  // already cut upstream, as tool labels are, is replaced.
+  const characters = Array.from(text.toWellFormed().replace(/\s+/g, ' ').trim());
   if (characters.length <= EXCERPT_LENGTH) return characters.join('');
   return `${characters
     .slice(0, EXCERPT_LENGTH - 1)

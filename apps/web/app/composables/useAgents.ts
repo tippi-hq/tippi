@@ -1,5 +1,4 @@
-import type { Agent, RoleSummary } from '@tippi/protocol';
-import type { ChatActivity } from '~/composables/useChatStatus';
+import type { Agent, ChatActivity, RoleSummary } from '@tippi/protocol';
 
 /** Hired agents, shared across the app and refreshed after changes. */
 export function useAgents() {

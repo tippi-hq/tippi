@@ -53,6 +53,20 @@ export class ChatController {
     );
   }
 
+  /** The user opened the chat: it is read in every app. */
+  @Post('sessions/:id/seen')
+  @HttpCode(204)
+  async seen(@Param('id') id: string): Promise<void> {
+    const found = await this.engine.chat.markSeen(this.engine.tenantId, parseInput(Id, id));
+    if (!found) throw new NotFoundException();
+  }
+
+  @Post('sessions/:id/stop')
+  @HttpCode(204)
+  async stopChat(@Param('id') id: string): Promise<void> {
+    await this.engine.chatService.stopChat(this.engine.tenantId, parseInput(Id, id));
+  }
+
   @Get('sessions/:id/messages')
   async messages(@Param('id') id: string): Promise<Message[]> {
     const session = await this.engine.chat.getSession(this.engine.tenantId, parseInput(Id, id));

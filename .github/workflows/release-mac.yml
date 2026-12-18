@@ -218,15 +218,9 @@ jobs:
           rm "$key"
           xcrun stapler staple "$DMG"
 
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          gh release create "v$VERSION" "$DMG" --target "$COMMIT" --title "tippi $VERSION" --generate-notes
-
-      # The feed's manifest goes up last, so no app sees a release before its files are there.
-      - name: Publish to the update feed
+      # Before the GitHub release, which tags the commit: if this fails, nothing is tagged and the
+      # run can simply go again. Apps only learn of the build from the files that go up last.
+      - name: Upload to the update feed
         if: vars.UPDATES_BASE_URL != ''
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -304,6 +298,29 @@ jobs:
           put "$engine" "s3://$R2_BUCKET/stable/engines/$BUILD.tar.xz"
           if [ "$SHELL_CHANGED" = true ]; then
             put "$app" "s3://$R2_BUCKET/stable/apps/tippi-$BUILD.dmg"
+          fi
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "$DMG" --target "$COMMIT" --title "tippi $VERSION" --generate-notes
+
+      # Last, once the release and its notes exist: from here on, apps see the build.
+      - name: Make the build live on the update feed
+        if: vars.UPDATES_BASE_URL != ''
+        env:
+          SHELL_CHANGED: ${{ steps.feed.outputs.shell_changed }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          out="$RUNNER_TEMP/feed"
+          put() { aws s3 cp "$@" --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors; }
+          if [ "$SHELL_CHANGED" = true ]; then
             put "$out/appcast.xml" "s3://$R2_BUCKET/stable/appcast.xml" --cache-control no-cache
           fi
           put "$out/latest.json" "s3://$R2_BUCKET/stable/latest.json" --cache-control no-cache

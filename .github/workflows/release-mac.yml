@@ -179,13 +179,39 @@ jobs:
       - name: Check the bundle
         run: apps/macos/scripts/check-bundle.sh apps/macos/build/tippi.app
 
-      - name: Package the disk image
+      # The app gets its own ticket before it goes into the disk image, so a copy dragged out of
+      # the image opens on a Mac that is offline; the image then gets one for itself.
+      - name: Notarize, package and staple
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
+          key="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$API_KEY_P8" > "$key"
+          auth=(--key "$key" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID")
+          notarize() {
+            result=$(xcrun notarytool submit "$1" "${auth[@]}" --wait --output-format json)
+            status=$(jq -r .status <<< "$result")
+            if [ "$status" != Accepted ]; then
+              echo "::error::Notarization of $(basename "$1") ended with status $status"
+              xcrun notarytool log "$(jq -r .id <<< "$result")" "${auth[@]}"
+              exit 1
+            fi
+          }
+
+          app=apps/macos/build/tippi.app
+          zip="$RUNNER_TEMP/tippi.zip"
+          ditto -c -k --keepParent "$app" "$zip"
+          notarize "$zip"
+          rm "$zip"
+          xcrun stapler staple "$app"
+
           stage="$RUNNER_TEMP/dmg"
           mkdir "$stage"
-          ditto apps/macos/build/tippi.app "$stage/tippi.app"
+          ditto "$app" "$stage/tippi.app"
           ln -s /Applications "$stage/Applications"
           dmg="$RUNNER_TEMP/tippi-$VERSION.dmg"
           # LZMA: about a third smaller than zlib (UDZO), and opens on any macOS tippi supports.
@@ -197,26 +223,9 @@ jobs:
             exit 1
           fi
           codesign --sign "$SIGN_IDENTITY" --timestamp "$dmg"
+          notarize "$dmg"
+          xcrun stapler staple "$dmg"
           echo "DMG=$dmg" >> "$GITHUB_ENV"
-
-      - name: Notarize and staple
-        env:
-          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-        run: |
-          key="$RUNNER_TEMP/notary.p8"
-          printf '%s\n' "$API_KEY_P8" > "$key"
-          auth=(--key "$key" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID")
-          result=$(xcrun notarytool submit "$DMG" "${auth[@]}" --wait --output-format json)
-          status=$(jq -r .status <<< "$result")
-          if [ "$status" != Accepted ]; then
-            echo "::error::Notarization ended with status $status"
-            xcrun notarytool log "$(jq -r .id <<< "$result")" "${auth[@]}"
-            exit 1
-          fi
-          rm "$key"
-          xcrun stapler staple "$DMG"
 
       # Before the GitHub release, which tags the commit: if this fails, nothing is tagged and the
       # run can simply go again. Apps only learn of the build from the files that go up last.

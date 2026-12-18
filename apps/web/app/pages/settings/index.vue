@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import type { UpdateMode } from '@tippi/protocol';
 import type { SendKey, TextSize } from '~/composables/usePreferences';
 
-const tippi = useTippi();
 const toast = useToast();
 const colorMode = useColorMode();
 const { textSize, sendWith } = usePreferences();
 const loginItem = useLoginItem();
-const version = ref<string>();
+const updates = useUpdates();
 
 const THEMES = [
   { label: 'Light', value: 'light', icon: 'i-tabler-sun' },
@@ -26,6 +26,15 @@ const TEXT_SIZES: { label: string; value: TextSize }[] = [
   { label: 'Default', value: 'default' },
   { label: 'Large', value: 'large' },
 ];
+const INSTALL_MODES: { label: string; value: UpdateMode }[] = [
+  { label: 'Ask first', value: 'ask' },
+  { label: 'Automatically', value: 'auto' },
+];
+const installMode = computed<UpdateMode>({
+  get: () => updates.status.value?.install ?? 'ask',
+  set: (install) => updates.setInstall(install),
+});
+
 const SEND_KEYS: { label: string; value: SendKey }[] = [
   { label: 'Enter', value: 'enter' },
   { label: '⌘ Enter', value: 'meta-enter' },
@@ -40,8 +49,7 @@ async function setOpenAtLogin(on: boolean) {
 }
 
 onMounted(async () => {
-  version.value = (await tippi.health()).version;
-  await loginItem.read();
+  await Promise.all([loginItem.read(), updates.refresh()]);
 });
 </script>
 
@@ -85,13 +93,15 @@ onMounted(async () => {
       </SettingsRow>
     </SettingsSection>
 
-    <SettingsSection title="About">
-      <SettingsRow :label="version ? `Version ${version}` : 'Version'" description="The engine running on this Mac." />
-      <SettingsRow label="Check for updates" soon>
-        <UButton label="Check for updates" color="neutral" variant="soft" />
-      </SettingsRow>
-      <SettingsRow label="Install updates automatically" soon>
-        <USwitch :model-value="true" aria-label="Install updates automatically" />
+    <SettingsSection v-if="updates.status.value" title="Updates">
+      <UpdateVersionRow :status="updates.status.value" />
+      <SettingsRow
+        v-if="updates.status.value.enabled"
+        label="Install updates"
+        wrap
+        description="tippi downloads updates in the background. Ask first waits for your go-ahead. Automatically installs when your agents reach a safe point."
+      >
+        <SegmentedControl v-model="installMode" :options="INSTALL_MODES" label="Install updates" />
       </SettingsRow>
     </SettingsSection>
   </SettingsPage>

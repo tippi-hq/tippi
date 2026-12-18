@@ -24,6 +24,16 @@
   <string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <!-- Updates (TP-266). Empty in local builds, which never update themselves. -->
+  <key>TippiUpdatesURL</key>
+  <string>__UPDATES_URL__</string>
+  <key>SUFeedURL</key>
+  <string>__FEED_URL__</string>
+  <key>SUPublicEDKey</key>
+  <string>Kuq9UVYegPdfmiC6hfruGNF/nuw/YXns5EmSqdXA2vU=</string>
+  <!-- The engine decides when to check; Sparkle never checks on its own. -->
+  <key>SUEnableAutomaticChecks</key>
+  <false/>
   <key>NSAppTransportSecurity</key>
   <dict>
     <!-- The engine listens on 127.0.0.1 over plain HTTP; nothing else is allowed. -->

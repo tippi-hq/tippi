@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { loadConfig } from '../src/config.js';
@@ -181,6 +181,23 @@ describe('engine API v1', () => {
     expect((await inject('PUT', '/v1/notifications/settings', auth, missingType)).statusCode).toBe(
       400,
     );
+  });
+
+  it('reports updates, keeps the install setting, and checks as the user', async () => {
+    const status = await inject('GET', '/v1/updates');
+    // Outside the Mac app, from a local build, nothing updates.
+    expect(status.json()).toMatchObject({ enabled: false, install: 'ask', build: 0 });
+    expect(
+      (await inject('PUT', '/v1/updates/settings', auth, { install: 'auto' })).statusCode,
+    ).toBe(204);
+    expect((await inject('GET', '/v1/updates')).json()).toMatchObject({ install: 'auto' });
+    expect((await inject('PUT', '/v1/updates/settings', auth, { install: 'now' })).statusCode).toBe(
+      400,
+    );
+    // The user's check is the one that retries a build the app could not start.
+    const check = vi.spyOn(engine.updater, 'check');
+    expect((await inject('POST', '/v1/updates/check')).statusCode).toBe(204);
+    expect(check).toHaveBeenCalledWith(true);
   });
 
   it('lists connectors and asks for a Composio key before connecting', async () => {

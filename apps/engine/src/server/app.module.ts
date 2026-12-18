@@ -14,6 +14,7 @@ import { NotificationsController } from './notifications.controller.js';
 import { SandboxController } from './sandbox.controller.js';
 import { ScheduledJobsController } from './scheduled-jobs.controller.js';
 import { TasksController } from './tasks.controller.js';
+import { UpdatesController } from './updates.controller.js';
 
 @Module({})
 class AppModule {}
@@ -34,6 +35,7 @@ export function appModule(engine: Engine): DynamicModule {
       ConnectorsController,
       NotificationsController,
       ScheduledJobsController,
+      UpdatesController,
     ],
     providers: [
       { provide: ENGINE, useValue: engine },

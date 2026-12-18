@@ -3,6 +3,7 @@ import { Approval, Message, Session, ToolActivity } from './chat.js';
 import { Id } from './ids.js';
 import { ScheduledJob } from './schedules.js';
 import { Task } from './task.js';
+import { UpdateStatus } from './updates.js';
 import { SandboxState } from './workspace.js';
 
 /** Server → app events on the `/v1/events` WebSocket. Tokens stream here, never through the queue. */
@@ -41,5 +42,6 @@ export const ServerEvent = z.discriminatedUnion('type', [
     /** Base64 JPEG. */
     screenshot: z.string().optional(),
   }),
+  z.object({ type: z.literal('updates'), status: UpdateStatus }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;

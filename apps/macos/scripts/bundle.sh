@@ -10,6 +10,9 @@
 #   TIPPI_PROVISION_PROFILE  optional Developer ID provisioning profile with Time Sensitive
 #                         Notifications. With it, approvals and errors can break through Focus;
 #                         without it, they are ordinary notifications.
+#   TIPPI_BUILD          the release's build number, one more per release (default 0: not a release)
+#   TIPPI_MIN_SHELL_BUILD the oldest app this build's engine runs in (default TIPPI_BUILD)
+#   TIPPI_UPDATES_URL    the update feed's base URL. Without it the app never updates itself.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -19,7 +22,10 @@ RESOURCES="$APP/Contents/Resources"
 IDENTITY=${TIPPI_SIGN_IDENTITY:--}
 NODE=${TIPPI_NODE:-$(command -v node)}
 VERSION=$(node -p "require('$ROOT/apps/engine/package.json').version")
-BUILD=$(git -C "$ROOT" rev-list --count HEAD)
+BUILD=${TIPPI_BUILD:-0}
+MIN_SHELL_BUILD=${TIPPI_MIN_SHELL_BUILD:-$BUILD}
+UPDATES_URL=${TIPPI_UPDATES_URL:-}
+FEED_URL=${UPDATES_URL:+${UPDATES_URL%/}/stable/appcast.xml}
 
 # Releases get the hardened runtime and a secure timestamp, which notarization requires. Ad hoc
 # builds get neither: the hardened runtime's library validation needs a Team ID, which an ad hoc
@@ -36,14 +42,20 @@ swift build -c release --package-path "$MAC"
 BIN=$(swift build -c release --package-path "$MAC" --show-bin-path)
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$RESOURCES/engine"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$RESOURCES/engine"
 cp "$BIN/Tippi" "$APP/Contents/MacOS/Tippi"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Tippi"
+# Sparkle, for arm64 only, without the XPC services only sandboxed apps need.
+ditto --arch arm64 "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" \
+  "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
 # The wake helper ships in every build, but the app only registers it when signed by a team.
 cp "$BIN/TippiWake" "$APP/Contents/MacOS/TippiWake"
 mkdir -p "$APP/Contents/Library/LaunchDaemons"
 cp "$MAC/Resources/dev.tippi.wake.plist" "$APP/Contents/Library/LaunchDaemons/"
-sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" "$MAC/Resources/Info.plist" \
-  > "$APP/Contents/Info.plist"
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" \
+  -e "s|__UPDATES_URL__|$UPDATES_URL|" -e "s|__FEED_URL__|$FEED_URL|" \
+  "$MAC/Resources/Info.plist" > "$APP/Contents/Info.plist"
 
 # The icon is built from its SVG master so no binaries live in the repo.
 ICONSET=$(mktemp -d)/AppIcon.iconset
@@ -74,11 +86,21 @@ for role in "$ROOT"/roles/*/; do
   test -f "$RESOURCES/roles/$(basename "$role")/role.md" || { echo "missing role $role" >&2; exit 1; }
 done
 
+# What this engine is, for the app choosing between its own engine and downloaded ones. CI packs
+# Resources' engine, web, roles and this file as the build's engine update.
+printf '{"build":%s,"version":"%s","minShellBuild":%s}\n' "$BUILD" "$VERSION" "$MIN_SHELL_BUILD" \
+  > "$RESOURCES/build.json"
+
 # Notarization rejects any unsigned Mach-O, including the executables npm packages ship (Codex).
 find "$RESOURCES" -type f \( -name '*.dylib' -o -name '*.node' -o -perm +111 \) | while read -r file; do
   case $(file -b "$file") in Mach-O*) sign "$file" ;; esac
 done
 sign --entitlements "$MAC/Node.entitlements" "$RESOURCES/engine/node"
+# Sparkle's helpers, then the framework, as Sparkle's own signing guide lays out.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+sign "$SPARKLE/Versions/B/Autoupdate"
+sign "$SPARKLE/Versions/B/Updater.app"
+sign "$SPARKLE"
 # The app holds the helper to this identifier, and the helper holds the app to its own.
 sign --identifier dev.tippi.wake "$APP/Contents/MacOS/TippiWake"
 ENTITLEMENTS="$MAC/tippi.entitlements"

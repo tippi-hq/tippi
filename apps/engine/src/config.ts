@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { COMPOSIO_URL } from './connectors/composio.js';
+import { ENGINE_VERSION } from './version.js';
 
 /** The published base image (apps/guest); versions are kept forever. */
 const BASE_IMAGE = 'ghcr.io/tippi-hq/tippi-base:1.0.0';
@@ -21,6 +22,10 @@ const Env = z.object({
   TIPPI_SANDBOX_TOKEN: z.string().min(16).optional(),
   TIPPI_SANDBOX_IMAGE: z.string().min(1).default(BASE_IMAGE),
   TIPPI_COMPOSIO_URL: z.url().default(COMPOSIO_URL),
+  TIPPI_VERSION: z.string().min(1).default(ENGINE_VERSION),
+  TIPPI_BUILD: z.coerce.number().int().nonnegative().default(0),
+  TIPPI_SHELL_BUILD: z.coerce.number().int().nonnegative().optional(),
+  TIPPI_UPDATES_URL: z.url().optional(),
 });
 
 export interface EngineConfig {
@@ -41,6 +46,10 @@ export interface EngineConfig {
   sandbox: { url: string | undefined; token: string | undefined; image: string };
   /** Composio's API; the relay will take its place by default (CON-1). */
   composioUrl: string;
+  /** This engine's release, and the app's (CFBundleVersion) when the Mac app started it. */
+  release: { version: string; build: number; shellBuild: number | undefined };
+  /** The update feed's base URL. Without it, and without the app, nothing updates. */
+  updatesUrl: string | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
@@ -66,5 +75,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
       image: vars.TIPPI_SANDBOX_IMAGE,
     },
     composioUrl: vars.TIPPI_COMPOSIO_URL,
+    release: {
+      version: vars.TIPPI_VERSION,
+      build: vars.TIPPI_BUILD,
+      shellBuild: vars.TIPPI_SHELL_BUILD,
+    },
+    updatesUrl: vars.TIPPI_UPDATES_URL,
   };
 }

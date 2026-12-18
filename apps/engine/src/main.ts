@@ -1,5 +1,12 @@
 import { createServer as createNetServer } from 'node:net';
-import type { DesktopNotice, PowerLine, RecentChatsLine } from '@tippi/protocol';
+import { createInterface } from 'node:readline';
+import {
+  type DesktopNotice,
+  type PowerLine,
+  type RecentChatsLine,
+  ShellLine,
+  type UpdateLine,
+} from '@tippi/protocol';
 import { loadConfig } from './config.js';
 import { Engine } from './engine.js';
 import { log } from './log.js';
@@ -44,7 +51,7 @@ async function main(): Promise<void> {
   // until the ready line is out. Power lines (when to wake the Mac for a scheduled run) go the
   // same way.
   let held: string[] | undefined = [];
-  const toShell = (value: DesktopNotice | PowerLine | RecentChatsLine) => {
+  const toShell = (value: DesktopNotice | PowerLine | RecentChatsLine | UpdateLine) => {
     const line = `${JSON.stringify(value)}\n`;
     if (held) held.push(line);
     else process.stdout.write(line);
@@ -53,6 +60,8 @@ async function main(): Promise<void> {
     engine.notifier.start(engine.tenantId, toShell);
     engine.recentChats.start(engine.tenantId, toShell);
     startPower(engine, engine.tenantId, toShell);
+    listenToShell(engine);
+    await engine.updater.start(toShell);
   }
   await engine.start();
   await app.listen(port, config.host);
@@ -96,6 +105,22 @@ async function main(): Promise<void> {
       onSignal('parent-exit');
     }, PARENT_CHECK_MS);
   }
+}
+
+/** The Mac app writes JSON lines on stdin: Sparkle's progress and the menu bar's Install. */
+function listenToShell(engine: Engine): void {
+  createInterface({ input: process.stdin }).on('line', (text) => {
+    let line: ShellLine;
+    try {
+      line = ShellLine.parse(JSON.parse(text));
+    } catch (error) {
+      log.error('shell.bad_line', error);
+      return;
+    }
+    engine.updater
+      .fromShell(line)
+      .catch((error: unknown) => log.error('updates.shell_line_failed', error));
+  });
 }
 
 main().catch((error: unknown) => {

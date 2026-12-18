@@ -21,6 +21,7 @@ import { newId } from '../src/ids.js';
 import { readJournal } from '../src/tasks/journal.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { createStageContext } from '../src/tasks/stage-context.js';
+import { StepGate } from '../src/tasks/step-gate.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -511,7 +512,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       if (!task || !first) throw new Error('no reply');
       const contextOf = async () =>
         createStageContext(
-          { db: harness.db, clock: systemClock, tasks: harness.tasks },
+          { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
           task,
           'work',
           2,

@@ -6,6 +6,7 @@ import { parseJson } from '../db/json.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import { appendEntry } from './journal.js';
+import type { StepGate } from './step-gate.js';
 import type { NewTask, StoredTask, TaskStore } from './task-store.js';
 
 /** Stop the task and ask its owner. The message is shown to the user. */
@@ -65,6 +66,8 @@ export interface StageContextDeps {
   db: Db;
   clock: Clock;
   tasks: TaskStore;
+  /** Steps and effects wait here while an update restarts the engine. */
+  gate: StepGate;
 }
 
 /** The latest result a step recorded under `key` in any pass of `stage`. */
@@ -108,9 +111,64 @@ export function createStageContext(
       return schema.parse(recorded.get(fullKey));
     }
     signal.throwIfAborted();
-    const result = await fn();
-    await transaction(deps.db, (tx) => append(tx, 'step', { key: fullKey, result }));
+    const result = await deps.gate.pass(signal, async () => {
+      const value = await fn();
+      await transaction(deps.db, (tx) => append(tx, 'step', { key: fullKey, result: value }));
+      return value;
+    });
     recorded.set(fullKey, result);
+    return result;
+  };
+
+  const effect = async <T>(spec: EffectSpec<T>): Promise<T> => {
+    // Not scoped to the pass: an effect that happened stays done even when the stage re-runs.
+    // A deliberate second effect needs its own key.
+    const idempotencyKey = `${task.id}:${stage}:${spec.key}`;
+    const existing = await deps.db.kysely
+      .selectFrom('side_effects')
+      .selectAll()
+      .where('idempotency_key', '=', idempotencyKey)
+      .executeTakeFirst();
+    if (existing?.status === 'succeeded' && existing.result !== null) {
+      return parseJson(spec.schema, existing.result, 'side_effects.result');
+    }
+    if (existing) {
+      // Intent recorded, result missing: the engine died mid-effect. Never guess.
+      const verified = spec.verify ? await spec.verify(idempotencyKey) : undefined;
+      if (verified !== undefined) {
+        await recordResult(deps, idempotencyKey, 'succeeded', verified);
+        return verified;
+      }
+      if (!spec.verify) {
+        await recordResult(deps, idempotencyKey, 'unknown', null);
+        throw new EscalationError(
+          `Not sure whether "${spec.kind}" happened before a restart. Please check and confirm.`,
+        );
+      }
+    } else {
+      signal.throwIfAborted();
+      const now = deps.clock.now();
+      await transaction(deps.db, async (tx) => {
+        await tx.db
+          .insertInto('side_effects')
+          .values({
+            id: newId(),
+            tenant_id: task.tenantId,
+            task_id: task.id,
+            idempotency_key: idempotencyKey,
+            kind: spec.kind,
+            intent: JSON.stringify(spec.intent),
+            status: 'intended',
+            result: null,
+            created_at: now,
+            updated_at: now,
+          })
+          .execute();
+        await append(tx, 'effect.intent', { key: idempotencyKey, kind: spec.kind });
+      });
+    }
+    const result = await spec.perform(idempotencyKey);
+    await recordResult(deps, idempotencyKey, 'succeeded', result);
     return result;
   };
 
@@ -120,56 +178,9 @@ export function createStageContext(
     journal,
     step,
 
-    async effect<T>(spec: EffectSpec<T>): Promise<T> {
-      // Not scoped to the pass: an effect that happened stays done even when the stage re-runs.
-      // A deliberate second effect needs its own key.
-      const idempotencyKey = `${task.id}:${stage}:${spec.key}`;
-      const existing = await deps.db.kysely
-        .selectFrom('side_effects')
-        .selectAll()
-        .where('idempotency_key', '=', idempotencyKey)
-        .executeTakeFirst();
-      if (existing?.status === 'succeeded' && existing.result !== null) {
-        return parseJson(spec.schema, existing.result, 'side_effects.result');
-      }
-      if (existing) {
-        // Intent recorded, result missing: the engine died mid-effect. Never guess.
-        const verified = spec.verify ? await spec.verify(idempotencyKey) : undefined;
-        if (verified !== undefined) {
-          await recordResult(deps, idempotencyKey, 'succeeded', verified);
-          return verified;
-        }
-        if (!spec.verify) {
-          await recordResult(deps, idempotencyKey, 'unknown', null);
-          throw new EscalationError(
-            `Not sure whether "${spec.kind}" happened before a restart. Please check and confirm.`,
-          );
-        }
-      } else {
-        signal.throwIfAborted();
-        const now = deps.clock.now();
-        await transaction(deps.db, async (tx) => {
-          await tx.db
-            .insertInto('side_effects')
-            .values({
-              id: newId(),
-              tenant_id: task.tenantId,
-              task_id: task.id,
-              idempotency_key: idempotencyKey,
-              kind: spec.kind,
-              intent: JSON.stringify(spec.intent),
-              status: 'intended',
-              result: null,
-              created_at: now,
-              updated_at: now,
-            })
-            .execute();
-          await append(tx, 'effect.intent', { key: idempotencyKey, kind: spec.kind });
-        });
-      }
-      const result = await spec.perform(idempotencyKey);
-      await recordResult(deps, idempotencyKey, 'succeeded', result);
-      return result;
+    effect<T>(spec: EffectSpec<T>): Promise<T> {
+      // From intent to result in one pass, so an update never restarts between them.
+      return deps.gate.pass(signal, () => effect(spec));
     },
 
     async note(text: string) {

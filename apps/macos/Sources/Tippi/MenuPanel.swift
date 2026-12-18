@@ -7,6 +7,7 @@ struct MenuPanel: View {
     let engine: EngineProcess
     let notifications: Notifications
     let recentChats: RecentChats
+    let updates: AppUpdates
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -22,6 +23,16 @@ struct MenuPanel: View {
                     } stop: {
                         await recentChats.stop(chat, engine: engine)
                     }
+                }
+            }
+            // With Ask first on, an update waiting for the user shows here too.
+            if let ready = updates.ready {
+                Divider().padding(.vertical, 5)
+                PanelItem { updates.installFromMenu() } label: {
+                    Label("Update ready: install build \(ready.build)", systemImage: "arrow.down.circle")
+                }
+                PanelItem { NSWorkspace.shared.open(ready.notesUrl) } label: {
+                    Text("Release notes")
                 }
             }
             Divider().padding(.vertical, 5)

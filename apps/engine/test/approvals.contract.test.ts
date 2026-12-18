@@ -29,6 +29,7 @@ import { readJournal } from '../src/tasks/journal.js';
 import { releaseGate } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { createStageContext, EscalationError } from '../src/tasks/stage-context.js';
+import { StepGate } from '../src/tasks/step-gate.js';
 import { toTaskDto } from '../src/tasks/task-store.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { toolContextOf } from '../src/tools/run-tool.js';
@@ -482,7 +483,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         }),
       );
       const context = createStageContext(
-        { db: harness.db, clock: systemClock, tasks: harness.tasks },
+        { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
         task,
         'work',
         1,
@@ -615,7 +616,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       const deps = { db: harness.db, events: harness.events, chat };
       const journal = await readJournal(harness.db, TENANT, context.task.id);
       const rerunContext = createStageContext(
-        { db: harness.db, clock: systemClock, tasks: harness.tasks },
+        { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
         context.task,
         'work',
         1,

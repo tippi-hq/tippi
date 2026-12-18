@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * One setting: its name and a line on what it does, with its control on the right. `soon` marks
- * a single setting nothing backs yet, in a section that otherwise works.
+ * a single setting nothing backs yet, in a section that otherwise works. `wrap` lets a longer
+ * description run onto more lines instead of being cut off.
  */
-defineProps<{ label: string; description?: string; mono?: boolean; soon?: boolean }>();
+defineProps<{ label: string; description?: string; mono?: boolean; soon?: boolean; wrap?: boolean }>();
 </script>
 
 <template>
@@ -15,8 +16,8 @@ defineProps<{ label: string; description?: string; mono?: boolean; soon?: boolea
       </span>
       <span
         v-if="description"
-        class="truncate text-(--text-3)"
-        :class="mono ? 'font-mono text-[11.5px] leading-[17px] select-text' : 'text-[12px] leading-[17px]'"
+        class="text-(--text-3)"
+        :class="[{ truncate: !wrap }, mono ? 'font-mono text-[11.5px] leading-[17px] select-text' : 'text-[12px] leading-[17px]']"
         :title="description"
       >{{ description }}</span>
     </span>

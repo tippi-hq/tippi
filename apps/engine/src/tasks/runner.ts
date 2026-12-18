@@ -21,6 +21,7 @@ import {
   type StageContext,
 } from './stage-context.js';
 import { type StageOutcome, stageAfterWake, transition } from './stage-machine.js';
+import type { StepGate } from './step-gate.js';
 import { isFinal, type StoredTask, type TaskStore, toTaskDto } from './task-store.js';
 
 export type StageHandlers = Record<Stage, (context: StageContext) => Promise<StageOutcome>>;
@@ -47,6 +48,7 @@ export interface TaskRunnerDeps {
   events: EngineEvents;
   handlers: HandlerRegistry;
   waitChecks?: Partial<Record<WaitReason['kind'], WaitCheck>>;
+  gate: StepGate;
 }
 
 const StageEnter = z.object({ pass: z.number().int().positive() });

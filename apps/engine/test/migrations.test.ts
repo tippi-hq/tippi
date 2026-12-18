@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { Kysely, sql } from 'kysely';
 import { Migrator } from 'kysely/migration';
 import { describe, expect, it } from 'vitest';
-import { migrations } from '../src/db/database.js';
+import { type DatabaseConfig, type Db, migrations, openDatabase } from '../src/db/database.js';
 import { nodeSqliteDialect } from '../src/db/sqlite.js';
+import { DATABASE_KINDS, type DatabaseKind, freshDatabase } from './databases.js';
 
 describe('migration 0017: chat read state', () => {
   it('starts every existing chat as read', async () => {
@@ -70,5 +71,31 @@ describe('migration 0014: agent model chains', () => {
     } finally {
       await db.destroy();
     }
+  });
+});
+
+/** A migrated database, and how to open it again. */
+async function reopenable(kind: DatabaseKind): Promise<{ db: Db; config: DatabaseConfig }> {
+  if (kind === 'postgres') {
+    const db = await freshDatabase(kind);
+    return { db, config: { kind, url: db.url ?? '' } };
+  }
+  const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');
+  return { db: await openDatabase({ kind, path }), config: { kind, path } };
+}
+
+describe.each(DATABASE_KINDS)('after an update rolls back (%s)', (kind) => {
+  it('an older engine opens a database a newer one migrated', async () => {
+    const { db, config } = await reopenable(kind);
+    await sql`insert into kysely_migration (name, timestamp)
+      values ('9999-from-a-newer-engine', ${new Date().toISOString()})`.execute(db.kysely);
+    await db.close();
+
+    const reopened = await openDatabase(config);
+    const { rows } = await sql<{ name: string }>`select name from kysely_migration`.execute(
+      reopened.kysely,
+    );
+    await reopened.close();
+    expect(rows.map((row) => row.name)).toContain('9999-from-a-newer-engine');
   });
 });

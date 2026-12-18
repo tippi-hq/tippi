@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -75,7 +76,9 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
     await mkdir(cwd, { recursive: true });
     const grant = options.grants.grant({
       tools: options.tools,
-      run: async (tool, input, { signal, ...call }) => {
+      // Tool calls come back over HTTP: bound to this step, an approved action runs as part of
+      // it and does not wait for an update's safe point that this very step is holding up.
+      run: AsyncLocalStorage.bind(async (tool, input, { signal, ...call }) => {
         const activity = { type: 'tool' as const, ...call };
         options.onActivity({ ...activity, state: 'running' });
         const toolContext = toolContextOf(context, options.onActivity, options.release);
@@ -85,7 +88,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         });
         options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
         return output;
-      },
+      }),
     });
     let produced = false;
     const attempt = (carryOn: CliResume | undefined) =>

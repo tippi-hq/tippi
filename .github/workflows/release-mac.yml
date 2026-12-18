@@ -3,11 +3,19 @@ name: release-mac
 # Once a day, the newest main commit that passed CI ships as a signed, notarized tippi DMG on
 # GitHub releases, unless it shipped already. Run it by hand to release sooner.
 # The patch version goes up by one each release; set major and minor in apps/engine/package.json.
+# The build number counts releases, so "30 builds behind" means 30 releases.
 # Signing secrets live in the "release" environment: set them with apps/macos/scripts/set-release-secrets.sh.
+#
+# With the repository variable UPDATES_BASE_URL set (and the R2_* secrets), each release is also
+# published to the update feed on Cloudflare R2 (TP-266): the engine, web UI and roles as a signed
+# engine update, and the whole app for Sparkle when the Swift shell changed since the last
+# release. A PR merged since the last release with a label `urgent:<reason>` marks the build
+# urgent, and it installs even where users chose Ask first. Write the reason so it reads after
+# "Build 419 …", e.g. `urgent:fixes how connectors sign in`.
 on:
   schedule:
-    # 02:00 in India (20:30 UTC), so the day's build is waiting in the morning.
-    - cron: "30 20 * * *"
+    # Midnight UTC (05:30 in India), so the day's build is waiting in the morning.
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
 # Releases run one at a time, so two never take the same version.
@@ -53,9 +61,11 @@ jobs:
     environment: release
     permissions:
       contents: write
+      pull-requests: read
     env:
       COMMIT: ${{ needs.pick.outputs.commit }}
       SIGN_IDENTITY: "Developer ID Application: BitQit Private Limited (2YQW256Z8K)"
+      UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +94,55 @@ jobs:
           fi
           (cd apps/engine && npm pkg set version="$version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$(( $(git tag --list 'v*' | wc -l) + 1 ))" >> "$GITHUB_OUTPUT"
+          echo "last=$(git tag --list 'v*' --sort=-v:refname | head -1)" >> "$GITHUB_OUTPUT"
+
+      # The app is replaced (by Sparkle, with a restart) only when the shell changed; otherwise
+      # only the engine updates, and it needs no newer app than the last shell release.
+      - name: Compare with the last published release
+        id: feed
+        env:
+          BUILD: ${{ steps.version.outputs.build }}
+          LAST: ${{ steps.version.outputs.last }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          shell_hash=$(git ls-files -s apps/macos/Sources apps/macos/Resources apps/macos/Package.swift \
+            apps/macos/Package.resolved apps/macos/tippi.entitlements apps/macos/Node.entitlements \
+            apps/macos/scripts/bundle.sh | git hash-object --stdin)
+          # Only a feed with nothing in it yet starts afresh. Any other failure stops the release:
+          # guessing would make every app update itself and forget the urgent builds.
+          previous='{}'
+          if [ -n "$UPDATES_URL" ]; then
+            code=$(curl -sS -o "$RUNNER_TEMP/latest.json" -w '%{http_code}' "${UPDATES_URL%/}/stable/latest.json")
+            case "$code" in
+              200) previous=$(jq -er .payload "$RUNNER_TEMP/latest.json") ;;
+              404) ;;
+              *) echo "The update feed answered $code"; exit 1 ;;
+            esac
+          fi
+          echo "$previous" > "$RUNNER_TEMP/previous.json"
+          if [ "$(jq -r '.shell.hash // empty' <<< "$previous")" = "$shell_hash" ]; then
+            min_shell=$(jq -r .shell.build <<< "$previous")
+            shell_changed=false
+          else
+            min_shell=$BUILD
+            shell_changed=true
+          fi
+          # Reasons from `urgent:` labels on the PRs merged since the last release.
+          urgent=""
+          for sha in $(git rev-list ${LAST:+"$LAST.."}"$COMMIT"); do
+            reason=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+              --jq '[.[].labels[].name | select(startswith("urgent:")) | ltrimstr("urgent:")] | first // empty')
+            if [ -n "$reason" ]; then urgent=$reason; break; fi
+          done
+          {
+            echo "shell_hash=$shell_hash"
+            echo "min_shell=$min_shell"
+            echo "shell_changed=$shell_changed"
+            echo "urgent=$urgent"
+          } >> "$GITHUB_OUTPUT"
+          echo "Build $BUILD: shell changed $shell_changed (runs in apps from $min_shell); urgent: ${urgent:-no}"
 
       - name: Import the Developer ID certificate
         env:
@@ -105,6 +164,9 @@ jobs:
         env:
           TIPPI_SIGN_IDENTITY: ${{ env.SIGN_IDENTITY }}
           PROVISION_PROFILE: ${{ secrets.MACOS_PROVISION_PROFILE }}
+          TIPPI_BUILD: ${{ steps.version.outputs.build }}
+          TIPPI_MIN_SHELL_BUILD: ${{ steps.feed.outputs.min_shell }}
+          TIPPI_UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
         run: |
           # Optional: without the profile, notifications can't be time-sensitive.
           if [ -n "$PROVISION_PROFILE" ]; then
@@ -162,6 +224,89 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "v$VERSION" "$DMG" --target "$COMMIT" --title "tippi $VERSION" --generate-notes
+
+      # The feed's manifest goes up last, so no app sees a release before its files are there.
+      - name: Publish to the update feed
+        if: vars.UPDATES_BASE_URL != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+          SHELL_HASH: ${{ steps.feed.outputs.shell_hash }}
+          MIN_SHELL: ${{ steps.feed.outputs.min_shell }}
+          SHELL_CHANGED: ${{ steps.feed.outputs.shell_changed }}
+          URGENT: ${{ steps.feed.outputs.urgent }}
+          ENGINE_KEY: ${{ secrets.ENGINE_UPDATE_PRIVATE_KEY }}
+          SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          base=${UPDATES_URL%/}
+          out="$RUNNER_TEMP/feed"
+          mkdir -p "$out/engines" "$out/apps"
+          # Each signature in a variable of its own, so a failed one stops the step.
+          engine_public=$(sed -nE "s/^export const UPDATE_KEY = '(.*)';$/\1/p" apps/engine/src/updates/feed.ts)
+          sparkle_public=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' apps/macos/Resources/Info.plist)
+          sign() { SIGNING_KEY="$1" PUBLIC_KEY="$2" node apps/macos/scripts/sign-update.mjs "$3"; }
+          put() { aws s3 cp "$@" --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors; }
+
+          engine="$out/engines/$BUILD.tar.xz"
+          tar -cJf "$engine" -C apps/macos/build/tippi.app/Contents/Resources build.json engine web roles
+
+          if [ "$SHELL_CHANGED" = true ]; then
+            app="$out/apps/tippi-$BUILD.dmg"
+            cp "$DMG" "$app"
+            app_signature=$(sign "$SPARKLE_KEY" "$sparkle_public" "$app")
+            app_size=$(stat -f %z "$app")
+            cat > "$out/appcast.xml" <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>tippi</title>
+              <item>
+                <title>tippi $VERSION</title>
+                <pubDate>$(date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+                <sparkle:version>$BUILD</sparkle:version>
+                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+                <enclosure url="$base/stable/apps/tippi-$BUILD.dmg" length="$app_size"
+                  type="application/octet-stream" sparkle:edSignature="$app_signature"/>
+              </item>
+            </channel>
+          </rss>
+          XML
+          fi
+
+          # Urgent builds carry forward, so an app that skipped one still installs on its own.
+          engine_sha256=$(shasum -a 256 "$engine" | cut -d' ' -f1)
+          engine_size=$(stat -f %z "$engine")
+          payload=$(jq -c -n \
+            --slurpfile previous "$RUNNER_TEMP/previous.json" \
+            --argjson build "$BUILD" --arg version "$VERSION" \
+            --arg notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" \
+            --argjson minShell "$MIN_SHELL" --arg shellHash "$SHELL_HASH" \
+            --arg path "stable/engines/$BUILD.tar.xz" \
+            --arg sha256 "$engine_sha256" \
+            --argjson size "$engine_size" \
+            --arg urgent "$URGENT" \
+            '{build: $build, version: $version, notesUrl: $notes,
+              shell: {build: $minShell, hash: $shellHash},
+              engine: {path: $path, sha256: $sha256, size: $size},
+              urgent: ((($previous[0].urgent // []) + (if $urgent == "" then [] else [{build: $build, reason: $urgent}] end))[-50:])}')
+          printf '%s' "$payload" > "$out/payload.json"
+          signature=$(sign "$ENGINE_KEY" "$engine_public" "$out/payload.json")
+          jq -n --rawfile payload "$out/payload.json" --arg signature "$signature" \
+            '{payload: $payload, signature: $signature}' > "$out/latest.json"
+
+          command -v aws > /dev/null || brew install awscli
+          put "$engine" "s3://$R2_BUCKET/stable/engines/$BUILD.tar.xz"
+          if [ "$SHELL_CHANGED" = true ]; then
+            put "$app" "s3://$R2_BUCKET/stable/apps/tippi-$BUILD.dmg"
+            put "$out/appcast.xml" "s3://$R2_BUCKET/stable/appcast.xml" --cache-control no-cache
+          fi
+          put "$out/latest.json" "s3://$R2_BUCKET/stable/latest.json" --cache-control no-cache
 
       - name: Remove the signing keychain
         if: always()

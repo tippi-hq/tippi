@@ -27,7 +27,8 @@ struct TippiApp: App {
             MenuPanel(
                 engine: appDelegate.engine,
                 notifications: appDelegate.notifications,
-                recentChats: appDelegate.recentChats
+                recentChats: appDelegate.recentChats,
+                updates: appDelegate.updates
             )
         } label: {
             MenuBarLabel(notifications: appDelegate.notifications, recentChats: appDelegate.recentChats)
@@ -43,13 +44,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let notifications = Notifications()
     let recentChats = RecentChats()
     let power = Power()
+    private(set) lazy var updates = AppUpdates(engine: engine)
     private var sandboxes: SandboxHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        engine.onLine = { [notifications, recentChats, power] line in
+        // Writing to an engine that just exited must fail the write, not kill the app.
+        signal(SIGPIPE, SIG_IGN)
+        engine.onLine = { [notifications, recentChats, power, updates] line in
             switch (try? JSONDecoder().decode(EngineLine.self, from: line))?.event {
             case "chats": recentChats.handle(line: line)
             case "power": power.handle(line: line)
+            case "update", "update-ready": updates.handle(line: line)
             default: notifications.handle(line: line)
             }
         }

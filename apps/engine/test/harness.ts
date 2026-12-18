@@ -5,6 +5,7 @@ import { Queue } from '../src/queue/queue.js';
 import { createWake, type Wake } from '../src/queue/wake.js';
 import { type JobHandler, LaneWorker } from '../src/queue/worker.js';
 import { type HandlerRegistry, TaskRunner, type TaskRunnerDeps } from '../src/tasks/runner.js';
+import { StepGate } from '../src/tasks/step-gate.js';
 import { TaskStore } from '../src/tasks/task-store.js';
 
 export interface Harness {
@@ -36,7 +37,15 @@ export async function createHarness(
   const queue = new Queue(db, clock, wake);
   const tasks = new TaskStore(db, queue, clock);
   const events = new EngineEvents();
-  const runner = new TaskRunner({ db, clock, tasks, events, handlers, waitChecks });
+  const runner = new TaskRunner({
+    db,
+    clock,
+    tasks,
+    events,
+    handlers,
+    waitChecks,
+    gate: new StepGate(),
+  });
   const workers = [
     new LaneWorker('llm', db, queue, clock, runner.handle, { onDead: runner.onDead }),
   ];

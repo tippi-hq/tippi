@@ -37,6 +37,8 @@ import {
   type UpdateAgent,
   type UpdateMemory,
   type UpdateScheduledJob,
+  type UpdateSettings,
+  UpdateStatus,
   Workspace,
   WorkspaceEntry,
 } from '@tippi/protocol';
@@ -233,6 +235,16 @@ export class TippiClient {
     settings: () => this.#request(NotificationSettings, 'GET', '/v1/notifications/settings'),
     setSettings: (settings: NotificationSettings) =>
       this.#request(NoContent, 'PUT', '/v1/notifications/settings', settings),
+  };
+
+  updates = {
+    status: () => this.#request(UpdateStatus, 'GET', '/v1/updates'),
+    setSettings: (settings: UpdateSettings) =>
+      this.#request(NoContent, 'PUT', '/v1/updates/settings', settings),
+    /** Starts a check, or a Try again; progress arrives as `updates` events. */
+    check: () => this.#request(NoContent, 'POST', '/v1/updates/check'),
+    install: () => this.#request(NoContent, 'POST', '/v1/updates/install'),
+    dismiss: () => this.#request(NoContent, 'POST', '/v1/updates/dismiss'),
   };
 
   async #request<T extends z.ZodType>(

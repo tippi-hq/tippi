@@ -33,6 +33,7 @@ import { scheduleTools } from './schedules/tools.js';
 import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
 import { type TaskHandlers, TaskRunner } from './tasks/runner.js';
+import { StepGate } from './tasks/step-gate.js';
 import { TaskStore } from './tasks/task-store.js';
 import { REQUEST_TASK, requestHandlers } from './team/requests.js';
 import { teamTools } from './team/tools.js';
@@ -42,6 +43,8 @@ import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
 import { browserTool, shellTools } from './tools/sandbox.js';
 import { webFetch } from './tools/web-fetch.js';
+import { EngineFolders, publicKey, UPDATE_KEY } from './updates/feed.js';
+import { Updater } from './updates/updater.js';
 import { WorkspaceFiles } from './workspaces/files.js';
 
 interface EngineParts {
@@ -72,6 +75,7 @@ interface EngineParts {
   runs: Runs;
   scheduler: Scheduler;
   zone: { value: string };
+  updater: Updater;
   recentChats: RecentChats;
 }
 
@@ -122,6 +126,8 @@ export class Engine {
   readonly jobs: JobStore;
   readonly runs: Runs;
   readonly scheduler: Scheduler;
+  /** Engine and app updates, in the Mac app (TP-266). */
+  readonly updater: Updater;
   /** The machine's time zone, which jobs without a pinned zone follow. */
   readonly #zone: { value: string };
   #zoneWatch: NodeJS.Timeout | undefined;
@@ -157,6 +163,7 @@ export class Engine {
     this.jobs = parts.jobs;
     this.runs = parts.runs;
     this.scheduler = parts.scheduler;
+    this.updater = parts.updater;
     this.#zone = parts.zone;
     this.recentChats = parts.recentChats;
     this.#port = parts.port;
@@ -173,6 +180,7 @@ export class Engine {
     const tasks = new TaskStore(db, queue, clock);
     const events = new EngineEvents();
     const handlers = new Map<string, TaskHandlers>();
+    const gate = new StepGate();
     const approvals = new Approvals(db, clock, events, tasks);
     const runner = new TaskRunner({
       db,
@@ -181,6 +189,7 @@ export class Engine {
       events,
       handlers: (kind) => handlers.get(kind),
       waitChecks: { approval: approvalDecided(approvals) },
+      gate,
     });
     const vault = new Vault(
       db,
@@ -284,6 +293,18 @@ export class Engine {
       runs,
       scheduler,
       zone,
+      updater: new Updater({
+        db,
+        clock,
+        events,
+        tenantId: install.tenantId,
+        release: config.release,
+        feedUrl: config.updatesUrl,
+        folders: new EngineFolders(join(config.home, 'engines')),
+        key: publicKey(UPDATE_KEY),
+        fetch: globalThis.fetch,
+        gate,
+      }),
       recentChats: new RecentChats({ db, events, approvals }),
     });
   }
@@ -335,6 +356,7 @@ export class Engine {
 
   async stop(): Promise<void> {
     clearInterval(this.#zoneWatch);
+    this.updater.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();
     await this.connectors.close();

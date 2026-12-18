@@ -9,6 +9,12 @@ const connected = useEngineConnected();
 const toast = useToast();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
+const updates = useUpdates();
+/** With Ask first on, a ready update also shows in the sidebar, and as a dot on Settings. */
+const updateWaiting = computed(() => {
+  const status = updates.status.value;
+  return status?.install === 'ask' && status.state.kind === 'ready' ? status.state.update : undefined;
+});
 const connectorCount = ref(0);
 const searchOpen = ref(false);
 const sidebarCollapsed = ref(false);
@@ -92,7 +98,13 @@ async function refreshConnectors() {
 }
 
 function refresh() {
-  return Promise.all([refreshAgents(), refreshSessions(), refreshStatus(), refreshConnectors()]);
+  return Promise.all([
+    refreshAgents(),
+    refreshSessions(),
+    refreshStatus(),
+    refreshConnectors(),
+    updates.refresh(),
+  ]);
 }
 
 defineShortcuts({ meta_n: () => navigateTo('/') });
@@ -116,6 +128,7 @@ async function openFromNotification() {
 useEngineEvents((event) => {
   if (event.type === 'session') upsert(event.session);
   if (event.type === 'task') track(event.task);
+  if (event.type === 'updates') updates.status.value = event.status;
   if (event.type === 'message' && event.message.author === 'user') {
     askForNotifications(event.message.id).catch((error: unknown) =>
       toast.add({ title: 'Couldn’t ask macOS for notifications', description: errorMessage(error), color: 'error' }),
@@ -193,6 +206,15 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
             <span class="text-[11px] font-normal text-(--text-3)">{{ row.age }}</span>
           </NuxtLink>
         </nav>
+        <SidebarLink
+          v-if="updateWaiting"
+          icon="i-tabler-circle-arrow-up"
+          label="Update ready"
+          to="/settings"
+          class="mb-1.5 shrink-0 bg-(--selected) font-medium text-(--strong)"
+        >
+          <span class="text-[11px] font-normal text-(--text-3)">build {{ updateWaiting.build }}</span>
+        </SidebarLink>
       </template>
 
       <template #footer>
@@ -213,16 +235,22 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
             </span>
           </span>
         </div>
-        <UButton
-          icon="i-tabler-settings"
-          color="neutral"
-          variant="ghost"
-          square
-          :to="inSettings ? returnTo : '/settings'"
-          :aria-label="inSettings ? 'Close settings' : 'Settings'"
-          class="size-7"
-          :class="{ 'bg-(--selected) text-(--strong)': inSettings }"
-        />
+        <span class="relative">
+          <UButton
+            icon="i-tabler-settings"
+            color="neutral"
+            variant="ghost"
+            square
+            :to="inSettings ? returnTo : '/settings'"
+            :aria-label="inSettings ? 'Close settings' : updateWaiting ? 'Settings, update ready' : 'Settings'"
+            class="size-7"
+            :class="{ 'bg-(--selected) text-(--strong)': inSettings }"
+          />
+          <span
+            v-if="updateWaiting && !inSettings"
+            class="pointer-events-none absolute top-0.75 right-0.75 size-1.75 rounded-full bg-(--primary) shadow-[0_0_0_2px_var(--app)]"
+          />
+        </span>
       </template>
     </UDashboardSidebar>
 
@@ -243,7 +271,12 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
       class="tp-slide relative m-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] border border-(--border) bg-(--panel) shadow-(--shadow-sm)"
       :class="sidebarCollapsed ? 'lg:mt-10' : 'lg:ms-0'"
     >
-      <slot />
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <UpdateBanner class="mx-3 mt-3 shrink-0" />
+        <div class="flex min-h-0 min-w-0 flex-1">
+          <slot />
+        </div>
+      </div>
     </div>
   </UDashboardGroup>
 </template>

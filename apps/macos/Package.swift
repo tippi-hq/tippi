@@ -12,11 +12,17 @@ let package = Package(
         .package(url: "https://github.com/apple/containerization.git", exact: "0.60.0"),
         // Already in Containerization's graph; its HTTP/1 parser serves the sandbox host API.
         .package(url: "https://github.com/apple/swift-nio.git", exact: "2.101.3"),
+        // Whole-app updates (docs/platform-tech-decisions.md, "Updates"). Driven by the engine,
+        // with no Sparkle windows: the web UI shows every state.
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.0"),
     ],
     targets: [
         .executableTarget(
             name: "Tippi",
-            dependencies: ["TippiSandbox", "TippiWakeShared"],
+            dependencies: [
+                "TippiSandbox", "TippiWakeShared",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
             path: "Sources/Tippi",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

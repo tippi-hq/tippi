@@ -66,6 +66,40 @@ describe('TippiClient', () => {
     });
   });
 
+  it('reads update status and saves the install setting', async () => {
+    const calls: { method?: string; url: string; body?: unknown }[] = [];
+    const status = {
+      version: '0.1.11',
+      build: 11,
+      enabled: true,
+      install: 'ask',
+      checkedAt: 1,
+      notesUrl: 'https://github.com/tippi-hq/tippi/releases/tag/v0.1.11',
+      state: { kind: 'rolled-back', build: 12 },
+      updated: null,
+    };
+    const client = new TippiClient({
+      baseUrl: 'http://x',
+      fetch: async (url, init) => {
+        calls.push({
+          method: init?.method,
+          url: String(url),
+          body: init?.body && JSON.parse(String(init.body)),
+        });
+        return new Response(init?.method === 'GET' ? JSON.stringify(status) : null, {
+          status: init?.method === 'GET' ? 200 : 204,
+        });
+      },
+    });
+    expect(await client.updates.status()).toEqual(status);
+    await client.updates.setSettings({ install: 'auto' });
+    expect(calls[1]).toEqual({
+      method: 'PUT',
+      url: 'http://x/v1/updates/settings',
+      body: { install: 'auto' },
+    });
+  });
+
   it('surfaces engine errors with their status', async () => {
     const client = new TippiClient({
       baseUrl: 'http://x',

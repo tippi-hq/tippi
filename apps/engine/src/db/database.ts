@@ -1,4 +1,4 @@
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
 import { type Migration, Migrator } from 'kysely/migration';
 import pg from 'pg';
 import * as foundations from './migrations/0001-foundations.js';
@@ -82,13 +82,28 @@ export async function openDatabase(config: DatabaseConfig): Promise<Db> {
 }
 
 async function migrate(kysely: Kysely<Database>): Promise<void> {
+  // Read before migrating: the migrator holds SQLite's one connection while it asks for these.
+  const known = { ...(await newerMigrations(kysely)), ...migrations };
   const migrator = new Migrator({
     db: kysely,
-    provider: { getMigrations: async () => migrations },
+    provider: { getMigrations: async () => known },
     // Features land on parallel branches, each with its own numbered migration; none depends on
     // another's tables, so a database that ran a later number first still takes an earlier one.
     allowUnorderedMigrations: true,
   });
   const { error } = await migrator.migrateToLatest();
   if (error) throw new Error('Database migration failed', { cause: error });
+}
+
+/**
+ * Migrations a newer engine ran on this database. An update that fails to start rolls back to
+ * the engine before it, which must still open the database: migrations only add, so it runs on
+ * and counts them as done.
+ */
+async function newerMigrations(kysely: Kysely<Database>): Promise<Record<string, Migration>> {
+  const tables = await kysely.introspection.getTables({ withInternalKyselyTables: true });
+  if (!tables.some((table) => table.name === 'kysely_migration')) return {};
+  const { rows } = await sql<{ name: string }>`select name from kysely_migration`.execute(kysely);
+  const unknown = rows.filter((row) => !(row.name in migrations));
+  return Object.fromEntries(unknown.map((row) => [row.name, { up: async () => {} }]));
 }

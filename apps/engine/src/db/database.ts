@@ -15,6 +15,8 @@ import * as removePlaybooksProactivity from './migrations/0011-remove-playbooks-
 import * as approvalsInChat from './migrations/0012-approvals-in-chat.js';
 import * as removePauseAll from './migrations/0013-remove-pause-all.js';
 import * as agentModelChains from './migrations/0014-agent-model-chains.js';
+import * as scheduledJobs from './migrations/0015-scheduled-jobs.js';
+import * as scheduledJobUndo from './migrations/0016-scheduled-job-undo-and-run-now.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -45,6 +47,8 @@ export const migrations: Record<string, Migration> = {
   '0012-approvals-in-chat': approvalsInChat,
   '0013-remove-pause-all': removePauseAll,
   '0014-agent-model-chains': agentModelChains,
+  '0015-scheduled-jobs': scheduledJobs,
+  '0016-scheduled-job-undo-and-run-now': scheduledJobUndo,
 };
 
 const INT8_OID = 20;

@@ -29,7 +29,7 @@ The database is the queue. This doc covers the Postgres adapter. The SQLite adap
 
 Index: a partial index on (lane, priority, run_at) for jobs without a lease. A unique dedupe_key among active jobs.
 
-**`schedules`:** *(deferred after v1; migration 0011 dropped the table)* cron expression, time zone, next_run_at, what to create, and the missed-run policy.
+**`scheduled_jobs`:** a job set up in a chat (migration 0015). It holds the rule (cron or one time), an optional pinned zone, next_run_at, the missed-run policy, the latest run, and the scope cap from whoever set it up.
 
 **`dead_jobs`:** jobs that used up their retries. To be partitioned by month on Postgres once volume calls for it (a plain table in v1).
 
@@ -54,10 +54,13 @@ Index: a partial index on (lane, priority, run_at) for jobs without a lease. A u
 
 ## Cron
 
-*Deferred after v1 (decided 2026-12-15), along with playbooks. v1 has no scheduler loop; this is the design for when schedules return.*
+*Un-deferred for scheduled jobs (decided 2026-12-17). Playbooks stay deferred.*
 
-- A scheduler loop on any node claims due schedules with `SKIP LOCKED`. It inserts the job and advances next_run_at in the same transaction, so each run fires exactly once.
-- **Missed runs:** run once on catch-up, never once per missed tick.
+- **No scheduler loop.** Each active job has one `cron` job in the queue, with `run_at` set to its next run and the dedupe key `schedule:<id>`. Workers claim it like any other job. Handling it starts the run and enqueues the next one in the same transaction, so each run fires exactly once. Pausing, editing or deleting a job moves or removes its queue job in the transaction that changes it.
+- **Missed runs:** run once on catch-up, never once per missed tick. A run more than two minutes late is marked late. A job set to skip missed runs posts a skipped run instead.
+- **Overlap:** a run due while the previous one is still going is skipped and noted in the chat.
+- **Retries:** a failed run is tried up to three times in all, a minute apart, through `retry` jobs. A try that already acted outside tippi (a recorded side effect) is not repeated, since a new try is a new task with new idempotency keys.
+- **Time zones:** a job without a pinned zone follows the Mac's zone. When the zone changes, next runs are worked out again; a run already due keeps its time and fires late.
 
 ## Fairness and limits
 

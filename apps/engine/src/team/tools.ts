@@ -8,6 +8,7 @@ import { actionKey } from '../tasks/release-gate.js';
 import { defineTool, type EngineTool, SELF_GROUP, type ToolContext } from '../tools/tool.js';
 import { announce } from './announcements.js';
 import { REQUEST_TASK, type RequestInput } from './requests.js';
+import { teamSettings } from './settings.js';
 
 interface TeamDeps {
   db: Db;
@@ -34,6 +35,9 @@ export function teamTools(deps: TeamDeps): EngineTool[] {
     context: ToolContext,
   ) => {
     const from = agentOf(context);
+    if (!(await teamSettings(deps.db, context.tenantId)).askEachOther) {
+      return { sent: false, note: 'The user has turned off agents asking each other for help.' };
+    }
     const receiver = await deps.agents.get(context.tenantId, agentId);
     if (receiver?.status !== 'active' || receiver.id === from) {
       return { sent: false, note: 'No such teammate. Use list_team to see who is available.' };

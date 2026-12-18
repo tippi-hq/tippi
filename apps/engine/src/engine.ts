@@ -23,9 +23,15 @@ import { createWake, type Wake } from './queue/wake.js';
 import { type JobContext, LaneWorker } from './queue/worker.js';
 import type { SandboxManager } from './sandbox/manager.js';
 import { createSandbox, subscriptionsOf } from './sandbox/setup.js';
+import { FIRE_JOB, JobStore } from './schedules/job-store.js';
+import { systemTimeZone } from './schedules/rule.js';
+import { runHandlers } from './schedules/run-task.js';
+import { RETRY_JOB, Runs, SCHEDULED_RUN } from './schedules/runs.js';
+import { Scheduler } from './schedules/scheduler.js';
+import { scheduleTools } from './schedules/tools.js';
 import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
-import { type StageHandlers, TaskRunner } from './tasks/runner.js';
+import { type TaskHandlers, TaskRunner } from './tasks/runner.js';
 import { TaskStore } from './tasks/task-store.js';
 import { REQUEST_TASK, requestHandlers } from './team/requests.js';
 import { teamTools } from './team/tools.js';
@@ -61,7 +67,14 @@ interface EngineParts {
   sandbox: SandboxManager;
   connectors: Connectors;
   notifier: Notifier;
+  jobs: JobStore;
+  runs: Runs;
+  scheduler: Scheduler;
+  zone: { value: string };
 }
+
+/** How often to look for the Mac moving time zones. */
+const ZONE_CHECK_MS = 60_000;
 
 export interface EngineOptions {
   clock?: Clock;
@@ -103,6 +116,13 @@ export class Engine {
   readonly connectors: Connectors;
   /** Notifications for the user's channels (APP-1a). */
   readonly notifier: Notifier;
+  /** Scheduled jobs (TP-248). */
+  readonly jobs: JobStore;
+  readonly runs: Runs;
+  readonly scheduler: Scheduler;
+  /** The machine's time zone, which jobs without a pinned zone follow. */
+  readonly #zone: { value: string };
+  #zoneWatch: NodeJS.Timeout | undefined;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -130,6 +150,10 @@ export class Engine {
     this.approvals = parts.approvals;
     this.connectors = parts.connectors;
     this.notifier = parts.notifier;
+    this.jobs = parts.jobs;
+    this.runs = parts.runs;
+    this.scheduler = parts.scheduler;
+    this.#zone = parts.zone;
     this.#port = parts.port;
   }
 
@@ -143,7 +167,7 @@ export class Engine {
     const queue = new Queue(db, clock, wake);
     const tasks = new TaskStore(db, queue, clock);
     const events = new EngineEvents();
-    const handlers = new Map<string, StageHandlers>();
+    const handlers = new Map<string, TaskHandlers>();
     const approvals = new Approvals(db, clock, events, tasks);
     const runner = new TaskRunner({
       db,
@@ -184,11 +208,16 @@ export class Engine {
     const sandbox = createSandbox(config, db, events, clock, files);
     const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
     const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
+    const zone = { value: systemTimeZone() };
+    const jobs = new JobStore({ db, clock, queue, events, zone: () => zone.value });
+    const runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs });
+    const scheduler = new Scheduler({ db, clock, agents, jobs, runs });
     const builtInTools = [
       webFetch,
       ...sandboxTools,
       ...memoryTools(memory),
       ...teamTools({ db, clock, agents, roles }),
+      ...scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks }),
       browserTool(sandbox, events),
       codingTool({
         grants,
@@ -215,11 +244,13 @@ export class Engine {
       grants,
       codex,
       approvals,
+      jobs,
       home: config.home,
     };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
     handlers.set(REQUEST_TASK, requestHandlers(chatDeps));
+    handlers.set(SCHEDULED_RUN, runHandlers({ ...chatDeps, runs }));
     return new Engine({
       config,
       install,
@@ -244,6 +275,10 @@ export class Engine {
       sandbox,
       connectors,
       notifier: new Notifier({ db, clock, events, agents, chat, approvals }),
+      jobs,
+      runs,
+      scheduler,
+      zone,
     });
   }
 
@@ -256,6 +291,11 @@ export class Engine {
     return this.install.tenantId;
   }
 
+  /** The zone jobs follow unless they pin one. */
+  get timeZone(): string {
+    return this.#zone.value;
+  }
+
   /** Start background work. Locally, leases left by a crashed process are released first. */
   async start(): Promise<void> {
     if (this.db.kind === 'sqlite') await this.queue.releaseAllLeases();
@@ -266,14 +306,29 @@ export class Engine {
         this.queue,
         this.clock,
         (job, context) => this.#route(job, context),
-        { onDead: this.runner.onDead },
+        { onDead: (job, error) => this.#dead(job, error) },
       );
       worker.start();
       this.#workers.push(worker);
     }
+    // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
+    process.env.TZ = this.#zone.value;
+    this.#zoneWatch = setInterval(() => this.#checkZone(), ZONE_CHECK_MS);
+    this.#zoneWatch.unref();
+  }
+
+  /** The Mac moved zones: Node keeps its first zone unless TZ changes, and jobs move along. */
+  #checkZone(): void {
+    const zone = systemTimeZone();
+    if (zone === this.#zone.value) return;
+    log.info('engine.zone_changed', {});
+    this.#zone.value = zone;
+    process.env.TZ = zone;
+    this.scheduler.rezone().catch((error: unknown) => log.error('schedule.rezone_failed', error));
   }
 
   async stop(): Promise<void> {
+    clearInterval(this.#zoneWatch);
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();
     await this.connectors.close();
@@ -282,8 +337,15 @@ export class Engine {
     await this.db.close();
   }
 
+  #dead(job: Job, error: unknown): Promise<void> {
+    if (job.kind === FIRE_JOB || job.kind === RETRY_JOB) return this.runs.lost(job);
+    return this.runner.onDead(job, error);
+  }
+
   #route(job: Job, context: JobContext): Promise<void> {
     if (job.taskId) return this.runner.handle(job, context);
+    if (job.kind === FIRE_JOB) return this.runs.fire(job, context);
+    if (job.kind === RETRY_JOB) return this.runs.retry(job, context);
     log.warn('job.no_handler', { jobId: job.id, kind: job.kind });
     throw new Error(`No handler for job ${job.id}`);
   }

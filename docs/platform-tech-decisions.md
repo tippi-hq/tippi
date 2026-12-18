@@ -49,7 +49,8 @@
 - **Our inner-loop policies:** compaction, offloading large outputs, prompt caching, loading tools per task, evals per role.
 - **Durability:** an append-only journal per task. Each model turn and tool call is committed before acting, so a crash resumes from the last step. Side effects record intent and result, using idempotency keys.
 - **Queue and scheduler:** the database is the queue, through our own thin layer. No Redis. See `queue-design.md`.
-  - Shared logic: wake times, priorities, retries with backoff, leases with heartbeats, deduplication, rate limits. Schedules (cron) are deferred after v1 along with playbooks.
+  - Shared logic: wake times, priorities, retries with backoff, leases with heartbeats, deduplication, rate limits.
+  - **Scheduled jobs** (decided 2026-12-17; un-deferred, playbooks stay deferred). A job is set up in a chat and each run posts there. A schedule is a five-field cron pattern or a single time, with an optional pinned IANA zone; otherwise it follows the Mac's zone. croner (MIT, no dependencies) works out next runs, because cron with time zones and daylight saving is easy to get wrong by hand. Each next run is one `cron` job in the queue, so no scheduler loop exists. A run reads the chat so far like a reply does, but a CLI agent starts a new session for it rather than resuming the chat's, since no user message started it. See `queue-design.md`.
   - Two small adapters handle claiming and wake-ups:
     - Postgres: `SKIP LOCKED` and LISTEN/NOTIFY.
     - SQLite: one writer and in-process events.
@@ -65,7 +66,7 @@
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
   - **Each agent has its own models** (decided 2026-12-15, replacing the shared `smart` and `fast` aliases). An agent has a primary model and up to two backups, each a source the user set up and a model it offers. When a model call fails (an outage, a rejected key, a CLI that isn't signed in), the agent moves to the next model. Turns already committed are replayed from the journal, so a switch never repeats work or effects. Removing a source removes it from every agent; an agent with no model left asks the user to pick one.
 - **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills and roles are files.
-- **Playbooks, schedules and proactive watching** are deferred after v1 (decided 2026-12-15) and their code is removed. Migration 0011 drops their tables.
+- **Playbooks and proactive watching** are deferred after v1 (decided 2026-12-15) and their code is removed. Migration 0011 drops their tables. Scheduled jobs came back on 2026-12-17 in a new table (migration 0015).
 
 ## Data
 
@@ -149,6 +150,7 @@
   - Apple Containerization
   - computer use
   - notifications (APP-1a, decided 2026-12-16; un-deferred). The engine maps its events to notices and applies the user's settings. It writes each notice as a JSON line on stdout after its ready line, for the shell that started it, so no new endpoint exists. The shell posts and withdraws them with UserNotifications. IDs come from existing rows (`approval:<id>`, `task:<id>`), so no notifications table exists. Time-sensitive needs a Developer ID provisioning profile, which release builds embed when one is provided. Ad hoc local builds post ordinary notifications.
+  - waking for scheduled jobs (decided 2026-12-17). The engine writes a `power` line with the next wake time and whether a run is going. The shell holds a power assertion while a run is going. Waking a sleeping Mac at a set time needs root, so a small launch daemon (`TippiWake`, registered with `SMAppService.daemon`) schedules the wake. The user allows it from the first job card. It answers only the tippi app signed by its own team, over XPC. Ad hoc local builds have no team, so they skip the helper and run missed jobs when the Mac next wakes.
 
   Its only dependency on our servers is the relay (push and Composio), which can be swapped out.
   - **UI is served by the connected engine:** the local engine on `127.0.0.1` (random port, per-launch token, origin check), or the cloud. The UI always matches the engine's version.
@@ -215,7 +217,7 @@
   - the app as the only channel
   - multi-agent requests
   - desktop computer use
-- **Deferred** (decided 2026-12-15): plain-English playbooks and schedules, proactive watching, the trust ladder and shadow week, budgets and monthly limits, the pause-all switch, task views.
+- **Deferred** (decided 2026-12-15): plain-English playbooks, proactive watching, the trust ladder and shadow week, budgets and monthly limits, the pause-all switch, task views.
 - **On hold:** task records.
 - **Out:**
   - taste ledger and learning

@@ -9,7 +9,7 @@ struct TippiApp: App {
 
     var body: some Scene {
         Window("tippi", id: "main") {
-            MainView(engine: appDelegate.engine, notifications: appDelegate.notifications)
+            MainView(engine: appDelegate.engine, notifications: appDelegate.notifications, wakeHelper: appDelegate.power.helper)
                 .background(Color(nsColor: .tippiBackground))
                 .background(WindowChrome())
                 // No title bar of its own: the page runs under it and the window buttons sit in
@@ -36,10 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = EngineProcess()
     /// Created with the delegate, so a click that launched tippi still reaches it.
     let notifications = Notifications()
+    let power = Power()
     private var sandboxes: SandboxHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        engine.onNotice = { [notifications] line in notifications.handle(line: line) }
+        engine.onLine = { [notifications, power] line in
+            if (try? JSONDecoder().decode(EngineLine.self, from: line))?.event == "power" {
+                power.handle(line: line)
+            } else {
+                notifications.handle(line: line)
+            }
+        }
         Task {
             await startSandboxHost()
             engine.start()
@@ -76,9 +83,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// What kind of line the engine wrote after its ready line.
+private struct EngineLine: Decodable {
+    let event: String
+}
+
 struct MainView: View {
     let engine: EngineProcess
     let notifications: Notifications
+    let wakeHelper: WakeHelper
     /// Grows with the page's text size (see PageZoomBridge).
     @State private var minWidth = WindowChrome.minWidth
 
@@ -91,7 +104,7 @@ struct MainView: View {
         case .starting:
             StartingView()
         case let .ready(url, origin):
-            WebView(url: url, origin: origin, notifications: notifications) { minWidth = $0 }
+            WebView(url: url, origin: origin, notifications: notifications, wakeHelper: wakeHelper) { minWidth = $0 }
                 .ignoresSafeArea()
         case let .failed(message):
             ContentUnavailableView {

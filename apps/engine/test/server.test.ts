@@ -9,6 +9,7 @@ import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { loadConfig } from '../src/config.js';
 import { transaction } from '../src/db/transaction.js';
 import { Engine } from '../src/engine.js';
+import { systemTimeZone } from '../src/schedules/rule.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
 import { fakeEmbedder } from './fake-embedder.js';
@@ -211,5 +212,48 @@ describe('engine API v1', () => {
       session: { title: 'Getting started with Wren' },
     });
     socket.close();
+  });
+});
+
+describe('engine time zone', () => {
+  it('reads times in the Mac’s zone, whatever TZ it was started with', async () => {
+    const started = process.env.TZ;
+    process.env.TZ = 'Pacific/Kiritimati';
+    const engine = await Engine.open(
+      loadConfig({ TIPPI_HOME: mkdtempSync(join(tmpdir(), 'tippi-zone-')) }),
+      { keychain: memoryKeychain(), embedder: fakeEmbedder().embedder },
+    );
+    try {
+      await engine.start();
+      expect(process.env.TZ).toBe(systemTimeZone());
+    } finally {
+      await engine.stop();
+      if (started === undefined) delete process.env.TZ;
+      else process.env.TZ = started;
+    }
+  });
+});
+
+describe('engine shutdown', () => {
+  it('closes while the UI is still connected to the event stream', async () => {
+    const port = 4998;
+    const engine = await Engine.open(
+      loadConfig({ TIPPI_HOME: mkdtempSync(join(tmpdir(), 'tippi-shutdown-')) }),
+      { keychain: memoryKeychain(), embedder: fakeEmbedder().embedder },
+    );
+    const app = await createServer(engine, port);
+    await app.listen(port, '127.0.0.1');
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/v1/events`, {
+      headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${engine.config.token}` },
+    });
+    await new Promise((resolve) => socket.once('open', resolve));
+    // Before, the server waited for this socket and the socket waited for the server: the engine
+    // logged that it was stopping while its queue went on running jobs.
+    const closed = await Promise.race([
+      app.close().then(() => 'closed'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 3000)),
+    ]);
+    await engine.stop();
+    expect(closed).toBe('closed');
   });
 });

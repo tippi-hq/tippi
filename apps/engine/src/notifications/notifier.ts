@@ -2,9 +2,10 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
   type DesktopNotice,
   NotificationSettings,
-  type NotificationType,
+  NotificationType,
   type NotificationUrgency,
 } from '@tippi/protocol';
+import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import type { Approvals } from '../chat/approvals.js';
 import type { ChatStore } from '../chat/chat-store.js';
@@ -17,17 +18,22 @@ import { isFinal } from '../tasks/task-store.js';
 import { type Draft, excerpt, stepsFor } from './notices.js';
 
 const SETTING = 'notifications';
+const SavedSettings = NotificationSettings.extend({
+  types: z.partialRecord(NotificationType, z.boolean()),
+});
 
 const URGENCY: Record<NotificationType, NotificationUrgency> = {
   approval: 'time-sensitive',
   error: 'time-sensitive',
   finished: 'normal',
+  scheduled: 'normal',
 };
 
 const FALLBACK_BODY: Record<NotificationType, string> = {
   approval: 'Needs your approval.',
   error: 'Something went wrong.',
   finished: 'Finished.',
+  scheduled: 'Scheduled run finished.',
 };
 
 export interface NotifierDeps {
@@ -58,9 +64,10 @@ export class Notifier {
       .where('tenant_id', '=', tenantId)
       .where('key', '=', SETTING)
       .executeTakeFirst();
-    return row
-      ? parseJson(NotificationSettings, row.value, 'settings.notifications')
-      : DEFAULT_NOTIFICATION_SETTINGS;
+    if (!row) return DEFAULT_NOTIFICATION_SETTINGS;
+    // Types added since the user last saved take their default.
+    const saved = parseJson(SavedSettings, row.value, 'settings.notifications');
+    return { ...saved, types: { ...DEFAULT_NOTIFICATION_SETTINGS.types, ...saved.types } };
   }
 
   async setSettings(tenantId: string, settings: NotificationSettings): Promise<void> {

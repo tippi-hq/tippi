@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamSettings } from '@tippi/protocol';
 import { choiceValue } from '~/composables/useModelChoices';
 
 const LAST_USED = 'last';
@@ -7,6 +8,23 @@ const { agents, refresh } = useAgents();
 const { roleOf, load: loadRoles } = useRoles();
 const { options, refresh: loadModels } = useModelChoices();
 const { newChatAgent } = usePreferences();
+const tippi = useTippi();
+const toast = useToast();
+const team = ref<TeamSettings>();
+
+async function loadTeam() {
+  team.value = await tippi.team.settings();
+}
+
+async function setAskEachOther(askEachOther: boolean) {
+  team.value = { askEachOther };
+  try {
+    await tippi.team.setSettings(team.value);
+  } catch (error) {
+    toast.add({ title: 'Could not save that', description: errorMessage(error), color: 'error' });
+    await loadTeam();
+  }
+}
 
 const rows = computed(() =>
   agents.value.map((agent) => {
@@ -20,7 +38,7 @@ const newChatChoices = computed(() => [
   ...agents.value.filter((agent) => agent.status === 'active').map((agent) => ({ label: agent.name, value: agent.id })),
 ]);
 
-onMounted(() => Promise.all([refresh(), loadRoles(), loadModels()]));
+onMounted(() => Promise.all([refresh(), loadRoles(), loadModels(), loadTeam()]));
 </script>
 
 <template>
@@ -62,8 +80,16 @@ onMounted(() => Promise.all([refresh(), loadRoles(), loadModels()]));
       >
         <USwitch :model-value="true" aria-label="Start new agents in shadow mode" />
       </SettingsRow>
-      <SettingsRow label="Let agents ask each other for help" soon>
-        <USwitch :model-value="true" aria-label="Let agents ask each other for help" />
+      <SettingsRow
+        label="Let agents ask each other for help"
+        description="They can hand work to each other, and set up scheduled jobs for each other."
+      >
+        <USwitch
+          :model-value="team?.askEachOther"
+          :disabled="!team"
+          aria-label="Let agents ask each other for help"
+          @update:model-value="setAskEachOther"
+        />
       </SettingsRow>
     </SettingsSection>
   </SettingsPage>

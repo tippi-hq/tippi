@@ -74,3 +74,8 @@ export const AgentUsage = z.object({
   timeMs: z.number().int(),
 });
 export type AgentUsage = z.infer<typeof AgentUsage>;
+
+/** How agents work together. With `askEachOther` off they can't ask, assign or schedule for each other. */
+export const TeamSettings = z.object({ askEachOther: z.boolean() });
+export type TeamSettings = z.infer<typeof TeamSettings>;
+export const DEFAULT_TEAM_SETTINGS: TeamSettings = { askEachOther: true };

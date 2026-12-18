@@ -130,6 +130,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
+      jobs: { get: async () => undefined },
       approvals,
     };
     handlers = chatHandlers(deps);

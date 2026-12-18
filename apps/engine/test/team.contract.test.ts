@@ -121,6 +121,7 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
+      jobs: { get: async () => undefined },
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
     };
     handlers.set(CHAT_TASK, chatHandlers(deps));

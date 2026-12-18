@@ -16,6 +16,7 @@ import {
   DetectedSource,
   Health,
   type HireAgent,
+  InterpretedSchedule,
   JournalEntry,
   Memory,
   Message,
@@ -25,14 +26,17 @@ import {
   NotificationSettings,
   RoleSummary,
   SandboxStatus,
+  ScheduledJob,
   type SendMessage,
   Session,
   type SetComposioKey,
   Task,
   type TaskState,
+  TeamSettings,
   Toolkit,
   type UpdateAgent,
   type UpdateMemory,
+  type UpdateScheduledJob,
   Workspace,
   WorkspaceEntry,
 } from '@tippi/protocol';
@@ -194,6 +198,33 @@ export class TippiClient {
       this.#request(ConnectStarted, 'POST', '/v1/connectors/composio/connect', input),
     addMcpServer: (input: AddMcpServer) =>
       this.#request(Connector, 'POST', '/v1/connectors/mcp', input),
+  };
+
+  scheduledJobs = {
+    /** Finished jobs are left out unless `finished` is set; deleted ones always are. */
+    list: (filter: { agentId?: string; sessionId?: string; finished?: boolean } = {}) =>
+      this.#request(
+        z.array(ScheduledJob),
+        'GET',
+        `/v1/scheduled-jobs${query({ ...filter, finished: filter.finished?.toString() })}`,
+      ),
+    get: (id: string) => this.#request(ScheduledJob, 'GET', `/v1/scheduled-jobs/${id}`),
+    update: (id: string, change: UpdateScheduledJob) =>
+      this.#request(ScheduledJob, 'PATCH', `/v1/scheduled-jobs/${id}`, change),
+    /** Read "every Monday at 10am" with the job's agent, to show before saving. */
+    interpret: (id: string, when: string) =>
+      this.#request(InterpretedSchedule, 'POST', `/v1/scheduled-jobs/${id}/interpret`, { when }),
+    run: (id: string) => this.#request(NoContent, 'POST', `/v1/scheduled-jobs/${id}/run`),
+    pause: (id: string) => this.#request(NoContent, 'POST', `/v1/scheduled-jobs/${id}/pause`),
+    /** Resume a paused job, or undo a delete. */
+    resume: (id: string) => this.#request(NoContent, 'POST', `/v1/scheduled-jobs/${id}/resume`),
+    remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/scheduled-jobs/${id}`),
+  };
+
+  team = {
+    settings: () => this.#request(TeamSettings, 'GET', '/v1/team/settings'),
+    setSettings: (settings: TeamSettings) =>
+      this.#request(NoContent, 'PUT', '/v1/team/settings', settings),
   };
 
   notifications = {

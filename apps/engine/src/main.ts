@@ -1,7 +1,9 @@
 import { createServer as createNetServer } from 'node:net';
+import type { DesktopNotice, PowerLine } from '@tippi/protocol';
 import { loadConfig } from './config.js';
 import { Engine } from './engine.js';
 import { log } from './log.js';
+import { startPower } from './schedules/power.js';
 import { createServer } from './server/server.js';
 
 const PARENT_CHECK_MS = 2000;
@@ -39,13 +41,16 @@ async function main(): Promise<void> {
   const app = await createServer(engine, port);
   // Notifications go to the Mac app, which started the engine and reads its stdout. Subscribe
   // before start, so tasks resumed at boot notify too, and hold them until the ready line is out.
+  // Power lines (when to wake the Mac for a scheduled run) go the same way.
   let held: string[] | undefined = [];
+  const toShell = (value: DesktopNotice | PowerLine) => {
+    const line = `${JSON.stringify(value)}\n`;
+    if (held) held.push(line);
+    else process.stdout.write(line);
+  };
   if (config.parentPid) {
-    engine.notifier.start(engine.tenantId, (notice) => {
-      const line = `${JSON.stringify(notice)}\n`;
-      if (held) held.push(line);
-      else process.stdout.write(line);
-    });
+    engine.notifier.start(engine.tenantId, toShell);
+    startPower(engine, engine.tenantId, toShell);
   }
   await engine.start();
   await app.listen(port, config.host);

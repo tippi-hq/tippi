@@ -44,6 +44,8 @@ export interface NewMessage {
   content: string;
   attachments: Attachment[];
   status: Message['status'];
+  /** Cards and run headers; tool steps are added as the reply is written. */
+  parts?: MessagePart[];
 }
 
 type MessageWithTask = MessageRow & { task_state: string | null };
@@ -149,7 +151,7 @@ export class ChatStore {
       task_id: message.taskId,
       reply_to: message.replyTo,
       content: message.content,
-      parts: '[]',
+      parts: JSON.stringify(message.parts ?? []),
       attachments: JSON.stringify(message.attachments),
       status: message.status,
       created_at: now,

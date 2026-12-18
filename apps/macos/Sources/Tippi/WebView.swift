@@ -7,6 +7,7 @@ struct WebView: NSViewRepresentable {
     let url: URL
     let origin: URL
     let notifications: Notifications
+    let wakeHelper: WakeHelper
     /// Takes the window width the page needs at its current text size.
     let setMinWidth: (CGFloat) -> Void
 
@@ -22,6 +23,9 @@ struct WebView: NSViewRepresentable {
         )
         configuration.userContentController.addScriptMessageHandler(
             NotificationsBridge(notifications), contentWorld: .page, name: NotificationsBridge.name
+        )
+        configuration.userContentController.addScriptMessageHandler(
+            WakeHelperBridge(wakeHelper), contentWorld: .page, name: WakeHelperBridge.name
         )
         let view = WKWebView(frame: .zero, configuration: configuration)
         notifications.webView = view

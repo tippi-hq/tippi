@@ -1,0 +1,673 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Message, RunPart, ScheduleRule } from '@tippi/protocol';
+import { simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AgentStore } from '../src/agents/agent-store.js';
+import { loadRoles } from '../src/agents/roles.js';
+import { Approvals } from '../src/chat/approvals.js';
+import { ChatStore } from '../src/chat/chat-store.js';
+import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CodexInstall } from '../src/cli-agents/codex-install.js';
+import { ToolGrants } from '../src/cli-agents/tool-grants.js';
+import { transaction } from '../src/db/transaction.js';
+import { jobFromRow } from '../src/queue/job.js';
+import { FIRE_JOB, fireKey, JobStore } from '../src/schedules/job-store.js';
+import { powerNow } from '../src/schedules/power.js';
+import { atLocal, localDateTime } from '../src/schedules/rule.js';
+import { runHandlers } from '../src/schedules/run-task.js';
+import {
+  LATE_AFTER_MS,
+  RETRY_AFTER_MS,
+  RETRY_JOB,
+  Runs,
+  SCHEDULED_RUN,
+} from '../src/schedules/runs.js';
+import { Scheduler } from '../src/schedules/scheduler.js';
+import { scheduleTools } from '../src/schedules/tools.js';
+import type { TaskHandlers } from '../src/tasks/runner.js';
+import { setTeamSettings } from '../src/team/settings.js';
+import { toolCatalog } from '../src/tools/catalog.js';
+import { WorkspaceFiles } from '../src/workspaces/files.js';
+import { DATABASE_KINDS, freshDatabase } from './databases.js';
+import { createHarness, type Harness } from './harness.js';
+import { defaultModels, mockModels } from './test-models.js';
+
+const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
+const TENANT = 'tenant';
+const ZONE = 'Europe/London';
+const HOUR = 3_600_000;
+
+const usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 5, text: 5, reasoning: undefined },
+};
+const finish = (reason: 'stop' | 'tool-calls') => ({
+  type: 'finish' as const,
+  finishReason: { unified: reason, raw: undefined },
+  usage,
+});
+const text = (delta: string) =>
+  simulateReadableStream({
+    chunks: [
+      { type: 'text-start' as const, id: 't' },
+      { type: 'text-delta' as const, id: 't', delta },
+      { type: 'text-end' as const, id: 't' },
+      finish('stop'),
+    ],
+  });
+
+/** A clock tests move forward, so due runs and retries come at once. */
+function movableClock() {
+  let offset = 0;
+  return { now: () => Date.now() + offset, advance: (ms: number) => (offset += ms) };
+}
+
+type ModelPrompt = Parameters<MockLanguageModelV4['doStream']>[0]['prompt'];
+
+interface ModelState {
+  mode: 'ok' | 'broken' | 'hang';
+  schedule: unknown;
+  /** Runs before each model call, as a tool would have between calls. */
+  beforeCall?: () => Promise<void>;
+  /** What each model call was sent, when a test reads it. */
+  prompts?: ModelPrompt[];
+}
+
+/** Writes "Done." for a run; sets up the job in `schedule` when asked in chat; can fail or hang. */
+function jobModel(state: ModelState) {
+  return new MockLanguageModelV4({
+    doStream: async ({ prompt, abortSignal }) => {
+      await state.beforeCall?.();
+      state.prompts?.push(prompt);
+      if (state.mode === 'broken') throw new Error('Provider unavailable');
+      if (state.mode === 'hang') {
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              abortSignal?.addEventListener('abort', () => controller.error(abortSignal.reason));
+            },
+          }),
+        };
+      }
+      const all = JSON.stringify(prompt);
+      if (all.includes('Scheduled run of the job')) return { stream: text('Done.') };
+      if (prompt.some((message) => message.role === 'tool')) return { stream: text('Set up.') };
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'tool-call' as const,
+              toolCallId: 'call-1',
+              toolName: 'schedule_job',
+              input: JSON.stringify(state.schedule),
+            },
+            finish('tool-calls'),
+          ],
+        }),
+      };
+    },
+  });
+}
+
+describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
+  let harness: Harness;
+  let agents: AgentStore;
+  let chat: ChatStore;
+  let jobs: JobStore;
+  let scheduler: Scheduler;
+  let runs: Runs;
+  let service: ChatService;
+  let clock: ReturnType<typeof movableClock>;
+  const state: ModelState = { mode: 'ok', schedule: {} };
+
+  beforeEach(async () => {
+    state.mode = 'ok';
+    state.beforeCall = undefined;
+    state.prompts = undefined;
+    clock = movableClock();
+    const handlers = new Map<string, TaskHandlers>();
+    let fire: Runs['fire'] | undefined;
+    let retry: Runs['retry'] | undefined;
+    harness = await createHarness(
+      await freshDatabase(kind),
+      (taskKind) => handlers.get(taskKind),
+      {},
+      {
+        clock,
+        system: async (job, context) => {
+          if (job.kind === FIRE_JOB) await fire?.(job, context);
+          if (job.kind === RETRY_JOB) await retry?.(job, context);
+        },
+      },
+    );
+    const { db, events, queue, tasks, runner } = harness;
+    chat = new ChatStore(db, clock, events);
+    agents = new AgentStore(db, clock, chat, () => loadRoles(ROLES_DIR), defaultModels);
+    jobs = new JobStore({ db, clock, queue, events, zone: () => ZONE });
+    runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs });
+    scheduler = new Scheduler({ db, clock, agents, jobs, runs });
+    ({ fire, retry } = runs);
+    const model = jobModel(state);
+    const deps = {
+      db,
+      clock,
+      events,
+      tasks,
+      runner,
+      chat,
+      agents,
+      models: mockModels(() => model),
+      tools: toolCatalog(scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks })),
+      grants: new ToolGrants(() => 'http://127.0.0.1:1'),
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      home: tmpdir(),
+      files: new WorkspaceFiles(db, clock, tmpdir()),
+      approvals: new Approvals(db, clock, events, tasks),
+      jobs,
+    };
+    handlers.set(CHAT_TASK, chatHandlers(deps));
+    handlers.set(SCHEDULED_RUN, runHandlers({ ...deps, runs }));
+    service = new ChatService(deps);
+    harness.start();
+  });
+
+  afterEach(async () => {
+    await harness.stop();
+  });
+
+  const hire = async (access?: { tools: string[]; connectors: string[] }) =>
+    agents.hire(TENANT, { roleId: 'chief-of-staff', ...(access && { access }) });
+
+  /** A job as the user would have it set up in `sessionId`, due as `rule` says. */
+  const createJob = async (
+    agent: Awaited<ReturnType<typeof hire>>,
+    rule: ScheduleRule,
+    extra: {
+      ifMissed?: 'run' | 'skip';
+      scopeCap?: { tools: string[]; connectors: string[] };
+      timeZone?: string;
+    } = {},
+  ) =>
+    transaction(harness.db, (tx) =>
+      jobs.create(tx, {
+        tenantId: TENANT,
+        workspaceId: agent.agent.workspaceId,
+        agentId: agent.agent.id,
+        sessionId: agent.session.id,
+        createdBy: null,
+        sourceKey: null,
+        name: 'Weekly GitHub summary',
+        instruction: 'Summarise last week on GitHub.',
+        rule,
+        timeZone: extra.timeZone ?? null,
+        ifMissed: extra.ifMissed ?? 'run',
+        scopeCap: extra.scopeCap ?? null,
+      }),
+    );
+
+  const runPosts = async (sessionId: string) =>
+    (await chat.listMessages(TENANT, sessionId)).filter((message) =>
+      message.parts.some((part) => part.type === 'run'),
+    );
+  const runOf = (message: Message | undefined): RunPart | undefined =>
+    message?.parts.find((part): part is RunPart => part.type === 'run');
+  const runTasks = () =>
+    harness.db.kysely
+      .selectFrom('tasks')
+      .selectAll()
+      .where('kind', '=', SCHEDULED_RUN)
+      .orderBy('created_at')
+      .execute();
+  const fireJobs = (id: string) =>
+    harness.db.kysely
+      .selectFrom('jobs')
+      .selectAll()
+      .where('dedupe_key', '=', fireKey(id))
+      .execute();
+  /** Lease a job's queued run as another worker would, or give it back due now. */
+  const leaseFireJob = (id: string, owner: string | null) =>
+    harness.db.kysely
+      .updateTable('jobs')
+      .set({
+        lease_owner: owner,
+        lease_until: owner ? clock.now() + 100 * HOUR : null,
+        ...(owner === null && { run_at: clock.now() }),
+      })
+      .where('dedupe_key', '=', fireKey(id))
+      .execute();
+
+  /** What a tool sees when `agent` calls it from a chat task with `scope`. */
+  const toolContext = async (
+    agent: Awaited<ReturnType<typeof hire>>,
+    scope = { tools: ['web'], connectors: [] as string[] },
+  ) => {
+    const task = await transaction(harness.db, (tx) =>
+      harness.tasks.create(tx, {
+        tenantId: TENANT,
+        kind: 'test',
+        goal: 'test',
+        doneWhen: 'test',
+        trigger: { kind: 'user' },
+        owner: 'user',
+        scope,
+        budget: {},
+        agentId: agent.agent.id,
+        workspaceId: agent.agent.workspaceId,
+        sessionId: agent.session.id,
+      }),
+    );
+    return {
+      task,
+      context: {
+        tenantId: TENANT,
+        agentId: agent.agent.id,
+        taskId: task.id,
+        workspaceId: agent.agent.workspaceId,
+        sessionId: agent.session.id,
+        signal: new AbortController().signal,
+      },
+    };
+  };
+  const tool = (name: string) => {
+    const found = scheduleTools({
+      db: harness.db,
+      clock,
+      jobs,
+      scheduler,
+      chat,
+      agents,
+      tasks: harness.tasks,
+    }).find((each) => each.name === name);
+    if (!found) throw new Error(`no tool ${name}`);
+    return found;
+  };
+
+  it('sets up a job from chat, shows its card and queues its first run', async () => {
+    const max = await hire();
+    state.schedule = {
+      name: 'Weekly GitHub summary',
+      instruction: 'Summarise last week on GitHub.',
+      when: { kind: 'repeat', cron: '0 9 * * 1' },
+      timeZone: null,
+      ifMissed: 'run',
+      requestedByUser: true,
+    };
+    await service.send(TENANT, max.session.id, {
+      content: 'Every Monday at 9, summarise GitHub',
+      attachments: [],
+    });
+    await expect.poll(() => jobs.list(TENANT), { timeout: 5000 }).toHaveLength(1);
+    const [job] = await jobs.list(TENANT);
+    if (!job) throw new Error('no job');
+    expect(job).toMatchObject({ agentId: max.agent.id, createdBy: null, status: 'active' });
+    expect(job.nextRuns).toHaveLength(3);
+    // 09:00 on Mondays in London, a week apart.
+    expect(new Date(job.nextRuns[0] ?? 0).getUTCDay()).toBe(1);
+    expect((job.nextRuns[1] ?? 0) - (job.nextRuns[0] ?? 0)).toBe(7 * 24 * HOUR);
+    const messages = await chat.listMessages(TENANT, max.session.id);
+    expect(messages.flatMap((message) => message.parts)).toContainEqual({
+      type: 'job',
+      jobId: job.id,
+      view: 'card',
+    });
+    expect(await fireJobs(job.id)).toHaveLength(1);
+  });
+
+  it('runs a due job in its chat, then finishes a one-time job', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
+      .toBe('finished');
+    const [post] = await runPosts(max.session.id);
+    expect(post?.content).toBe('Done.');
+    expect(runOf(post)).toMatchObject({ late: false, skipped: null, attempt: 1, error: null });
+    expect(runOf(post)?.finishedAt).not.toBeNull();
+    expect((await jobs.view(TENANT, job.id))?.lastRun?.state).toBe('finished');
+    expect(await fireJobs(job.id)).toHaveLength(0);
+  });
+
+  it('shows a later reply the run as the turn it answered, then what the agent wrote', async () => {
+    const max = await hire();
+    // The job was set up from this message.
+    await transaction(harness.db, (tx) =>
+      chat.insertMessage(tx, {
+        tenantId: TENANT,
+        sessionId: max.session.id,
+        author: 'user',
+        agentId: null,
+        taskId: null,
+        replyTo: null,
+        content: 'Every Monday, summarise GitHub',
+        attachments: [],
+        status: 'complete',
+      }),
+    );
+    const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
+      .toBe('finished');
+    const prompts: ModelPrompt[] = [];
+    state.prompts = prompts;
+    const { reply } = await service.send(TENANT, max.session.id, {
+      content: 'Thanks. What did it find?',
+      attachments: [],
+    });
+    await expect
+      .poll(async () => (await chat.getMessage(TENANT, reply.id))?.status, { timeout: 5000 })
+      .toBe('complete');
+    const sent = (prompts[0] ?? []).map((message) => JSON.stringify(message));
+    const header = `[Scheduled run of \\"Weekly GitHub summary\\" (job ${job.id})`;
+    const at = sent.findIndex((message) => message.includes(header));
+    expect(at).toBeGreaterThan(-1);
+    expect(sent[at]).toContain('"role":"user"');
+    expect(sent[at + 1]).toContain('"role":"assistant"');
+    expect(sent[at + 1]).toContain('Done.');
+  });
+
+  it('makes up a missed run once, late, or skips it when told to', async () => {
+    const max = await hire();
+    const hourly: ScheduleRule = { kind: 'cron', cron: '0 * * * *' };
+    const late = await createJob(max, hourly);
+    const skipped = await createJob(max, hourly, { ifMissed: 'skip' });
+    // Asleep through five due times.
+    clock.advance(5 * HOUR + LATE_AFTER_MS);
+    await expect.poll(() => runPosts(max.session.id), { timeout: 5000 }).toHaveLength(2);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, late.id))?.lastRun?.state, { timeout: 5000 })
+      .toBe('finished');
+    const posts = await runPosts(max.session.id);
+    const byJob = (id: string) => posts.map(runOf).filter((run) => run?.jobId === id);
+    expect(byJob(late.id)).toEqual([expect.objectContaining({ late: true, skipped: null })]);
+    expect(byJob(skipped.id)).toEqual([expect.objectContaining({ skipped: 'missed' })]);
+    // Each runs next on the hour after now, not at the times it missed.
+    for (const id of [late.id, skipped.id]) {
+      const next = (await jobs.view(TENANT, id))?.nextRuns[0] ?? 0;
+      expect(next).toBeGreaterThan(clock.now());
+      expect(next - clock.now()).toBeLessThanOrEqual(HOUR);
+    }
+    expect(await runTasks()).toHaveLength(1);
+  });
+
+  it('skips a run while the previous one is still going', async () => {
+    const max = await hire();
+    state.mode = 'hang';
+    const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
+    clock.advance(HOUR);
+    await expect.poll(() => runPosts(max.session.id), { timeout: 5000 }).toHaveLength(1);
+    clock.advance(HOUR);
+    await expect.poll(() => runPosts(max.session.id), { timeout: 5000 }).toHaveLength(2);
+    expect(runOf((await runPosts(max.session.id))[1])?.skipped).toBe('overlap');
+    // The run still going is the job's latest, until it ends.
+    expect((await jobs.view(TENANT, job.id))?.lastRun?.state).toBe('running');
+    const [task] = await runTasks();
+    if (task) await harness.runner.kill(TENANT, task.id);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.lastRun?.state, { timeout: 5000 })
+      .toBe('stopped');
+    expect(runOf((await runPosts(max.session.id))[1])?.skipped).toBe('overlap');
+  });
+
+  it('tries a failed run three times, then reports it and keeps the job', async () => {
+    const max = await hire();
+    state.mode = 'broken';
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const published: unknown[] = [];
+    harness.events.subscribe(({ event }) => {
+      if (event.type === 'task' && event.task.state === 'failed') published.push(event.task.result);
+    });
+    const view = () => jobs.view(TENANT, job.id);
+    const due = (await view())?.nextRuns[0] ?? 0;
+    clock.advance(due - clock.now());
+    for (const tries of [1, 2]) {
+      await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(tries);
+      await expect
+        .poll(async () => (await view())?.lastRun?.state, { timeout: 5000 })
+        .toBe('retrying');
+      clock.advance(RETRY_AFTER_MS);
+    }
+    await expect.poll(async () => (await view())?.lastRun?.state, { timeout: 5000 }).toBe('failed');
+    expect((await runTasks()).map((task) => task.state)).toEqual(['failed', 'failed', 'failed']);
+    const posts = await runPosts(max.session.id);
+    expect(posts).toHaveLength(1);
+    expect(runOf(posts[0])).toMatchObject({ attempt: 3, retryAt: null });
+    expect(runOf(posts[0])?.error).toBeTruthy();
+    expect((await view())?.status).toBe('active');
+    // Only the last failure is published unmarked, so only it is reported.
+    expect(published).toEqual([
+      expect.objectContaining({ retrying: true }),
+      expect.objectContaining({ retrying: true }),
+      { error: expect.any(String) },
+    ]);
+  });
+
+  it('does not try again a run that already acted outside tippi', async () => {
+    const max = await hire();
+    state.mode = 'broken';
+    // The try sent something, then the model failed.
+    state.beforeCall = async () => {
+      const [task] = await runTasks();
+      if (!task) return;
+      await harness.db.kysely
+        .insertInto('side_effects')
+        .values({
+          id: `effect-${task.id}`,
+          tenant_id: TENANT,
+          task_id: task.id,
+          idempotency_key: `${task.id}:release:send`,
+          kind: 'email.send',
+          intent: '{}',
+          status: 'succeeded',
+          result: '{}',
+          created_at: clock.now(),
+          updated_at: clock.now(),
+        })
+        .onConflict((conflict) => conflict.doNothing())
+        .execute();
+    };
+    const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.lastRun?.state, { timeout: 5000 })
+      .toBe('failed');
+    expect((await jobs.view(TENANT, job.id))?.lastRun?.error).toContain('not tried again');
+    expect(await runTasks()).toHaveLength(1);
+  });
+
+  it('never gives a run more access than whoever set it up', async () => {
+    const max = await hire({ tools: ['web', 'files'], connectors: ['github'] });
+    await createJob(
+      max,
+      { kind: 'once', at: clock.now() + HOUR },
+      {
+        scopeCap: { tools: ['web'], connectors: [] },
+      },
+    );
+    clock.advance(HOUR);
+    await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
+    const [task] = await runTasks();
+    expect(JSON.parse(task?.scope ?? '{}')).toEqual({ tools: ['web'], connectors: [] });
+  });
+
+  it('keeps the queued run in step with pause, resume, delete and undo', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    await scheduler.pause(TENANT, job.id);
+    expect(await fireJobs(job.id)).toHaveLength(0);
+    expect((await jobs.view(TENANT, job.id))?.nextRuns).toEqual([]);
+    await scheduler.resume(TENANT, job.id);
+    expect(await fireJobs(job.id)).toHaveLength(1);
+    await scheduler.remove(TENANT, job.id);
+    expect(await fireJobs(job.id)).toHaveLength(0);
+    expect(await jobs.list(TENANT)).toEqual([]);
+    await scheduler.resume(TENANT, job.id);
+    expect((await jobs.view(TENANT, job.id))?.status).toBe('active');
+    expect(await fireJobs(job.id)).toHaveLength(1);
+    // Undo puts a paused job back paused.
+    await scheduler.pause(TENANT, job.id);
+    await scheduler.remove(TENANT, job.id);
+    await scheduler.resume(TENANT, job.id);
+    expect((await jobs.view(TENANT, job.id))?.status).toBe('paused');
+    expect(await fireJobs(job.id)).toHaveLength(0);
+  });
+
+  it('runs a job once for a "run now" call replayed after a crash', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const runNow = tool('run_job_now');
+    const { context } = await toolContext(max);
+    const input = runNow.input.parse({ jobId: job.id });
+    await runNow.run(input, context);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.lastRun?.state, { timeout: 5000 })
+      .toBe('finished');
+    await runNow.run(input, context);
+    expect(await runTasks()).toHaveLength(1);
+    // A new call, from a later turn, runs it again.
+    await runNow.run(input, (await toolContext(max)).context);
+    expect(await runTasks()).toHaveLength(2);
+  });
+
+  it('moves a job to 10:00 and runs it then, not at the old time', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const before = (await jobs.view(TENANT, job.id))?.nextRuns[0] ?? 0;
+    await scheduler.edit(TENANT, job.id, { rule: { kind: 'cron', cron: '0 10 * * 1' } }, 'user');
+    const [queued] = await fireJobs(job.id);
+    expect(Number(queued?.run_at)).toBe(before + HOUR);
+    await expect(
+      scheduler.edit(TENANT, job.id, { rule: { kind: 'cron', cron: '* * * * *' } }, 'user'),
+    ).rejects.toThrow('at most once every 10 minutes');
+  });
+
+  it('queues the moved run of a job changed while its old run was being picked up', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const before = (await jobs.get(TENANT, job.id))?.nextRunAt ?? 0;
+    await leaseFireJob(job.id, 'another-worker');
+    await scheduler.edit(TENANT, job.id, { rule: { kind: 'cron', cron: '0 10 * * 1' } }, 'user');
+    // The leased old run holds the queue slot; when it fires, it finds the job moved.
+    await leaseFireJob(job.id, null);
+    await expect
+      .poll(async () => (await fireJobs(job.id)).map((row) => Number(row.run_at)), {
+        timeout: 5000,
+      })
+      .toEqual([before + HOUR]);
+    expect(await runTasks()).toHaveLength(0);
+  });
+
+  it('keeps a run already due when the Mac moves zones', async () => {
+    const max = await hire();
+    const due = clock.now() + HOUR;
+    const job = await createJob(max, { kind: 'once', at: due });
+    // Asleep past the run; on waking, the zone check comes before the run is picked up.
+    await leaseFireJob(job.id, 'another-worker');
+    clock.advance(2 * HOUR);
+    await scheduler.rezone();
+    expect((await jobs.get(TENANT, job.id))?.nextRunAt).toBe(due);
+    await leaseFireJob(job.id, null);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
+      .toBe('finished');
+    expect(runOf((await runPosts(max.session.id))[0])).toMatchObject({ late: true, dueAt: due });
+  });
+
+  it('keeps a schedule going after its queued run fails for good', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const due = (await jobs.get(TENANT, job.id))?.nextRunAt ?? 0;
+    const [row] = await fireJobs(job.id);
+    if (!row) throw new Error('no queued run');
+    await runs.lost(jobFromRow(row));
+    const lost = await jobs.view(TENANT, job.id);
+    expect(lost?.status).toBe('active');
+    expect(lost?.lastRun).toMatchObject({ state: 'failed', dueAt: due });
+    expect(lost?.nextRuns[0]).toBe(due + 7 * 24 * HOUR);
+    expect((await fireJobs(job.id)).map((queued) => Number(queued.run_at))).toEqual([
+      due + 7 * 24 * HOUR,
+    ]);
+  });
+
+  it('reads a new time on the Mac clock when an agent unpins the zone', async () => {
+    const max = await hire();
+    const job = await createJob(
+      max,
+      { kind: 'cron', cron: '0 9 * * 1' },
+      {
+        timeZone: 'America/New_York',
+      },
+    );
+    const update = tool('update_job');
+    const { context } = await toolContext(max);
+    const at = localDateTime(clock.now() + 24 * HOUR, ZONE);
+    await update.run(
+      update.input.parse({
+        jobId: job.id,
+        timeZone: null,
+        when: { kind: 'once', at },
+        note: 'on my clock',
+      }),
+      context,
+    );
+    const updated = await jobs.get(TENANT, job.id);
+    expect(updated?.timeZone).toBeNull();
+    expect(updated?.rule).toEqual({ kind: 'once', at: atLocal(at, ZONE) });
+  });
+
+  it('caps a job at an agent’s access only when it changes what the job does', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const by = { agentId: max.agent.id, scope: { tools: ['web'], connectors: [] } };
+    await scheduler.edit(TENANT, job.id, { name: 'Monday GitHub summary' }, by);
+    expect((await jobs.get(TENANT, job.id))?.scopeCap).toBeNull();
+    await scheduler.edit(TENANT, job.id, { instruction: 'Summarise GitHub and Linear.' }, by);
+    expect((await jobs.get(TENANT, job.id))?.scopeCap).toEqual(by.scope);
+  });
+
+  it('keeps the Mac awake for a run at work, not one waiting on the user', async () => {
+    const max = await hire();
+    state.mode = 'hang';
+    await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    clock.advance(HOUR);
+    await expect.poll(async () => (await runTasks())[0]?.state, { timeout: 5000 }).toBe('running');
+    expect((await powerNow(harness.db, TENANT)).keepAwake).toBe(true);
+    // A question at 2 a.m. may wait until morning.
+    await harness.db.kysely
+      .updateTable('tasks')
+      .set({
+        state: 'waiting',
+        waiting_for: JSON.stringify({ kind: 'user', question: 'Which repository?' }),
+      })
+      .where('kind', '=', SCHEDULED_RUN)
+      .execute();
+    expect((await powerNow(harness.db, TENANT)).keepAwake).toBe(false);
+  });
+
+  it('lets an agent schedule for a teammate only while agents may ask each other', async () => {
+    const max = await hire();
+    const ada = await agents.hire(TENANT, { roleId: 'software-engineer' });
+    const schedule = tool('schedule_job');
+    const { context } = await toolContext(max);
+    const input = schedule.input.parse({
+      name: 'Fact-check the investor update',
+      instruction: 'Check the numbers.',
+      when: { kind: 'once', at: localDateTime(clock.now() + HOUR, ZONE) },
+      agentId: ada.agent.id,
+      requestedByUser: false,
+    });
+    await setTeamSettings(harness.db, clock, TENANT, { askEachOther: false });
+    await expect(schedule.run(input, context)).rejects.toThrow('turned off');
+    await setTeamSettings(harness.db, clock, TENANT, { askEachOther: true });
+    await schedule.run(input, context);
+    // The same call again, as after a crash, sets up nothing new.
+    await schedule.run(input, context);
+    const list = await jobs.list(TENANT);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ agentId: ada.agent.id, createdBy: max.agent.id });
+  });
+});

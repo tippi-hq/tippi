@@ -99,8 +99,13 @@ onScopeDispose(() => window.removeEventListener('focus', readPermission));
       <SettingsRow label="An agent has a suggestion" description="Things it noticed while watching your apps." soon>
         <USwitch :model-value="true" aria-label="An agent has a suggestion" />
       </SettingsRow>
-      <SettingsRow label="A scheduled run completes" soon>
-        <USwitch :model-value="false" aria-label="A scheduled run completes" />
+      <SettingsRow label="A scheduled run completes">
+        <USwitch
+          :model-value="settings?.types.scheduled"
+          :disabled="!settings"
+          aria-label="A scheduled run completes"
+          @update:model-value="setType('scheduled', $event)"
+        />
       </SettingsRow>
     </SettingsSection>
   </SettingsPage>

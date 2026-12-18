@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
+import { JobPart, JobsPart, RunPart } from './schedules.js';
 
 export const Session = z.object({
   id: Id,
@@ -22,7 +23,8 @@ export const ToolActivity = z.object({
 });
 export type ToolActivity = z.infer<typeof ToolActivity>;
 
-export const MessagePart = ToolActivity;
+/** What a message shows besides its text: tool steps, and scheduled jobs and their runs. */
+export const MessagePart = z.discriminatedUnion('type', [ToolActivity, JobPart, JobsPart, RunPart]);
 export type MessagePart = z.infer<typeof MessagePart>;
 
 export const Attachment = z.object({

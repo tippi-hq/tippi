@@ -24,6 +24,7 @@ export interface Database {
   memory_vectors: MemoryVectorRow;
   announcements: AnnouncementRow;
   connectors: ConnectorRow;
+  scheduled_jobs: ScheduledJobRow;
 }
 
 export interface ArtifactVersionRow {
@@ -282,6 +283,40 @@ export interface ConnectorRow {
   secret_id: string | null;
   /** JSON: the tools it declares, as the user granted them (CON-4). */
   permissions: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ScheduledJobRow {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  /** The agent that does the work. */
+  agent_id: string;
+  /** The chat it was set up in; every run posts there. */
+  session_id: string;
+  /** The agent that set it up, or null when the user asked for it. */
+  created_by: string | null;
+  source_key: string | null;
+  name: string;
+  instruction: string;
+  /** JSON: once at a moment, or a cron pattern. */
+  rule: string;
+  /** Pinned IANA zone, or null to follow the machine's zone. */
+  time_zone: string | null;
+  if_missed: string;
+  status: string;
+  /** JSON: the scope of the task that set it up; runs never get more. Null when the user set it. */
+  scope_cap: string | null;
+  next_run_at: number | null;
+  /** JSON: the latest run's message, due time and outcome. */
+  last_run: string | null;
+  /** The latest run's task, to tell whether a run is still going. */
+  run_task_id: string | null;
+  /** The status a deleted job had, which Undo restores. */
+  deleted_from: string | null;
+  /** The tool call that last ran it by hand, so a replayed call does not run it twice. */
+  run_now_key: string | null;
   created_at: number;
   updated_at: number;
 }

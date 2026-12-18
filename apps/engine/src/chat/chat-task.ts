@@ -1,7 +1,8 @@
 import type { Agent, Message, SendMessage } from '@tippi/protocol';
+import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
-import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
+import { type RunAgentDeps, type RunAgentOptions, runAgent } from '../agents/run-agent.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
@@ -19,8 +20,8 @@ import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
 import type { ChatStore } from './chat-store.js';
 import { priorCliSession } from './cli-sessions.js';
-import { conversation, instructionsFor, modelMessages } from './prompt.js';
-import { ChatInput, ReplyMessages } from './reply-messages.js';
+import { type ConversationDeps, conversation, instructionsFor, modelMessages } from './prompt.js';
+import { ChatInput, ReplyInput, ReplyMessages } from './reply-messages.js';
 
 export const CHAT_TASK = 'chat';
 
@@ -48,6 +49,7 @@ export interface ChatDeps extends RunAgentDeps {
   chat: ChatStore;
   agents: AgentStore;
   files: WorkspaceFiles;
+  jobs: ConversationDeps['jobs'];
 }
 
 /** Sending, stopping and retrying chat messages. Each user message is one task (CHAT-1). */
@@ -175,9 +177,35 @@ const advance = (note: string) => async (): Promise<StageOutcome> => ({ kind: 'a
 export function chatHandlers(deps: ChatDeps): StageHandlers {
   return {
     frame: advance('Read the message'),
-    work: (context) => writeReply(deps, context),
+    work: (context) => writeReply(deps, context, (agent) => replyPrompt(deps, context, agent)),
     check: advance('Reply written'),
     release: (context) => releaseReply(deps, context),
+  };
+}
+
+/** What the agent reads to answer a user message, and how a CLI agent carries on its session. */
+async function replyPrompt(
+  deps: ChatDeps,
+  context: StageContext,
+  agent: Agent,
+): Promise<ReplyPromptResult | undefined> {
+  const { task } = context;
+  const { messageId } = ChatInput.parse(task.input);
+  const message = await deps.chat.getMessage(task.tenantId, messageId);
+  if (!message) return undefined;
+  return {
+    message,
+    instructions: instructionsFor(agent, deps.clock.now()),
+    messages: await conversation(deps, task.tenantId, message),
+    cliResume: async () => {
+      const prior = await priorCliSession(deps, task, message);
+      return (
+        prior && {
+          session: prior.session,
+          messages: await modelMessages(deps, task.tenantId, message.sessionId, prior.since),
+        }
+      );
+    },
   };
 }
 
@@ -185,9 +213,9 @@ export function chatHandlers(deps: ChatDeps): StageHandlers {
  * Mark the reply complete, then collect teammates' answers (MA-1): the task waits while any is
  * still running, and they are posted as one follow-up. Approvals were settled in Work.
  */
-async function releaseReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
+export async function releaseReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
   const { task } = context;
-  const input = ChatInput.parse(task.input);
+  const input = ReplyInput.parse(task.input);
   const replyId = recordedStep(context.journal, 'work', REPLY_MESSAGE, z.string()) ?? input.replyId;
   const ending = recordedStep(context.journal, 'work', REPLY_ENDING, ReplyEnding) ?? 'answer';
   // Complete for now even if it failed: a failed reply offers Retry, which would discard the
@@ -239,34 +267,42 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
   return { kind: 'done', result, note: 'Reply posted' };
 }
 
-async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
+/** The turn the agent answers, what it reads, and, for a chat reply, how a CLI agent resumes. */
+export interface ReplyPromptResult {
+  message: Message;
+  instructions: string;
+  messages: ModelMessage[];
+  cliResume?: RunAgentOptions['cliResume'];
+}
+
+/** The agent's prompt for one reply, or undefined if its source is gone. */
+export type ReplyPrompt = (agent: Agent) => Promise<ReplyPromptResult | undefined>;
+
+/** Run the agent and write what it says into the task's reply, streaming as it goes. */
+export async function writeReply(
+  deps: ChatDeps,
+  context: StageContext,
+  prompt: ReplyPrompt,
+): Promise<StageOutcome> {
   const { task } = context;
-  const { messageId, replyId } = ChatInput.parse(task.input);
+  const { replyId } = ReplyInput.parse(task.input);
   const agent = task.agentId ? await deps.agents.get(task.tenantId, task.agentId) : undefined;
-  const message = await deps.chat.getMessage(task.tenantId, messageId);
-  if (!agent || !message) return { kind: 'fail', reason: 'The agent or message no longer exists' };
+  if (!agent) return { kind: 'fail', reason: 'The agent or message no longer exists' };
   // A turn that asked for several approvals carries on once all are decided, not before.
   const undecided = (await deps.approvals.ofTask(task.tenantId, task.id)).find(
     (approval) => approval.status === 'pending',
   );
   if (undecided) throw new ApprovalWait(undecided.id);
+  const built = await prompt(agent);
+  if (!built) return { kind: 'fail', reason: 'The agent or message no longer exists' };
+  const { message, ...options } = built;
 
   const replies = await ReplyMessages.open(deps, context, message, replyId);
   let content: string | undefined;
   let ending: ReplyEnding = 'answer';
   try {
     const text = await runAgent(deps, context, agent, {
-      instructions: instructionsFor(agent, deps.clock.now()),
-      messages: await conversation(deps, task.tenantId, message),
-      cliResume: async () => {
-        const prior = await priorCliSession(deps, task, message);
-        return (
-          prior && {
-            session: prior.session,
-            messages: await modelMessages(deps, task.tenantId, message.sessionId, prior.since),
-          }
-        );
-      },
+      ...options,
       onDelta: (delta) => replies.delta(delta),
       onTurn: (number, turnText) => replies.turn(number, turnText),
       onActivity: (activity) => replies.activity(activity),

@@ -84,7 +84,8 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
     abortOnError: false,
   });
   const detach = attachEventsSocket(fastify.server, engine, port);
-  fastify.addHook('onClose', async () => detach());
+  // Before the server closes, not after: closing waits for open sockets, so they go first.
+  fastify.addHook('preClose', async () => detach());
   app.enableShutdownHooks();
   return app;
 }

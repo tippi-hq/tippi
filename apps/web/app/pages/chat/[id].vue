@@ -18,6 +18,7 @@ const { open: openTab } = useChatTabs();
 const { markSeen } = useChatStatus();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
+const scheduledJobs = useScheduledJobs();
 
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
@@ -68,6 +69,7 @@ async function load() {
     tippi.sessions.messages(sessionId.value),
     tippi.approvals.list(sessionId.value),
   ]);
+  await scheduledJobs.loadFor(messages.value, true);
   if (!session.value) await refreshSessions();
   if (session.value && agent.value?.id !== session.value.agentId) {
     agent.value = await tippi.agents.get(session.value.agentId);
@@ -100,6 +102,7 @@ function onEvent(event: ServerEvent) {
   }
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
     upsert(event.message);
+    scheduledJobs.loadFor([event.message]);
     if (event.message.author === 'agent' && event.message.attachments.length) openPane('artifacts');
     return;
   }
@@ -111,7 +114,7 @@ function onEvent(event: ServerEvent) {
     target.content += event.delta;
     return;
   }
-  const index = target.parts.findIndex((part) => part.callId === event.activity.callId);
+  const index = target.parts.findIndex((part) => part.type === 'tool' && part.callId === event.activity.callId);
   if (index === -1) target.parts.push(event.activity);
   else target.parts[index] = event.activity;
 }
@@ -164,6 +167,7 @@ async function scrollToFocus() {
 }
 
 useEngineEvents(onEvent);
+useEngineEvents(scheduledJobs.onEvent);
 // Events missed while disconnected are read again, never assumed.
 watch(connected, (isConnected) => isConnected && load());
 watch(

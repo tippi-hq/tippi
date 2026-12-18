@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The wake helper, registered by tippi with SMAppService.daemon. launchd starts it on demand. -->
+  <key>Label</key>
+  <string>dev.tippi.wake</string>
+  <key>BundleProgram</key>
+  <string>Contents/MacOS/TippiWake</string>
+  <key>MachServices</key>
+  <dict>
+    <key>dev.tippi.wake</key>
+    <true/>
+  </dict>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>dev.tippi.mac</string>
+  </array>
+</dict>
+</plist>

@@ -114,6 +114,7 @@ const deps = {
   codex: new CodexInstall(join(dir, 'codex')),
   home: dir,
   files: new WorkspaceFiles(db, systemClock, dir),
+  jobs: { get: async () => undefined },
   approvals,
 };
 handlers = chatHandlers(deps);

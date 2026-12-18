@@ -15,8 +15,10 @@ export interface ReplyMessagesDeps {
 
 const parkedKey = (index: number) => `parked:${index}`;
 
+/** Every task that writes a reply names the message it fills: a chat reply or a scheduled run. */
+export const ReplyInput = z.object({ replyId: z.string() });
 /** A chat task's input: the message it answers, and the reply it writes. */
-export const ChatInput = z.object({ messageId: z.string(), replyId: z.string() });
+export const ChatInput = ReplyInput.extend({ messageId: z.string() });
 
 /** The messages a chat task's reply is written in: its first, then one more after each approval. */
 export function replyMessageIds(journal: readonly JournalEntry[], replyId: string): string[] {
@@ -176,14 +178,18 @@ export class ReplyMessages {
     status?: 'complete';
   }): Promise<void> {
     const { tenantId } = this.context.task;
-    await transaction(this.deps.db, (tx) =>
-      this.deps.chat.updateMessage(tx, tenantId, this.#id, {
+    await transaction(this.deps.db, async (tx) => {
+      // Parts the reply did not make, such as a scheduled run's header line, stay.
+      const kept = (await this.deps.chat.getMessage(tenantId, this.#id, tx))?.parts.filter(
+        (part) => part.type !== 'tool',
+      );
+      await this.deps.chat.updateMessage(tx, tenantId, this.#id, {
         content: change.content ?? this.#text(),
-        parts: [...this.#activities.values()],
+        parts: [...(kept ?? []), ...this.#activities.values()],
         ...(change.attachments && { attachments: change.attachments }),
         ...(change.status && { status: change.status }),
-      }),
-    );
+      });
+    });
   }
 
   /** End this stretch. The calls still running are the ones waiting: their cards show them. */

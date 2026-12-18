@@ -121,6 +121,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
+      jobs: { get: async () => undefined },
     };
     handlers = chatHandlers(deps);
     service = new ChatService(deps);

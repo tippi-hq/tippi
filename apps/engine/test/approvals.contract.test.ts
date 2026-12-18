@@ -210,6 +210,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals,
+      jobs: { get: async () => undefined },
     };
     handlers = chatHandlers(deps);
     service = new ChatService(deps);
@@ -716,6 +717,27 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         title,
         body: (await lastReply(session)).content,
         sound: false,
+      });
+    });
+
+    it('turns on a type added since the user last saved their choices', async () => {
+      const savedBefore = {
+        desktop: true,
+        sound: true,
+        types: { approval: true, error: false, finished: true },
+      };
+      await harness.db.kysely
+        .insertInto('settings')
+        .values({
+          tenant_id: TENANT,
+          key: 'notifications',
+          value: JSON.stringify(savedBefore),
+          updated_at: 1,
+        })
+        .execute();
+      expect(await notifier.settings(TENANT)).toEqual({
+        ...savedBefore,
+        types: { ...savedBefore.types, scheduled: true },
       });
     });
 

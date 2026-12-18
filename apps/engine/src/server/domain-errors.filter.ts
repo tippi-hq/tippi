@@ -10,6 +10,8 @@ import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
 import { SandboxError } from '../sandbox/provider.js';
+import { ScheduleError } from '../schedules/rule.js';
+import { ScheduledJobError } from '../schedules/scheduler.js';
 import { WorkspaceFileMissingError, WorkspacePathError } from '../workspaces/files.js';
 
 /** Maps domain errors to HTTP statuses, so domain code never imports Nest. */
@@ -43,5 +45,9 @@ function statusFor(error: unknown): number | undefined {
     return error.status === 401 || error.status === 403 ? 400 : 502;
   }
   if (error instanceof McpUnreachableError) return 502;
+  if (error instanceof ScheduleError) return 400;
+  if (error instanceof ScheduledJobError) {
+    return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
+  }
   return undefined;
 }

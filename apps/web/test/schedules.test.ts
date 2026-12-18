@@ -1,0 +1,143 @@
+import type { RunPart, ScheduledJob } from '@tippi/protocol';
+import { describe, expect, it } from 'vitest';
+import {
+  type Calendar,
+  describeSchedule,
+  formatDuration,
+  formatNextRuns,
+  jobStatus,
+  runStatus,
+} from '../app/composables/schedules.js';
+
+// Thursday 17 Dec 2026, 10:00 in London.
+const now = Date.UTC(2026, 11, 17, 10, 0);
+const british: Calendar = { now, locale: 'en-GB', timeZone: 'Europe/London' };
+const american: Calendar = { now, locale: 'en-US', timeZone: 'Europe/London' };
+const cron = (pattern: string) => ({ kind: 'cron' as const, cron: pattern });
+
+describe('a schedule in words', () => {
+  it('names the days and the time the way the locale writes times', () => {
+    expect(describeSchedule(cron('0 9 * * 1'), null, british)).toBe('Every Monday at 9:00');
+    expect(describeSchedule(cron('0 9 * * 1'), null, american)).toBe('Every Monday at 9:00 AM');
+    expect(describeSchedule(cron('0 9 * * 1'), null, british, 'short')).toBe('Mondays 9:00');
+    expect(describeSchedule(cron('30 8 * * 1-5'), null, british)).toBe('Every weekday at 8:30');
+    expect(describeSchedule(cron('30 8 * * 1-5'), null, british, 'short')).toBe('Weekdays 8:30');
+    expect(describeSchedule(cron('0 2 * * *'), null, british, 'short')).toBe('Daily 2:00');
+    expect(describeSchedule(cron('0 9 * * 1,4'), null, british)).toBe(
+      'Every Monday and Thursday at 9:00',
+    );
+    expect(describeSchedule(cron('0 10 1 * *'), null, british, 'short')).toBe('1st of month 10:00');
+    expect(describeSchedule(cron('*/30 * * * *'), null, british)).toBe('Every 30 minutes');
+  });
+
+  it('names a pinned zone, and shows a pattern it cannot put in words as it is', () => {
+    expect(describeSchedule(cron('0 15 * * 1-5'), 'America/New_York', american)).toBe(
+      'Every weekday at 3:00 PM New York time',
+    );
+    expect(describeSchedule(cron('0 9 L * *'), null, british)).toBe('Custom schedule (0 9 L * *)');
+  });
+
+  it('says tomorrow for a one-time job due then', () => {
+    const at = Date.UTC(2026, 11, 18, 9, 0);
+    expect(describeSchedule({ kind: 'once', at }, null, british)).toBe(
+      'Tomorrow, Fri 18 Dec at 9:00',
+    );
+    expect(describeSchedule({ kind: 'once', at }, null, british, 'short')).toBe('Tomorrow 9:00');
+  });
+
+  it('lists the next runs with the first in full', () => {
+    const runs = [Date.UTC(2026, 11, 21, 9), Date.UTC(2026, 11, 28, 9), Date.UTC(2027, 0, 4, 9)];
+    expect(formatNextRuns(runs, british)).toBe('Mon 21 Dec, then 28 Dec, 4 Jan');
+    expect(formatNextRuns([], british)).toBe('None');
+    const yearly = [Date.UTC(2026, 11, 17, 12), Date.UTC(2027, 11, 17, 12)];
+    expect(formatNextRuns(yearly, british)).toBe('Thu 17 Dec, then 17 Dec 2027');
+  });
+
+  it('rounds a run time to what a person reads', () => {
+    expect(formatDuration(42_000)).toBe('42s');
+    expect(formatDuration(4 * 60_000)).toBe('4 min');
+    expect(formatDuration(65 * 60_000)).toBe('1 h 5 min');
+  });
+});
+
+const job = (change: Partial<ScheduledJob>): ScheduledJob => ({
+  id: 'job',
+  workspaceId: 'workspace',
+  agentId: 'agent',
+  sessionId: 'session',
+  createdBy: null,
+  name: 'Weekly GitHub summary',
+  instruction: 'Summarise',
+  rule: cron('0 9 * * 1'),
+  timeZone: null,
+  ifMissed: 'run',
+  status: 'active',
+  nextRuns: [],
+  lastRun: null,
+  connectors: [],
+  createdAt: now,
+  updatedAt: now,
+  ...change,
+});
+const lastRun = (state: NonNullable<ScheduledJob['lastRun']>['state'], late = false) => ({
+  messageId: 'message',
+  state,
+  late,
+  dueAt: now,
+  startedAt: now,
+  error: null,
+});
+
+describe('a job status', () => {
+  it('puts what the user did before how the last run went', () => {
+    expect(jobStatus(job({ status: 'paused', lastRun: lastRun('failed') }))).toBe('paused');
+    expect(jobStatus(job({ lastRun: lastRun('failed') }))).toBe('failed');
+    expect(jobStatus(job({ lastRun: lastRun('finished', true) }))).toBe('late');
+    expect(jobStatus(job({ lastRun: lastRun('skipped', true) }))).toBe('active');
+  });
+});
+
+describe('a run status', () => {
+  const part: RunPart = {
+    type: 'run',
+    jobId: 'job',
+    name: 'Weekly GitHub summary',
+    manual: false,
+    dueAt: now,
+    startedAt: now,
+    finishedAt: null,
+    late: false,
+    skipped: null,
+    attempt: 1,
+    attempts: 3,
+    retryAt: null,
+    error: null,
+    nextRunAt: null,
+  };
+
+  it('counts tries while retrying and after giving up', () => {
+    const retrying = { ...part, retryAt: now + 60_000, error: 'GitHub did not answer.' };
+    expect(runStatus(retrying, { status: 'failed' }, undefined, british).label).toBe('Try 2 of 3');
+    const failed = { ...part, attempt: 3, error: 'GitHub sign-in expired', finishedAt: now };
+    expect(runStatus(failed, { status: 'failed' }, undefined, british).label).toBe(
+      'Failed after 3 tries',
+    );
+  });
+
+  it('says how long a run took, or when a late one ran', () => {
+    const done = { ...part, finishedAt: now + 42_000 };
+    expect(runStatus(done, { status: 'complete' }, undefined, british).label).toBe(
+      'Finished in 42s',
+    );
+    const late = { ...done, late: true, startedAt: Date.UTC(2026, 11, 17, 7, 48) };
+    expect(runStatus(late, { status: 'complete' }, undefined, british).label).toBe(
+      'Ran late at 7:48',
+    );
+  });
+
+  it('shows a run waiting on an approval as waiting on you', () => {
+    expect(runStatus(part, { status: 'streaming' }, lastRun('waiting'), british).word).toBe(
+      'waiting',
+    );
+  });
+});

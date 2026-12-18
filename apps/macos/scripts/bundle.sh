@@ -38,6 +38,10 @@ BIN=$(swift build -c release --package-path "$MAC" --show-bin-path)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$RESOURCES/engine"
 cp "$BIN/Tippi" "$APP/Contents/MacOS/Tippi"
+# The wake helper ships in every build, but the app only registers it when signed by a team.
+cp "$BIN/TippiWake" "$APP/Contents/MacOS/TippiWake"
+mkdir -p "$APP/Contents/Library/LaunchDaemons"
+cp "$MAC/Resources/dev.tippi.wake.plist" "$APP/Contents/Library/LaunchDaemons/"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" "$MAC/Resources/Info.plist" \
   > "$APP/Contents/Info.plist"
 
@@ -75,6 +79,8 @@ find "$RESOURCES" -type f \( -name '*.dylib' -o -name '*.node' -o -perm +111 \) 
   case $(file -b "$file") in Mach-O*) sign "$file" ;; esac
 done
 sign --entitlements "$MAC/Node.entitlements" "$RESOURCES/engine/node"
+# The app holds the helper to this identifier, and the helper holds the app to its own.
+sign --identifier dev.tippi.wake "$APP/Contents/MacOS/TippiWake"
 ENTITLEMENTS="$MAC/tippi.entitlements"
 if [ -n "${TIPPI_PROVISION_PROFILE:-}" ]; then
   # A profile only means something on an app signed by the team it was issued to.

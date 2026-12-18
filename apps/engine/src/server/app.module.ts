@@ -12,6 +12,7 @@ import { MemoryController } from './memory.controller.js';
 import { ModelsController } from './models.controller.js';
 import { NotificationsController } from './notifications.controller.js';
 import { SandboxController } from './sandbox.controller.js';
+import { ScheduledJobsController } from './scheduled-jobs.controller.js';
 import { TasksController } from './tasks.controller.js';
 
 @Module({})
@@ -32,6 +33,7 @@ export function appModule(engine: Engine): DynamicModule {
       MemoryController,
       ConnectorsController,
       NotificationsController,
+      ScheduledJobsController,
     ],
     providers: [
       { provide: ENGINE, useValue: engine },

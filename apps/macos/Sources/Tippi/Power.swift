@@ -1,0 +1,157 @@
+import AppKit
+import IOKit.pwr_mgt
+import OSLog
+import ServiceManagement
+import TippiWakeShared
+import WebKit
+
+/// The wake helper, from the app's side. Only builds signed by a team can use it: ad hoc builds
+/// run jobs when the Mac next wakes.
+@MainActor
+final class WakeHelper {
+    enum Status: String {
+        case unavailable, off, needsApproval, on
+    }
+
+    private let service = SMAppService.daemon(plistName: WakeService.plistName)
+    private let team = WakeService.teamIdentifier()
+    /// The wake last asked for, sent again once the user turns the helper on.
+    private var wakeAt: Date?
+    private let logger = Logger(subsystem: "dev.tippi.mac", category: "power")
+
+    var status: Status {
+        guard team != nil else { return .unavailable }
+        switch service.status {
+        case .enabled: return .on
+        case .requiresApproval: return .needsApproval
+        default: return .off
+        }
+    }
+
+    /// Asked for from a job card. The user may still have to approve it in Login Items.
+    func register() throws -> Status {
+        do {
+            try service.register()
+        } catch {
+            guard service.status == .requiresApproval else { throw error }
+        }
+        send()
+        return status
+    }
+
+    func openSettings() { SMAppService.openSystemSettingsLoginItems() }
+
+    func wake(at date: Date?) {
+        wakeAt = date
+        send()
+    }
+
+    /// Hands the helper the latest wake time; it replaces any earlier one.
+    func send() {
+        guard status == .on, let team else { return }
+        // Invalidated from XPC's reply queue; NSXPCConnection is thread-safe but not marked Sendable.
+        nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: WakeService.name, options: .privileged)
+        connection.remoteObjectInterface = NSXPCInterface(with: WakeScheduling.self)
+        connection.setCodeSigningRequirement(WakeService.requirement(identifier: WakeService.name, team: team))
+        connection.resume()
+        let logger = logger
+        let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+            logger.error("wake helper unreachable: \(error.localizedDescription, privacy: .public)")
+            connection.invalidate()
+        } as? WakeScheduling
+        proxy?.schedule(wakeAt: wakeAt) { failure in
+            if let failure { logger.error("wake not scheduled: \(failure, privacy: .public)") }
+            connection.invalidate()
+        }
+    }
+}
+
+/// Applies the engine's power lines: keep the Mac awake while a scheduled run is going, and wake
+/// it for the next one.
+@MainActor
+final class Power {
+    let helper = WakeHelper()
+    private var running: IOPMAssertionID?
+    private var wakeAt: Date?
+    private let logger = Logger(subsystem: "dev.tippi.mac", category: "power")
+    /// How long to stay up after a wake tippi asked for, until the run holds the Mac itself.
+    private static let wakeGrace: Duration = .seconds(180)
+
+    init() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.woke() }
+        }
+    }
+
+    func handle(line: Data) {
+        guard let line = try? JSONDecoder().decode(PowerLine.self, from: line) else {
+            logger.error("the engine wrote a power line that does not parse")
+            return
+        }
+        wakeAt = line.wakeAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+        helper.wake(at: wakeAt.flatMap { $0 > .now ? $0 : nil })
+        if line.keepAwake {
+            running = running ?? Self.preventSleep("tippi is running a scheduled job")
+        } else if let id = running {
+            IOPMAssertionRelease(id)
+            running = nil
+        }
+    }
+
+    /// A wake for a job leaves the Mac in a short dark wake. Without this, it could sleep again
+    /// before the job is due a minute later.
+    private func woke() {
+        guard let wakeAt, abs(wakeAt.timeIntervalSinceNow) < 300,
+              let id = Self.preventSleep("tippi woke the Mac for a scheduled job") else { return }
+        Task {
+            try? await Task.sleep(for: Self.wakeGrace)
+            IOPMAssertionRelease(id)
+        }
+    }
+
+    private static func preventSleep(_ reason: String) -> IOPMAssertionID? {
+        var id = IOPMAssertionID(0)
+        let result = IOPMAssertionCreateWithName(
+            kIOPMAssertPreventUserIdleSystemSleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason as CFString,
+            &id
+        )
+        return result == kIOReturnSuccess ? id : nil
+    }
+}
+
+/// A power line from the engine (PowerLine in packages/protocol).
+private struct PowerLine: Decodable {
+    let wakeAt: Double?
+    let keepAwake: Bool
+}
+
+/// Lets a job card ask whether tippi may wake the Mac, turn the helper on, or open Login Items.
+/// Replies with the helper's status.
+@MainActor
+final class WakeHelperBridge: NSObject, WKScriptMessageHandlerWithReply {
+    static let name = "wakeHelper"
+    private let helper: WakeHelper
+
+    init(_ helper: WakeHelper) { self.helper = helper }
+
+    func userContentController(
+        _ controller: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) async -> (Any?, String?) {
+        do {
+            switch message.body as? String {
+            case "register": return (try helper.register().rawValue, nil)
+            case "openSettings": helper.openSettings()
+            // Approval in Login Items happens outside tippi; a wake time waiting for it goes now.
+            default: helper.send()
+            }
+            return (helper.status.rawValue, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+}

@@ -25,8 +25,17 @@ import { isFinal, type StoredTask, type TaskStore, toTaskDto } from './task-stor
 
 export type StageHandlers = Record<Stage, (context: StageContext) => Promise<StageOutcome>>;
 
+export type TaskHandlers = StageHandlers & {
+  /**
+   * Runs in the transaction that ends a task: done, failed, expired or discarded. A kind with it
+   * has no one watching, so a job that dies fails its task rather than asking the owner. Returns
+   * the task if it changed it, so that is what is published.
+   */
+  ended?(tx: Tx, task: StoredTask): Promise<StoredTask | undefined>;
+};
+
 /** Finds the handlers for a task kind (chat, request…). */
-export type HandlerRegistry = (kind: string) => StageHandlers | undefined;
+export type HandlerRegistry = (kind: string) => TaskHandlers | undefined;
 
 /** Whether a wait is already over, checked under the task lock before parking the task. */
 export type WaitCheck = (tx: Tx, task: StoredTask, reason: WaitReason) => Promise<boolean>;
@@ -154,6 +163,17 @@ export class TaskRunner {
       if (!task || isFinal(task)) return;
       const name = error instanceof Error ? error.name : 'error';
       await this.#journal(tx, task, task.stage, 'task.error', { error: name });
+      const ended = this.deps.handlers(task.kind)?.ended;
+      if (ended) {
+        const failed = await this.deps.tasks.update(tx, task, {
+          state: 'failed',
+          result: { error: `Stopped after an error (${name}).` },
+        });
+        const settled = (await ended(tx, failed)) ?? failed;
+        await this.#wakeParent(tx, settled);
+        this.#publish(tx, settled);
+        return;
+      }
       const updated = await this.deps.tasks.update(tx, task, {
         state: 'waiting',
         waitingFor: {
@@ -278,6 +298,7 @@ export class TaskRunner {
         usage: totalUsage,
         bounces: next.bounces,
       });
+      updated = (await this.deps.handlers(updated.kind)?.ended?.(tx, updated)) ?? updated;
       await this.#wakeParent(tx, updated);
     }
     this.#publish(tx, updated);
@@ -297,7 +318,8 @@ export class TaskRunner {
     if (!task || isFinal(task)) return [];
     await tx.db.deleteFrom('jobs').where('dedupe_key', '=', `task:${taskId}`).execute();
     await this.#journal(tx, task, task.stage, `task.${state}`, {});
-    const updated = await this.deps.tasks.update(tx, task, { state, waitingFor: null });
+    const finished = await this.deps.tasks.update(tx, task, { state, waitingFor: null });
+    const updated = (await this.deps.handlers(finished.kind)?.ended?.(tx, finished)) ?? finished;
     const ended = [taskId];
     for (const child of await this.deps.tasks.children(tenantId, taskId, tx)) {
       if (!isFinal(child)) ended.push(...(await this.#finish(tx, tenantId, child.id, 'discarded')));

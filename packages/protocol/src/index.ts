@@ -7,5 +7,6 @@ export * from './ids.js';
 export * from './memory.js';
 export * from './models.js';
 export * from './notifications.js';
+export * from './schedules.js';
 export * from './task.js';
 export * from './workspace.js';

@@ -17,6 +17,8 @@ export type Step = { kind: 'notify'; draft: Draft } | { kind: 'withdraw'; id: st
 
 /** A chat task's input names its reply; its result, the message the reply ended in. */
 const Reply = z.object({ replyId: z.string() });
+/** A scheduled run's try that will be repeated says nothing: the next try may succeed. */
+const Retrying = z.object({ retrying: z.literal(true) });
 const Failure = z.object({ error: z.string() });
 /** A chat reply that asks the user something ends its task, marked as a question. */
 const Question = z.object({ question: z.literal(true) });
@@ -65,10 +67,13 @@ function taskSteps(task: Task): Step[] {
   const steps: Step[] = [{ kind: 'withdraw', id: question }];
   if (task.parentId !== null) return steps;
   const id = `task:${task.id}`;
+  const scheduled = task.trigger.kind === 'schedule';
   if (task.state === 'done') {
-    const type = Question.safeParse(task.result).success ? 'approval' : 'finished';
+    const question = Question.safeParse(task.result).success;
+    const type = question ? 'approval' : scheduled ? 'scheduled' : 'finished';
     steps.push({ kind: 'notify', draft: { ...base, id, type, body: undefined } });
   } else if (task.state === 'failed' || task.state === 'expired') {
+    if (Retrying.safeParse(task.result).success) return steps;
     const body =
       task.state === 'expired'
         ? 'Ran out of time.'

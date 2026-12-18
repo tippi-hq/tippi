@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Approval, Message, Session, ToolActivity } from './chat.js';
 import { Id } from './ids.js';
+import { ScheduledJob } from './schedules.js';
 import { Task } from './task.js';
 import { SandboxState } from './workspace.js';
 
@@ -29,6 +30,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
     data: z.string(),
   }),
   z.object({ type: z.literal('approval'), approval: Approval }),
+  z.object({ type: z.literal('scheduled-job'), job: ScheduledJob }),
   z.object({ type: z.literal('sandbox.state'), workspaceId: Id, state: SandboxState }),
   /** The sandbox browser's page after an action, for the live browser view (WS-4). */
   z.object({

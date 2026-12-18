@@ -18,8 +18,8 @@ final class EngineProcess {
     /// Where the engine reaches the sandbox host. Nil if it could not start: the engine then runs
     /// without sandboxes.
     var sandbox: SandboxEndpoint?
-    /// Each line the engine writes after its ready line: a notification to post or withdraw.
-    var onNotice: ((Data) -> Void)?
+    /// Each line the engine writes after its ready line: a notice or a power line.
+    var onLine: ((Data) -> Void)?
 
     private var process: Process?
     private var quickFailures = 0
@@ -80,7 +80,8 @@ final class EngineProcess {
         self.process = process
     }
 
-    /// The engine prints one JSON line on stdout when it is listening, then one per notice. Lines
+    /// The engine prints one JSON line on stdout when it is listening, then one per notice or change
+    /// in power. Lines
     /// are handled in order, and each launch's first line is its own ready line.
     private func readLines(from pipe: Pipe, of process: Process) {
         let buffer = LineBuffer()
@@ -103,7 +104,7 @@ final class EngineProcess {
                     // A ready line from an engine that has since exited points nowhere.
                     if self.process === process { self.ready(line: line) }
                 } else {
-                    self.onNotice?(line)
+                    self.onLine?(line)
                 }
             }
         }

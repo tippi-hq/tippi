@@ -74,6 +74,34 @@ describe('stepsFor', () => {
     }
   });
 
+  it('says a scheduled run finished, and reports its failure once no try follows', () => {
+    const run = (change: Partial<Task>, attempt: number) =>
+      task({
+        kind: 'scheduled-run',
+        trigger: { kind: 'schedule', ref: '01JZ0000000000000000000007' },
+        input: {
+          replyId: REPLY,
+          scheduledJobId: '01JZ0000000000000000000007',
+          attempt,
+          attempts: 3,
+        },
+        ...change,
+      });
+    expect(notified(stepsFor({ type: 'task', task: run({ state: 'done' }, 1) }))).toEqual([
+      expect.objectContaining({ type: 'scheduled', focusId: REPLY }),
+    ]);
+    const retrying = {
+      state: 'failed' as const,
+      result: { error: 'GitHub sign-in expired', retrying: true },
+    };
+    expect(notified(stepsFor({ type: 'task', task: run(retrying, 2) }))).toEqual([]);
+    // Not tried again, though tries were left: the job was paused, or the try acted outside.
+    const failed = { state: 'failed' as const, result: { error: 'GitHub sign-in expired' } };
+    expect(notified(stepsFor({ type: 'task', task: run(failed, 1) }))).toEqual([
+      expect.objectContaining({ type: 'error', body: 'GitHub sign-in expired' }),
+    ]);
+  });
+
   it('says a top-level task finished, with its reply as the body', () => {
     expect(notified(stepsFor({ type: 'task', task: task({ state: 'done' }) }))).toEqual([
       {

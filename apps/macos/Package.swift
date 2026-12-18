@@ -16,8 +16,21 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Tippi",
-            dependencies: ["TippiSandbox"],
+            dependencies: ["TippiSandbox", "TippiWakeShared"],
             path: "Sources/Tippi",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        // The privileged launch daemon that wakes the Mac for scheduled jobs, and the XPC
+        // interface it shares with the app.
+        .executableTarget(
+            name: "TippiWake",
+            dependencies: ["TippiWakeShared"],
+            path: "Sources/TippiWake",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "TippiWakeShared",
+            path: "Sources/TippiWakeShared",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // Kept apart from the UI so it builds and tests without AppKit.

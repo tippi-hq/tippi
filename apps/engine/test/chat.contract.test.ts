@@ -1,21 +1,26 @@
+import { chmod, copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message, ServerEvent } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CLI_RESUMED, cliReply } from '../src/chat/cli-reply.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
+import { readJournal } from '../src/tasks/journal.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
+import { createStageContext } from '../src/tasks/stage-context.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -26,6 +31,7 @@ const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
 const BROKEN = 'broken-model';
 const REMOVED_SOURCE = newId();
+const CLAUDE_CODE = { sourceId: newId(), modelId: 'haiku' };
 
 /** A model whose provider is down. */
 const brokenModel = new MockLanguageModelV4({
@@ -77,8 +83,12 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   let service: ChatService;
   let mock: ReturnType<typeof chatModel>;
   let events: ServerEvent[];
+  let grants: ToolGrants;
+  let codex: CodexInstall;
 
   beforeEach(async () => {
+    grants = new ToolGrants(() => 'http://127.0.0.1:1');
+    codex = new CodexInstall(join(tmpdir(), 'tippi-codex'));
     mock = chatModel();
     let handlers: StageHandlers | undefined;
     harness = await createHarness(await freshDatabase(kind), (taskKind) =>
@@ -103,10 +113,11 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       models: mockModels(
         (choice) => (choice.modelId === BROKEN ? brokenModel : mock.model),
         [REMOVED_SOURCE],
+        [CLAUDE_CODE.sourceId],
       ),
       tools: toolCatalog([]),
-      grants: new ToolGrants(() => 'http://127.0.0.1:1'),
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      grants,
+      codex,
       home: tmpdir(),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
@@ -234,5 +245,186 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
     expect(await agents.usage(TENANT, agent.id)).toMatchObject({ tasks: 1, inputTokens: 1000 });
+  });
+
+  describe('with Claude Code', () => {
+    let originalPath: string | undefined;
+    let sessions: string;
+
+    beforeEach(async () => {
+      const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
+      await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
+      await chmod(join(bin, 'claude'), 0o755);
+      sessions = await mkdtemp(join(tmpdir(), 'tippi-claude-sessions-'));
+      originalPath = process.env.PATH;
+      process.env.PATH = [bin, originalPath].join(delimiter);
+      process.env.FAKE_CLAUDE_DIR = sessions;
+    });
+
+    afterEach(() => {
+      process.env.PATH = originalPath;
+      delete process.env.FAKE_CLAUDE_DIR;
+    });
+
+    /** Each prompt Claude Code got: its session, whether it resumed it, and the text. */
+    const calls = async () =>
+      (await readFile(join(sessions, 'calls.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) =>
+          z
+            .object({ session: z.string(), resumed: z.boolean(), text: z.string() })
+            .parse(JSON.parse(line)),
+        );
+
+    const converse = async (...contents: string[]) => {
+      const { agent, session } = await agents.hire(TENANT, {
+        roleId: 'content-writer',
+        models: [CLAUDE_CODE],
+      });
+      const replies: Message[] = [];
+      for (const content of contents) {
+        const sent = await service.send(TENANT, session.id, { content, attachments: [] });
+        replies.push(await reply(sent.reply.id, 'complete'));
+      }
+      return { agent, session, replies };
+    };
+
+    /** Send `content`, and return the prompt Claude Code got for it once the reply is `status`. */
+    const sendAndCall = async (
+      sessionId: string,
+      content: string,
+      status: Message['status'] = 'complete',
+    ) => {
+      const sent = await service.send(TENANT, sessionId, { content, attachments: [] });
+      await reply(sent.reply.id, status);
+      return (await calls()).at(-1);
+    };
+
+    it('carries on in its own session, sent only what is new', async () => {
+      await converse('Create the launch ticket', 'Now assign it to me');
+      const [first, second] = await calls();
+      expect(first).toMatchObject({
+        resumed: false,
+        text: expect.stringContaining('Create the launch ticket'),
+      });
+      expect(second).toMatchObject({ session: first?.session, resumed: true });
+      expect(second?.text).toContain('Now assign it to me');
+      expect(second?.text).not.toContain('Create the launch ticket');
+    });
+
+    it('starts over with the whole conversation when it no longer has the session', async () => {
+      const { session } = await converse('Create the launch ticket');
+      const [first] = await calls();
+      await rm(join(sessions, first?.session ?? ''));
+      const sent = await service.send(TENANT, session.id, {
+        content: 'Now assign it to me',
+        attachments: [],
+      });
+      expect((await reply(sent.reply.id, 'complete')).content).toContain('Hello from Claude');
+      const [, failed, fresh] = await calls();
+      expect(failed).toMatchObject({ session: first?.session, resumed: true });
+      expect(fresh?.resumed).toBe(false);
+      expect(fresh?.text).toContain('Create the launch ticket');
+      expect(fresh?.text).toContain('Now assign it to me');
+    });
+
+    it('answers a retried message in a new session, not one that saw the first answer', async () => {
+      const { replies } = await converse('Create the launch ticket', 'Now assign it to me');
+      const retried = replies[1];
+      if (!retried) throw new Error('no reply');
+      await service.retry(TENANT, retried.id);
+      await expect.poll(async () => (await calls()).length).toBe(3);
+      const [first, , again] = await calls();
+      expect(again?.resumed).toBe(false);
+      expect(again?.session).not.toBe(first?.session);
+      expect(again?.text).toContain('Create the launch ticket');
+    });
+
+    it('starts over after a reply that carried on in the session and then failed', async () => {
+      const { session } = await converse('Create the launch ticket');
+      const failed = await sendAndCall(session.id, 'Fail halfway', 'failed');
+      expect(failed?.resumed).toBe(true);
+      const next = await sendAndCall(session.id, 'Now assign it to me');
+      expect(next?.resumed).toBe(false);
+      expect(next?.text).toContain('Create the launch ticket');
+    });
+
+    it('starts over while another reply in the chat is still being written', async () => {
+      const { session } = await converse('Create the launch ticket');
+      const slow = await service.send(TENANT, session.id, {
+        content: 'Take a while',
+        attachments: [],
+      });
+      await expect.poll(async () => (await calls()).length).toBe(2);
+      const next = await sendAndCall(session.id, 'Now assign it to me');
+      await reply(slow.reply.id, 'complete');
+      expect(next?.resumed).toBe(false);
+      expect(next?.text).toContain('Create the launch ticket');
+    });
+
+    it('starts over when the agent moved to another model', async () => {
+      const { agent, session } = await converse('Create the launch ticket');
+      await agents.update(TENANT, agent.id, { models: [{ ...CLAUDE_CODE, modelId: 'sonnet' }] });
+      const next = await sendAndCall(session.id, 'Now assign it to me');
+      expect(next?.resumed).toBe(false);
+      expect(next?.text).toContain('Create the launch ticket');
+    });
+
+    it('starts over when the last reply came from an API key', async () => {
+      const { agent, session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+      const first = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+      await reply(first.reply.id, 'complete');
+      await agents.update(TENANT, agent.id, { models: [CLAUDE_CODE] });
+      const next = await sendAndCall(session.id, 'Now assign it to me');
+      expect(next?.resumed).toBe(false);
+      expect(next?.text).toContain('Hello from the agent.');
+    });
+
+    it('starts over after a crash once the run before it carried on in the session', async () => {
+      const { replies } = await converse('Create the launch ticket');
+      const [first] = await calls();
+      const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
+      if (!task || !first) throw new Error('no reply');
+      const contextOf = async () =>
+        createStageContext(
+          { db: harness.db, clock: systemClock, tasks: harness.tasks },
+          task,
+          'work',
+          2,
+          await readJournal(harness.db, TENANT, task.id),
+          new AbortController().signal,
+          { add: () => {} },
+        );
+      // The run before the crash journaled the resume, so the session may hold its catch-up.
+      await (await contextOf()).step(CLI_RESUMED, z.string(), async () => first.session);
+      await cliReply({
+        context: await contextOf(),
+        grants,
+        codex,
+        home: tmpdir(),
+        kind: 'claude-code',
+        modelId: CLAUDE_CODE.modelId,
+        instructions: 'Be brief.',
+        messages: [{ role: 'user', content: 'Now assign it to me' }],
+        resume: async () => ({
+          session: {
+            kind: 'claude-code',
+            modelId: CLAUDE_CODE.modelId,
+            id: first.session,
+            instructionsDigest: '',
+          },
+          messages: [{ role: 'user', content: 'Now assign it to me' }],
+        }),
+        tools: [],
+        onDelta: () => {},
+        onActivity: () => {},
+        release: async () => {
+          throw new Error('No tools in this test');
+        },
+        onUsage: async () => {},
+      });
+      expect((await calls()).at(-1)?.resumed).toBe(false);
+    });
   });
 });

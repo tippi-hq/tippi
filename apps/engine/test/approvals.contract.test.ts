@@ -316,6 +316,70 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     expect((await lastReply(session)).content).toBe('Created TP-301.');
   });
 
+  /** Send `content` in the chat, and return the conversation the model then saw. */
+  const followUp = async (session: Session, content: string): Promise<Prompt> => {
+    let seen: Prompt = [];
+    model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        seen = prompt.filter((message) => message.role !== 'system');
+        return answer('On it.');
+      },
+    });
+    const next = await service.send(TENANT, session.id, { content, attachments: [] });
+    await settled(next.reply, 'done');
+    return seen;
+  };
+
+  it('remembers in a later message what its tools returned in earlier ones', async () => {
+    model = ticketModel();
+    const { session, reply } = await ask('Create a ticket in the tippi project');
+    for (const tool of ['find_team', 'create_ticket']) {
+      await expect
+        .poll(() => pending(session).then((next) => next.action.tool), { timeout: 5000 })
+        .toBe(tool);
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    }
+    await settled(reply, 'done');
+
+    const seen = await followUp(session, 'Now assign it to me');
+    // The earlier reply comes from its journal, written in three messages but shown once.
+    expect(seen.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+      'tool',
+      'assistant',
+      'user',
+    ]);
+    expect(lastToolOutput(seen.slice(0, 5))).toContain('TP-301');
+    expect(seen.at(-2)).toMatchObject({ content: [{ type: 'text', text: 'Created TP-301.' }] });
+  });
+
+  it("leaves a retried reply's first attempt out of later messages", async () => {
+    const { session, reply } = await ask();
+    await settled(reply, 'waiting');
+    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    await settled(reply, 'done');
+    const retried = await service.retry(TENANT, (await lastReply(session)).id);
+    await settled(retried, 'waiting');
+    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    await settled(retried, 'done');
+
+    const seen = await followUp(session, 'Thanks');
+    expect(seen.filter((message) => message.role === 'tool')).toHaveLength(1);
+  });
+
+  it('remembers a reply that ended in a question after its tool calls', async () => {
+    model = restlessModel();
+    const { session, reply } = await ask();
+    await settled(reply, 'done');
+    const seen = await followUp(session, 'Continue');
+    expect(seen.at(-3)?.role).toBe('tool');
+    expect(seen.at(-2)?.role).toBe('assistant');
+    expect(JSON.stringify(seen.at(-2))).toContain('Continue, or change the request?');
+  });
+
   it('carries on once every approval a turn asked for is decided', async () => {
     model = new MockLanguageModelV4({
       doStream: async ({ prompt }) => {

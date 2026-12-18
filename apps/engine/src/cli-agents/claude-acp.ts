@@ -3,6 +3,7 @@
  * Each prompt runs `claude -p` with Claude Code's built-in tools turned off: the only tools it
  * gets are the engine's, lent over MCP, so every action goes through the engine's checks.
  * It never reads or touches the user's Claude credentials; `claude` uses its own sign-in.
+ * Sessions are Claude Code's own, so a chat can resume where its last reply left off.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -25,6 +26,8 @@ const model = process.env.TIPPI_CLAUDE_MODEL ?? '';
 interface Session {
   cwd: string;
   mcpServers: McpServer[];
+  /** Whether Claude Code has saved this session yet: later prompts resume it. */
+  saved: boolean;
   running: AbortController | undefined;
 }
 const sessions = new Map<string, Session>();
@@ -82,8 +85,9 @@ function mcpConfig(servers: McpServer[]): string {
   return JSON.stringify({ mcpServers: Object.fromEntries(entries) });
 }
 
-function claudeArgs(session: Session): string[] {
+function claudeArgs(sessionId: string, session: Session): string[] {
   const args = [
+    ...(session.saved ? ['--resume', sessionId] : ['--session-id', sessionId]),
     '-p',
     '--input-format',
     'stream-json',
@@ -91,7 +95,6 @@ function claudeArgs(session: Session): string[] {
     'stream-json',
     '--verbose',
     '--include-partial-messages',
-    '--no-session-persistence',
     '--tools',
     '',
     '--strict-mcp-config',
@@ -109,6 +112,7 @@ const app = agent({ name: 'tippi-claude-code' })
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: {
       loadSession: false,
+      sessionCapabilities: { resume: {} },
       promptCapabilities: { image: true, audio: false, embeddedContext: false },
       mcpCapabilities: { http: true, sse: false },
     },
@@ -116,8 +120,23 @@ const app = agent({ name: 'tippi-claude-code' })
   }))
   .onRequest('session/new', ({ params }) => {
     const sessionId = randomUUID();
-    sessions.set(sessionId, { cwd: params.cwd, mcpServers: params.mcpServers, running: undefined });
+    sessions.set(sessionId, {
+      cwd: params.cwd,
+      mcpServers: params.mcpServers,
+      saved: false,
+      running: undefined,
+    });
     return { sessionId };
+  })
+  // Claude Code finds the session itself: an unknown one fails the prompt, not the resume.
+  .onRequest('session/resume', ({ params }) => {
+    sessions.set(params.sessionId, {
+      cwd: params.cwd,
+      mcpServers: params.mcpServers ?? [],
+      saved: true,
+      running: undefined,
+    });
+    return {};
   })
   .onNotification('session/cancel', ({ params }) => {
     sessions.get(params.sessionId)?.running?.abort();
@@ -130,7 +149,7 @@ const app = agent({ name: 'tippi-claude-code' })
     const update = (sessionUpdate: SessionUpdate) =>
       client.notify('session/update', { sessionId: params.sessionId, update: sessionUpdate });
 
-    const child = spawn(claudePath, claudeArgs(session), {
+    const child = spawn(claudePath, claudeArgs(params.sessionId, session), {
       cwd: session.cwd,
       stdio: ['pipe', 'pipe', 'inherit'],
       signal: running.signal,
@@ -178,6 +197,7 @@ const app = agent({ name: 'tippi-claude-code' })
       }
     }
     session.running = undefined;
+    session.saved = true;
     if (running.signal.aborted) return { stopReason: 'cancelled' };
     if (failure) throw RequestError.internalError(undefined, failure);
     return { stopReason: 'end_turn', _meta: { usage } };

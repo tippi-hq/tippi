@@ -18,12 +18,11 @@ import { requestOutcomes } from '../team/requests.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
 import type { ChatStore } from './chat-store.js';
-import { conversation, instructionsFor } from './prompt.js';
-import { ReplyMessages } from './reply-messages.js';
+import { priorCliSession } from './cli-sessions.js';
+import { conversation, instructionsFor, modelMessages } from './prompt.js';
+import { ChatInput, ReplyMessages } from './reply-messages.js';
 
 export const CHAT_TASK = 'chat';
-
-const ChatInput = z.object({ messageId: z.string(), replyId: z.string() });
 
 /** How the reply ended: an answer, a question for the user, or a failure it explains. */
 const ReplyEnding = z.enum(['answer', 'question', 'failure']);
@@ -259,6 +258,15 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
     const text = await runAgent(deps, context, agent, {
       instructions: instructionsFor(agent, deps.clock.now()),
       messages: await conversation(deps, task.tenantId, message),
+      cliResume: async () => {
+        const prior = await priorCliSession(deps, task, message);
+        return (
+          prior && {
+            session: prior.session,
+            messages: await modelMessages(deps, task.tenantId, message.sessionId, prior.since),
+          }
+        );
+      },
       onDelta: (delta) => replies.delta(delta),
       onTurn: (number, turnText) => replies.turn(number, turnText),
       onActivity: (activity) => replies.activity(activity),

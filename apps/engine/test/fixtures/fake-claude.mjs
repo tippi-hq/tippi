@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Stands in for the `claude` CLI: reads a stream-json prompt, then prints stream-json lines like `claude -p`.
-import { readFileSync } from 'node:fs';
+// With FAKE_CLAUDE_DIR set, it keeps sessions there and logs each call to calls.jsonl.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const { content } = JSON.parse(readFileSync(0, 'utf8')).message;
 const text = content.filter((block) => block.type === 'text').map((block) => block.text);
@@ -11,12 +13,38 @@ if (!args.includes('--tools') || args[args.indexOf('--tools') + 1] !== '') {
   print({ type: 'result', is_error: true, result: 'built-in tools were not turned off' });
   process.exit(1);
 }
+const dir = process.env.FAKE_CLAUDE_DIR;
+if (dir) {
+  const resumed = args.includes('--resume');
+  const session = args[args.indexOf(resumed ? '--resume' : '--session-id') + 1];
+  appendFileSync(
+    join(dir, 'calls.jsonl'),
+    `${JSON.stringify({ session, resumed, text: text.join('') })}\n`,
+  );
+  if (resumed && !existsSync(join(dir, session))) {
+    print({
+      type: 'result',
+      is_error: true,
+      result: `No conversation found with session ID: ${session}`,
+    });
+    process.exit(1);
+  }
+  writeFileSync(join(dir, session), '');
+}
 print({ type: 'system', subtype: 'init' });
 for (const text of ['Hello', ' from Claude']) {
   print({
     type: 'stream_event',
     event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
   });
+}
+const asked = (request) =>
+  text.join('').endsWith(`${request}\n\nReply to the user’s last message.`);
+// A prompt asking to take a while answers late; one asking to fail breaks off once started.
+if (asked('Take a while')) await new Promise((resolve) => setTimeout(resolve, 1500));
+if (asked('Fail halfway')) {
+  print({ type: 'result', is_error: true, result: 'Connection lost' });
+  process.exit(1);
 }
 print({
   type: 'assistant',

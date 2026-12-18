@@ -200,7 +200,7 @@ export function createStageContext(
   };
 }
 
-const StepEntry = z.object({ key: z.string(), result: z.unknown() });
+export const StepEntry = z.object({ key: z.string(), result: z.unknown() });
 
 async function recordResult(
   deps: StageContextDeps,

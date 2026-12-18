@@ -1,11 +1,16 @@
 import type { Agent, Attachment, Message } from '@tippi/protocol';
 import type { ImagePart, ModelMessage, TextPart } from 'ai';
+import type { Db } from '../db/database.js';
+import { parseJson } from '../db/json.js';
+import { readJournal } from '../tasks/journal.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import type { ChatStore } from './chat-store.js';
+import { ChatInput, replyMessageIds } from './reply-messages.js';
 
-/** What building the conversation reads: the session's messages and its files. */
+/** What building the conversation reads: the session's messages, its files, and task journals. */
 export interface ConversationDeps {
-  chat: Pick<ChatStore, 'history' | 'getSession'>;
+  db: Db;
+  chat: Pick<ChatStore, 'history' | 'getSession' | 'getMessage'>;
   files: Pick<WorkspaceFiles, 'read'>;
 }
 
@@ -68,26 +73,99 @@ export async function conversation(
   message: Message,
 ): Promise<ModelMessage[]> {
   const history = await deps.chat.history(tenantId, message.sessionId, message.id);
-  const session = await deps.chat.getSession(tenantId, message.sessionId);
-  const messages: ModelMessage[] = [];
-  for (const earlier of [...history, message]) {
-    // Providers expect the user to speak first, so an opening greeting is left out.
-    if (!earlier.content || (earlier.author === 'agent' && messages.length === 0)) continue;
-    if (earlier.author === 'agent') {
-      messages.push({ role: 'assistant', content: earlier.content });
+  // Providers expect the user to speak first, so an opening greeting is left out.
+  const firstFromUser = history.findIndex((each) => each.author === 'user');
+  const earlier = firstFromUser === -1 ? [] : history.slice(firstFromUser);
+  return modelMessages(deps, tenantId, message.sessionId, [...earlier, message]);
+}
+
+/**
+ * Chat messages as the model reads them. A reply the agent loop wrote is rebuilt from its task's
+ * journal, with its tool calls and results, so the agent can use what its tools returned in
+ * earlier messages; the reply's own messages are in that. Anything else is its text.
+ */
+export async function modelMessages(
+  deps: ConversationDeps,
+  tenantId: string,
+  sessionId: string,
+  messages: Message[],
+): Promise<ModelMessage[]> {
+  const session = await deps.chat.getSession(tenantId, sessionId);
+  const result: ModelMessage[] = [];
+  /** Per task met so far, its reply as the journal has it. */
+  const replies = new Map<string, JournaledReply | undefined>();
+  for (const each of messages) {
+    if (each.author === 'agent' && each.taskId) {
+      let reply = replies.get(each.taskId);
+      if (!replies.has(each.taskId)) {
+        reply = await journaledReply(deps, tenantId, each.taskId, messages);
+        replies.set(each.taskId, reply);
+        if (reply) {
+          result.push(...reply.turns);
+          // A reply that ended without the model's answer, such as a question or an error,
+          // ends with what its last message says.
+          const ending = messages.filter((other) => reply?.messageIds.has(other.id)).at(-1);
+          if (reply.turns.at(-1)?.role === 'tool' && ending?.content) {
+            result.push({ role: 'assistant', content: ending.content });
+          }
+        }
+      }
+      if (reply?.messageIds.has(each.id)) continue;
+    }
+    if (!each.content) continue;
+    if (each.author === 'agent') {
+      result.push({ role: 'assistant', content: each.content });
       continue;
     }
     const files = session
       ? await Promise.all(
-          earlier.attachments.map((file) => attachmentParts(deps, session.workspaceId, file)),
+          each.attachments.map((file) => attachmentParts(deps, session.workspaceId, file)),
         )
       : [];
-    messages.push({
-      role: 'user',
-      content: [{ type: 'text', text: earlier.content }, ...files.flat()],
-    });
+    result.push({ role: 'user', content: [{ type: 'text', text: each.content }, ...files.flat()] });
   }
-  return messages;
+  return result;
+}
+
+/** A reply's turns, tool calls and results included, and the messages it was written in. */
+interface JournaledReply {
+  turns: ModelMessage[];
+  messageIds: Set<string>;
+}
+
+/**
+ * The reply a chat task wrote, from its journal. Undefined when the agent loop didn't write it,
+ * or its journal can't be read: its messages' text stands in. A retry gives one of the reply's
+ * messages to a new task, which replaces everything this one wrote, so its messages are left out.
+ */
+async function journaledReply(
+  deps: ConversationDeps,
+  tenantId: string,
+  taskId: string,
+  messages: Message[],
+): Promise<JournaledReply | undefined> {
+  const task = await deps.db.kysely
+    .selectFrom('tasks')
+    .select('input')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', taskId)
+    .executeTakeFirst();
+  if (!task) return undefined;
+  const { replyId } = parseJson(ChatInput, task.input, 'tasks.input');
+  const journal = await readJournal(deps.db, tenantId, taskId);
+  const messageIds = new Set(replyMessageIds(journal, replyId));
+  for (const id of messageIds) {
+    const part =
+      messages.find((each) => each.id === id) ?? (await deps.chat.getMessage(tenantId, id));
+    if (part?.taskId !== taskId) {
+      const superseded = messages.filter((each) => each.taskId === taskId).map((each) => each.id);
+      return { turns: [], messageIds: new Set(superseded) };
+    }
+  }
+  // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
+  const { journaledTurns } = await import('../agents/agent-loop.js');
+  const turns = journaledTurns(journal);
+  return turns && { turns, messageIds };
 }
 
 /** For models that read text only: each image is left out, and its name stays. */

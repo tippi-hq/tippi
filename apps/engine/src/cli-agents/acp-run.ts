@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import type {
+  AgentCapabilities,
+  ClientContext,
   ContentBlock,
   McpServer,
   RequestPermissionRequest,
@@ -19,6 +21,8 @@ export interface AcpRunOptions {
   cwd: string;
   /** Images are sent only to agents that take them. */
   prompt: ContentBlock[];
+  /** The CLI's own session to carry on, when the agent can resume one, and what to send it. */
+  resume?: { sessionId: string; prompt: ContentBlock[] };
   mcpServers: McpServer[];
   /** Finds or downloads the Codex CLI when `kind` is codex. */
   codex: CodexInstall;
@@ -32,6 +36,8 @@ export interface AcpRunResult {
   stopReason: string;
   /** Reported by agents that know it (our Claude Code adapter); zero otherwise. */
   usage: { inputTokens: number; outputTokens: number };
+  /** The CLI's session, which a later prompt can resume. */
+  sessionId: string;
 }
 
 const UsageMeta = z.object({
@@ -82,10 +88,24 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
   );
   let text = '';
+  let sessionId: string | undefined;
   const activities = new Map<string, ToolActivity>();
-  const app = client({ name: 'tippi' }).onRequest('session/request_permission', ({ params }) => ({
-    outcome: permissionFor(params),
-  }));
+  const app = client({ name: 'tippi' })
+    .onRequest('session/request_permission', ({ params }) => ({ outcome: permissionFor(params) }))
+    // Handled as it arrives, so every update is in before the prompt's response.
+    .onNotification('session/update', ({ params }) => {
+      if (params.sessionId !== sessionId) return;
+      const delta = textOf(params.update);
+      if (delta) {
+        text += delta;
+        options.onText(delta);
+      }
+      const activity = activityOf(params.update, activities);
+      if (activity) {
+        activities.set(activity.callId, activity);
+        options.onActivity(activity);
+      }
+    });
   try {
     return await Promise.race([
       exited,
@@ -98,36 +118,22 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
           },
           clientInfo: { name: 'tippi', version: '1' },
         });
-        const session = await agent
-          .buildSession({ cwd: options.cwd, mcpServers: launch.mcpServers })
-          .start();
+        const session = await openSession(agent, agentCapabilities, options, launch.mcpServers);
+        sessionId = session.id;
         const cancel = () => {
-          void agent.notify('session/cancel', { sessionId: session.sessionId });
+          void agent.notify('session/cancel', { sessionId: session.id });
           setTimeout(() => child.kill('SIGTERM'), CANCEL_GRACE_MS).unref();
         };
         options.signal.addEventListener('abort', cancel, { once: true });
         try {
           const takesImages = agentCapabilities?.promptCapabilities?.image === true;
-          const prompt = options.prompt.filter((block) => takesImages || block.type !== 'image');
-          void session.prompt(prompt).catch(() => undefined);
-          for (;;) {
-            const message = await session.nextUpdate();
-            if (message.kind === 'stop') {
-              const meta = UsageMeta.safeParse(message.response._meta);
-              const usage = meta.success ? meta.data.usage : { inputTokens: 0, outputTokens: 0 };
-              return { text, stopReason: message.stopReason, usage };
-            }
-            const delta = textOf(message.update);
-            if (delta) {
-              text += delta;
-              options.onText(delta);
-            }
-            const activity = activityOf(message.update, activities);
-            if (activity) {
-              activities.set(activity.callId, activity);
-              options.onActivity(activity);
-            }
-          }
+          const prompt = (
+            session.resumed && options.resume ? options.resume.prompt : options.prompt
+          ).filter((block) => takesImages || block.type !== 'image');
+          const response = await agent.request('session/prompt', { sessionId: session.id, prompt });
+          const meta = UsageMeta.safeParse(response._meta);
+          const usage = meta.success ? meta.data.usage : { inputTokens: 0, outputTokens: 0 };
+          return { text, stopReason: response.stopReason, usage, sessionId: session.id };
         } finally {
           options.signal.removeEventListener('abort', cancel);
         }
@@ -142,6 +148,28 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
   } finally {
     child.kill('SIGTERM');
   }
+}
+
+/** Resume the session asked for when the agent can, otherwise start a new one. */
+async function openSession(
+  agent: ClientContext,
+  capabilities: AgentCapabilities | undefined,
+  options: AcpRunOptions,
+  mcpServers: McpServer[],
+): Promise<{ id: string; resumed: boolean }> {
+  const { cwd } = options;
+  const sessionId = options.resume?.sessionId;
+  if (sessionId && capabilities?.sessionCapabilities?.resume) {
+    try {
+      await agent.request('session/resume', { sessionId, cwd, mcpServers });
+      return { id: sessionId, resumed: true };
+    } catch {
+      // The CLI no longer has it: a new session gets the whole conversation instead.
+      options.signal.throwIfAborted();
+    }
+  }
+  const created = await agent.request('session/new', { cwd, mcpServers });
+  return { id: created.sessionId, resumed: false };
 }
 
 /** The Codex binary, with a download shown as a step of the task while it runs. */

@@ -1,4 +1,4 @@
-import type { ToolActivity } from '@tippi/protocol';
+import type { JournalEntry, ToolActivity } from '@tippi/protocol';
 import {
   APICallError,
   isStepCount,
@@ -15,7 +15,12 @@ import { z } from 'zod';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
-import { ApprovalWait, EscalationError, type StageContext } from '../tasks/stage-context.js';
+import {
+  ApprovalWait,
+  EscalationError,
+  type StageContext,
+  StepEntry,
+} from '../tasks/stage-context.js';
 import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 import { ModelFailure } from './model-failure.js';
@@ -126,14 +131,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
         continue;
       }
       options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
-      results.content.push({
-        type: 'tool-result',
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        output: output.ok
-          ? { type: 'json', value: JSON.parse(JSON.stringify(output.value)) }
-          : { type: 'error-text', value: output.error },
-      });
+      results.content.push(toolResult(call, output));
     }
     if (waiting) throw waiting;
     messages.push(results);
@@ -141,6 +139,50 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
   throw new EscalationError(
     `Stopped after ${options.maxTurns} model turns without finishing. Continue, or change the request?`,
   );
+}
+
+/**
+ * An earlier reply as the model saw it, tool calls and their results included, rebuilt from its
+ * task's journal: the last pass of Work that took a turn. Undefined when no agent loop wrote it,
+ * or a turn no longer reads, such as one an older AI SDK wrote: one reply shouldn't break a chat.
+ */
+export function journaledTurns(journal: readonly JournalEntry[]): ModelMessage[] | undefined {
+  const steps = new Map<string, unknown>();
+  let pass: string | undefined;
+  for (const entry of journal) {
+    if (entry.kind !== 'step') continue;
+    const { key, result } = StepEntry.parse(entry.data);
+    steps.set(key, result);
+    pass = key.match(/^(work#\d+):turn:0$/)?.[1] ?? pass;
+  }
+  if (!pass) return undefined;
+  const messages: ModelMessage[] = [];
+  for (let number = 0; steps.has(`${pass}:turn:${number}`); number++) {
+    const parsed = Turn.safeParse(steps.get(`${pass}:turn:${number}`));
+    if (!parsed.success) return undefined;
+    const turn = parsed.data;
+    messages.push(...turn.responseMessages);
+    if (turn.toolCalls.length === 0) continue;
+    const content = turn.toolCalls.map((call) => {
+      const recorded = ToolOutput.safeParse(steps.get(`${pass}:tool:${number}:${call.toolCallId}`));
+      // Every call needs a result, even one the reply stopped before, or still waits to approve.
+      const missing = { ok: false as const, error: 'No result: the reply stopped or is waiting.' };
+      return toolResult(call, recorded.success ? recorded.data : missing);
+    });
+    messages.push({ role: 'tool', content });
+  }
+  return messages;
+}
+
+function toolResult(call: Turn['toolCalls'][number], output: ToolOutput) {
+  return {
+    type: 'tool-result' as const,
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    output: output.ok
+      ? { type: 'json' as const, value: JSON.parse(JSON.stringify(output.value)) }
+      : { type: 'error-text' as const, value: output.error },
+  };
 }
 
 /** A failed call is the agent's cue to try its next model; a stop is just a stop. */

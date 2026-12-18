@@ -10,12 +10,16 @@ export const defaultModels = async (): Promise<ModelChoice[]> => [TEST_MODEL];
 
 /**
  * Stands in for the model store: every source is an Anthropic key answered by `model`, except
- * the IDs in `removed`, whose sources are gone.
+ * the IDs in `removed`, whose sources are gone, and in `claudeCode`, the user's Claude Code.
  */
-export function mockModels(model: (choice: ModelChoice) => LanguageModel, removed: string[] = []) {
+export function mockModels(
+  model: (choice: ModelChoice) => LanguageModel,
+  removed: string[] = [],
+  claudeCode: string[] = [],
+) {
   const target = async (_tenantId: string, choice: ModelChoice): Promise<ModelTarget> => {
     if (removed.includes(choice.sourceId)) throw new MissingSourceError(choice.sourceId);
-    return { ...choice, kind: 'anthropic' };
+    return { ...choice, kind: claudeCode.includes(choice.sourceId) ? 'claude-code' : 'anthropic' };
   };
   return {
     target,

@@ -1,4 +1,4 @@
-import type { Attachment, Message, ToolActivity } from '@tippi/protocol';
+import type { Attachment, JournalEntry, Message, ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
@@ -14,6 +14,19 @@ export interface ReplyMessagesDeps {
 }
 
 const parkedKey = (index: number) => `parked:${index}`;
+
+/** A chat task's input: the message it answers, and the reply it writes. */
+export const ChatInput = z.object({ messageId: z.string(), replyId: z.string() });
+
+/** The messages a chat task's reply is written in: its first, then one more after each approval. */
+export function replyMessageIds(journal: readonly JournalEntry[], replyId: string): string[] {
+  const ids = [replyId];
+  for (let index = 1; ; index++) {
+    const id = recordedStep(journal, 'work', `reply:${index}`, z.string());
+    if (id === undefined) return ids;
+    ids.push(id);
+  }
+}
 
 /**
  * A reply is posted as one message per stretch of work between approvals, so what the agent
@@ -140,9 +153,7 @@ export class ReplyMessages {
   /** Messages a run before a crash moved on to, which this run didn't reach, stop as they were. */
   async stopLeftovers(): Promise<void> {
     const { tenantId } = this.context.task;
-    for (let index = this.#index + 1; ; index++) {
-      const id = recordedStep(this.context.journal, 'work', `reply:${index}`, z.string());
-      if (id === undefined) return;
+    for (const id of replyMessageIds(this.context.journal, this.replyId).slice(this.#index + 1)) {
       const message = await this.deps.chat.getMessage(tenantId, id);
       if (message?.status !== 'streaming') continue;
       await transaction(this.deps.db, (tx) =>

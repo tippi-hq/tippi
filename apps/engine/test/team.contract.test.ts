@@ -52,7 +52,11 @@ function teamModel(state: { receiverId: string; decision: string }) {
       const all = JSON.stringify(prompt);
       if (all.includes('Start your reply with one word')) return { stream: text(state.decision) };
       if (all.includes('<request>')) return { stream: text('Try: spring, garden, seeds') };
-      if (prompt.some((message) => message.role === 'tool')) return { stream: text('Asked them.') };
+      // Tool results from earlier messages in the chat don't count: they're history.
+      const thisMessage = prompt.slice(prompt.findLastIndex((message) => message.role === 'user'));
+      if (thisMessage.some((message) => message.role === 'tool')) {
+        return { stream: text('Asked them.') };
+      }
       return {
         stream: simulateReadableStream({
           chunks: [

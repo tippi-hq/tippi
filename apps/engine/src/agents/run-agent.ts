@@ -6,7 +6,7 @@ import {
 } from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
-import { cliReply } from '../chat/cli-reply.js';
+import { type CliResume, cliReply } from '../chat/cli-reply.js';
 import { withoutImages } from '../chat/prompt.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
@@ -50,6 +50,8 @@ export interface RunAgentOptions {
   onHold?(): Promise<void>;
   /** A CLI agent waited inside its run for the user's decision, and carries on now. */
   onDecided?(): Promise<void>;
+  /** The CLI session an earlier reply left, for a CLI agent to carry on in. */
+  cliResume?(): Promise<CliResume | undefined>;
 }
 
 /**
@@ -117,6 +119,7 @@ export async function runAgent(
           modelId: target.modelId,
           instructions,
           messages,
+          resume: options.cliResume,
           tools,
           onDelta,
           onActivity,

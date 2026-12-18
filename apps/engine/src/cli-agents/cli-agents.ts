@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import type { McpServer } from '@agentclientprotocol/sdk';
 import type { AvailableModel, DetectedSource } from '@tippi/protocol';
 
 export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity';
@@ -12,7 +13,15 @@ export interface CliLaunch {
   command: string;
   args: string[];
   env: Record<string, string>;
+  /** The MCP servers to hand over in the ACP session; a CLI may take them in `env` instead. */
+  mcpServers: McpServer[];
 }
+
+/**
+ * How long a CLI agent may wait on one of our tools: a call that needs the user's approval is
+ * held open until they decide (SAFE-2). After that the agent gives up and the approval expires.
+ */
+const TOOL_WAIT_SECONDS = 24 * 60 * 60;
 
 /** Thrown when the user's own CLI isn't installed: subscriptions run through it (MOD-2). */
 export class CliMissingError extends Error {
@@ -59,12 +68,13 @@ export async function which(binary: string): Promise<string | undefined> {
 }
 
 /**
- * How to start each CLI as an ACP agent speaking over stdio. `codexPath` finds or downloads the
- * Codex CLI, which the app doesn't ship.
+ * How to start each CLI as an ACP agent speaking over stdio, lending it `mcpServers`.
+ * `codexPath` finds or downloads the Codex CLI, which the app doesn't ship.
  */
 export async function launchSpec(
   kind: CliAgentKind,
   modelId: string,
+  mcpServers: McpServer[],
   codexPath: () => Promise<string>,
 ): Promise<CliLaunch> {
   const model = modelId === 'default' ? '' : modelId;
@@ -79,20 +89,55 @@ export async function launchSpec(
       return {
         command: process.execPath,
         args: ['--disable-warning=ExperimentalWarning', adapter],
-        env: { TIPPI_CLAUDE_PATH: claude, TIPPI_CLAUDE_MODEL: model },
+        env: {
+          TIPPI_CLAUDE_PATH: claude,
+          TIPPI_CLAUDE_MODEL: model,
+          MCP_TOOL_TIMEOUT: String(TOOL_WAIT_SECONDS * 1000),
+        },
+        mcpServers,
       };
     }
     case 'codex': {
       // The adapter is bundled (Apache-2.0); it uses the user's own Codex sign-in.
       const entry = fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp'));
-      return { command: process.execPath, args: [entry], env: { CODEX_PATH: await codexPath() } };
+      // Servers handed over in the session get Codex's 60 s tool timeout, which the adapter won't
+      // let us change; declared in its config, they can wait for an approval.
+      return {
+        command: process.execPath,
+        args: [entry],
+        env: {
+          CODEX_PATH: await codexPath(),
+          CODEX_CONFIG: JSON.stringify({ mcp_servers: codexServers(mcpServers) }),
+        },
+        mcpServers: [],
+      };
     }
     case 'antigravity': {
       const agy = await which('agy');
       if (!agy) throw new CliMissingError(kind);
-      return { command: agy, args: ['acp', '--disable-telemetry'], env: {} };
+      return { command: agy, args: ['acp', '--disable-telemetry'], env: {}, mcpServers };
     }
   }
+}
+
+/** Codex's config entry for each server we lend: all of ours are HTTP. */
+function codexServers(servers: McpServer[]): Record<string, unknown> {
+  return Object.fromEntries(
+    servers.flatMap((server) =>
+      'type' in server && server.type === 'http'
+        ? [
+            [
+              server.name,
+              {
+                url: server.url,
+                http_headers: Object.fromEntries(server.headers.map((h) => [h.name, h.value])),
+                tool_timeout_sec: TOOL_WAIT_SECONDS,
+              },
+            ],
+          ]
+        : [],
+    ),
+  );
 }
 
 const run = promisify(execFile);

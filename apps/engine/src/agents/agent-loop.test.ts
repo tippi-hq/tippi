@@ -3,7 +3,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { ResolvedModel } from '../models/model-store.js';
-import type { StageContext } from '../tasks/stage-context.js';
+import { ApprovalWait, type StageContext } from '../tasks/stage-context.js';
 import type { StoredTask } from '../tasks/task-store.js';
 import { defineTool } from '../tools/tool.js';
 import { type AgentLoopOptions, runAgentLoop } from './agent-loop.js';
@@ -88,6 +88,7 @@ function loopOptions(
     ],
     maxTurns: 5,
     onDelta: () => {},
+    onTurn: () => {},
     onActivity: () => {},
     release: () => Promise.reject(new Error('unused')),
     onUsage: async () => {},
@@ -117,5 +118,67 @@ describe('agent loop', () => {
     expect(result.text).toBe('It is 5.');
     expect(second.calls()).toBe(1);
     expect(runs.count).toBe(1);
+  });
+
+  it('parks at a call awaiting approval, then gives the model its real result', async () => {
+    const steps = new Map<string, unknown>();
+    const runs = { count: 0 };
+    const sendAndAdd: StreamPart[] = [
+      { type: 'tool-call', toolCallId: 'call-1', toolName: 'send', input: '{"to":"sam"}' },
+      { type: 'tool-call', toolCallId: 'call-2', toolName: 'add', input: '{"a":2,"b":3}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+    ];
+    let decided = false;
+    const withSend = (model: MockLanguageModelV4): AgentLoopOptions => {
+      const options = loopOptions(steps, model, runs);
+      const send = defineTool({
+        name: 'send',
+        group: 'web',
+        description: 'Send a note',
+        input: z.object({ to: z.string() }),
+        label: ({ to }) => `Send a note to ${to}`,
+        external: { actionType: 'note.send' },
+        run: async () => ({}),
+      });
+      return {
+        ...options,
+        tools: [...options.tools, send],
+        release: async () => {
+          if (!decided) throw new ApprovalWait('approval-1');
+          return { ok: true, value: { sent: 'note-7' } };
+        },
+      };
+    };
+
+    const first = scriptedModel([sendAndAdd]);
+    await expect(runAgentLoop(withSend(first.model))).rejects.toThrow(ApprovalWait);
+    // The turn's other call ran while the approval waited.
+    expect(runs.count).toBe(1);
+
+    decided = true;
+    const second = scriptedModel([textTurn('Sent note-7.')]);
+    const result = await runAgentLoop(withSend(second.model));
+    expect(result.text).toBe('Sent note-7.');
+    expect(runs.count).toBe(1);
+    const results = JSON.stringify(second.model.doStreamCalls[0]?.prompt.at(-1));
+    expect(results).toContain('note-7');
+    expect(results).toContain('"sum":5');
+  });
+
+  it("sets apart text from separate turns, and reports each turn's text", async () => {
+    const thinkThenAdd: StreamPart[] = [...textTurn('Let me add.').slice(0, 3), ...toolCallTurn];
+    const { model } = scriptedModel([thinkThenAdd, textTurn('It is 5.')]);
+    const deltas: string[] = [];
+    const turns: [number, string][] = [];
+    await runAgentLoop({
+      ...loopOptions(new Map(), model, { count: 0 }),
+      onDelta: (delta) => deltas.push(delta),
+      onTurn: (number, text) => turns.push([number, text]),
+    });
+    expect(deltas.join('')).toBe('Let me add.\n\nIt is 5.');
+    expect(turns).toEqual([
+      [0, 'Let me add.'],
+      [1, 'It is 5.'],
+    ]);
   });
 });

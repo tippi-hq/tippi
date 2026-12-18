@@ -4,7 +4,7 @@ As of 2026-12-14 · Naveen Gupta
 
 Living doc: https://claude.ai/artifact/LeAFJfuoNAsmR8eZ9wwNdj
 
-**v1 builds a subset** (decided 2026-12-15; see the v1 scope in `prd-v1.md`). In v1, Release for anything with an external effect is always the user's approval in the chat. The proactive intern, the proactivity ladder, the shadow week, autonomous and speculative work, and budgets are deferred after v1.
+**v1 builds a subset** (decided 2026-12-15; see the v1 scope in `prd-v1.md`). In v1, Release for anything with an external effect is always the user's approval in the chat. Approving an action releases that action: it runs then, and the agent carries on with its result. The proactive intern, the proactivity ladder, the shadow week, autonomous and speculative work, and budgets are deferred after v1.
 
 ## Vision
 
@@ -93,7 +93,7 @@ It sits outside because one task is too small to learn from, outcomes arrive aft
 
 Created → Running → Waiting → Done, or Failed, Expired or Discarded.
 
-**Waiting is the key state.** A task can sleep for minutes or weeks for an approval, a reply, a date or another agent, then resume exactly where it stopped. If the human isn't available, the task waits indefinitely. On waking it re-runs Check, because its data may have gone stale.
+**Waiting is the key state.** A task can sleep for minutes or weeks for an approval, a reply, a date or another agent, then resume exactly where it stopped. If the human isn't available, the task waits indefinitely. On waking it re-runs Check, because its data may have gone stale. A task that stopped mid-Work for an approval resumes Work instead, from its journal, and the approved action's result is its fresh data.
 
 ### Moving between stages
 

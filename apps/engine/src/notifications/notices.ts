@@ -15,7 +15,8 @@ export interface Draft {
 
 export type Step = { kind: 'notify'; draft: Draft } | { kind: 'withdraw'; id: string };
 
-const ChatInput = z.object({ replyId: z.string() });
+/** A chat task's input names its reply; its result, the message the reply ended in. */
+const Reply = z.object({ replyId: z.string() });
 const Failure = z.object({ error: z.string() });
 /** A chat reply that asks the user something ends its task, marked as a question. */
 const Question = z.object({ question: z.literal(true) });
@@ -50,7 +51,7 @@ function taskSteps(task: Task): Step[] {
   const base = {
     sessionId: task.sessionId,
     agentId: task.agentId,
-    focusId: ChatInput.safeParse(task.input).data?.replyId,
+    focusId: (Reply.safeParse(task.result).data ?? Reply.safeParse(task.input).data)?.replyId,
   };
   if (task.state === 'waiting' && task.waitingFor?.kind === 'user') {
     const draft: Draft = {

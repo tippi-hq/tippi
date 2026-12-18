@@ -117,6 +117,14 @@ describe('stepsFor', () => {
     ]);
   });
 
+  it('points a finished reply at the message it ended in, after an approval', () => {
+    const continued = '01JZ0000000000000000000009';
+    const done = task({ state: 'done', result: { replyId: continued } });
+    expect(notified(stepsFor({ type: 'task', task: done }))).toMatchObject([
+      { id: `task:${TASK}`, type: 'finished', focusId: continued },
+    ]);
+  });
+
   it('reports a task that stopped after an error as an error, not a question', () => {
     const stopped = task({
       state: 'waiting',

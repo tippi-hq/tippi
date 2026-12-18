@@ -1,7 +1,7 @@
 import type { ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
 import type { ReleaseFn } from '../tasks/release-gate.js';
-import type { StageContext } from '../tasks/stage-context.js';
+import { ApprovalWait, EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { EngineTool, ToolContext } from './tool.js';
 
 export const ToolOutput = z.union([
@@ -11,8 +11,8 @@ export const ToolOutput = z.union([
 export type ToolOutput = z.infer<typeof ToolOutput>;
 
 /**
- * Validate a model-supplied input and run the tool. Failures become data for the model, except
- * an abort, which stops the task.
+ * Validate a model-supplied input and run the tool. Failures become data for the model, except an
+ * abort, a wait for approval and an escalation: those are for the task and the user.
  */
 export async function runTool(
   tool: EngineTool | undefined,
@@ -27,12 +27,13 @@ export async function runTool(
     if (tool.external) {
       if (!context.release) return { ok: false, error: 'This tool needs a release gate' };
       const input = z.record(z.string(), z.unknown()).parse(parsed.data);
-      return await context.release(tool, input, tool.label(parsed.data));
+      return await context.release(tool, input, tool.label(parsed.data), context);
     }
     const value = await tool.run(parsed.data, context);
     return { ok: true, value: value ?? null };
   } catch (error) {
     context.signal.throwIfAborted();
+    if (error instanceof ApprovalWait || error instanceof EscalationError) throw error;
     return { ok: false, error: error instanceof Error ? error.message : 'Tool failed' };
   }
 }

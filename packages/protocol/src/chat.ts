@@ -71,7 +71,8 @@ export const Approval = z.object({
     label: z.string(),
     input: z.record(z.string(), z.unknown()),
   }),
-  status: z.enum(['pending', 'approved', 'declined', 'done']),
+  /** `expired`: the agent stopped waiting before the user decided, so nothing was done. */
+  status: z.enum(['pending', 'approved', 'declined', 'done', 'expired']),
   createdAt: Timestamp,
   decidedAt: Timestamp.nullable(),
 });

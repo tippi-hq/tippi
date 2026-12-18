@@ -89,10 +89,12 @@ Index: a partial index on (lane, priority, run_at) for jobs without a lease. A u
 
 | Lane | Lease | Max attempts | Concurrency per node |
 | --- | --- | --- | --- |
-| `llm` | 60 s | 5 | 8 |
+| `llm` | 60 s | 5 | 32 |
 | `sandbox` | 5 min | 3 | 2 |
 | `connector` | 60 s | 5 | 8 |
 | `system` | 60 s | 3 | 2 |
+
+The `llm` lane is wide because a CLI agent's run keeps its slot while a tool call waits for the user's approval, which can take hours. The limit is a safety cap, not a tuning knob.
 
 All of a task's run jobs share the dedupe key `task:<id>`, so one task runs one step at a time. A wake for a task that already has a pending job moves that job earlier rather than being dropped. Signals lock the task row before waking it, and the runner re-checks the wait condition under the same lock before parking a task, so a signal is never lost.
 

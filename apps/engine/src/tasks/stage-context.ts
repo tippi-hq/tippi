@@ -20,6 +20,14 @@ export class EscalationError extends Error {
   }
 }
 
+/** Park the stage until the user decides this approval; on waking the stage runs again. */
+export class ApprovalWait extends Error {
+  constructor(readonly approvalId: string) {
+    super('Waiting for approval');
+    this.name = 'ApprovalWait';
+  }
+}
+
 export interface EffectSpec<T> {
   /** Unique within the task's stage, e.g. `send:reply`. Done at most once per task. */
   key: string;

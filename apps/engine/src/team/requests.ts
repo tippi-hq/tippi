@@ -3,11 +3,9 @@ import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
 import { instructionsFor } from '../chat/prompt.js';
-import { releaseApproved } from '../tasks/release-gate.js';
 import type { StageHandlers } from '../tasks/runner.js';
 import { recordedStep, type StageContext } from '../tasks/stage-context.js';
 import { isFinal, type StoredTask, type TaskStore } from '../tasks/task-store.js';
-import { toolContextOf } from '../tools/run-tool.js';
 
 export const REQUEST_TASK = 'agent.request';
 
@@ -114,18 +112,8 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
           note: 'Did not take it on',
         };
       }
-      // Actions the receiver wanted to take wait for the user in the asker's chat.
-      const tools = await deps.tools(context.task);
-      const approvals = await releaseApproved(deps, context, tools, toolContextOf(context));
-      if ('waitFor' in approvals) {
-        return {
-          kind: 'wait',
-          reason: { kind: 'approval', approvalId: approvals.waitFor },
-          note: 'Waiting for your approval',
-        };
-      }
-      const answer = recordedStep(context.journal, 'work', 'answer', z.string()) ?? '';
-      const text = [answer, ...approvals.outcomes].join('\n\n');
+      // Actions the receiver took were approved in the asker's chat while it worked.
+      const text = recordedStep(context.journal, 'work', 'answer', z.string()) ?? '';
       return { kind: 'done', result: { decision: 'accepted', text }, note: 'Answered' };
     },
   };

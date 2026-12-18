@@ -14,7 +14,12 @@ import type { Job } from '../queue/job.js';
 import type { JobContext } from '../queue/worker.js';
 import { appendEntry, readJournal } from './journal.js';
 import { addUsage } from './limits.js';
-import { createStageContext, EscalationError, type StageContext } from './stage-context.js';
+import {
+  ApprovalWait,
+  createStageContext,
+  EscalationError,
+  type StageContext,
+} from './stage-context.js';
 import { type StageOutcome, stageAfterWake, transition } from './stage-machine.js';
 import { isFinal, type StoredTask, type TaskStore, toTaskDto } from './task-store.js';
 
@@ -117,12 +122,21 @@ export class TaskRunner {
     } catch (error) {
       // Killed mid-stage: the kill already finished the task and removed this job.
       if (cancel.signal.aborted) return;
-      if (!(error instanceof EscalationError)) throw error;
-      outcome = {
-        kind: 'wait',
-        reason: { kind: 'user', question: error.message, ...(error.failure && { error: true }) },
-        note: 'escalated',
-      };
+      if (error instanceof ApprovalWait) {
+        outcome = {
+          kind: 'wait',
+          reason: { kind: 'approval', approvalId: error.approvalId },
+          note: 'Waiting for your approval',
+        };
+      } else if (error instanceof EscalationError) {
+        outcome = {
+          kind: 'wait',
+          reason: { kind: 'user', question: error.message, ...(error.failure && { error: true }) },
+          note: 'escalated',
+        };
+      } else {
+        throw error;
+      }
     } finally {
       this.#running.delete(taskId);
     }

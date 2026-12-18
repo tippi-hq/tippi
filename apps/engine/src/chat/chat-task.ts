@@ -1,21 +1,25 @@
-import { type Agent, type Message, type SendMessage, type ToolActivity } from '@tippi/protocol';
+import type { Agent, Message, SendMessage } from '@tippi/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
-import { releaseApproved } from '../tasks/release-gate.js';
 import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
-import { EscalationError, recordedStep, type StageContext } from '../tasks/stage-context.js';
+import {
+  ApprovalWait,
+  EscalationError,
+  recordedStep,
+  type StageContext,
+} from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
 import { requestOutcomes } from '../team/requests.js';
-import { toolContextOf } from '../tools/run-tool.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
 import type { ChatStore } from './chat-store.js';
 import { conversation, instructionsFor } from './prompt.js';
+import { ReplyMessages } from './reply-messages.js';
 
 export const CHAT_TASK = 'chat';
 
@@ -25,6 +29,8 @@ const ChatInput = z.object({ messageId: z.string(), replyId: z.string() });
 const ReplyEnding = z.enum(['answer', 'question', 'failure']);
 type ReplyEnding = z.infer<typeof ReplyEnding>;
 const REPLY_ENDING = 'reply-ending';
+/** The message the reply ended in: after an approval, a later one than the first. */
+const REPLY_MESSAGE = 'reply-message';
 
 export class ChatError extends Error {
   constructor(
@@ -89,7 +95,18 @@ export class ChatService {
   async retry(tenantId: string, replyId: string): Promise<Message> {
     const reply = await this.#reply(tenantId, replyId);
     if (reply.taskId) await this.deps.runner.kill(tenantId, reply.taskId);
+    // A reply split at approvals has other parts: the new attempt replaces them all.
+    const otherParts = (await this.deps.chat.listMessages(tenantId, reply.sessionId)).filter(
+      (each) =>
+        reply.taskId !== null &&
+        each.taskId === reply.taskId &&
+        each.id !== reply.id &&
+        each.author === 'agent',
+    );
     return transaction(this.deps.db, async (tx) => {
+      for (const part of otherParts) {
+        await this.deps.chat.updateMessage(tx, tenantId, part.id, { status: 'stopped' });
+      }
       const message =
         reply.replyTo && (await this.deps.chat.getMessage(tenantId, reply.replyTo, tx));
       const agent = reply.agentId && (await this.deps.agents.get(tenantId, reply.agentId, tx));
@@ -166,27 +183,19 @@ export function chatHandlers(deps: ChatDeps): StageHandlers {
 }
 
 /**
- * Post the reply, then carry out what the user approved (SAFE-2) and collect teammates' answers
- * (MA-1). The task waits while either is pending; the outcomes are posted as one follow-up.
+ * Mark the reply complete, then collect teammates' answers (MA-1): the task waits while any is
+ * still running, and they are posted as one follow-up. Approvals were settled in Work.
  */
 async function releaseReply(deps: ChatDeps, context: StageContext): Promise<StageOutcome> {
   const { task } = context;
-  const { replyId } = ChatInput.parse(task.input);
+  const input = ChatInput.parse(task.input);
+  const replyId = recordedStep(context.journal, 'work', REPLY_MESSAGE, z.string()) ?? input.replyId;
   const ending = recordedStep(context.journal, 'work', REPLY_ENDING, ReplyEnding) ?? 'answer';
   // Complete for now even if it failed: a failed reply offers Retry, which would discard the
-  // approvals and teammate requests still to settle below.
+  // teammate requests still to settle below.
   await transaction(deps.db, (tx) =>
     deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'complete' }),
   );
-  const tools = await deps.tools(task);
-  const approvals = await releaseApproved(deps, context, tools, toolContextOf(context));
-  if ('waitFor' in approvals) {
-    return {
-      kind: 'wait',
-      reason: { kind: 'approval', approvalId: approvals.waitFor },
-      note: 'Waiting for your approval',
-    };
-  }
   const requests = await requestOutcomes(deps, task);
   if ('waitFor' in requests) {
     return {
@@ -195,8 +204,7 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
       note: 'Waiting for a teammate',
     };
   }
-  const outcomes = [...approvals.outcomes, ...requests.outcomes];
-  if (outcomes.length > 0 && task.sessionId && task.agentId) {
+  if (requests.outcomes.length > 0 && task.sessionId && task.agentId) {
     const { sessionId, agentId } = task;
     await context.effect({
       key: 'followup',
@@ -212,15 +220,15 @@ async function releaseReply(deps: ChatDeps, context: StageContext): Promise<Stag
             agentId,
             taskId: task.id,
             replyTo: replyId,
-            content: outcomes.join('\n\n'),
+            content: requests.outcomes.join('\n\n'),
             attachments: [],
             status: 'complete',
           }),
         ),
     });
   }
-  // A failed reply still settles its approvals above; then the task fails, so the user is told
-  // something went wrong rather than that the agent finished.
+  // A failed reply still collects its teammates' answers above; then the task fails, so the user
+  // is told something went wrong rather than that the agent finished.
   if (ending === 'failure') {
     await transaction(deps.db, (tx) =>
       deps.chat.updateMessage(tx, task.tenantId, replyId, { status: 'failed' }),
@@ -238,29 +246,31 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   const agent = task.agentId ? await deps.agents.get(task.tenantId, task.agentId) : undefined;
   const message = await deps.chat.getMessage(task.tenantId, messageId);
   if (!agent || !message) return { kind: 'fail', reason: 'The agent or message no longer exists' };
+  // A turn that asked for several approvals carries on once all are decided, not before.
+  const undecided = (await deps.approvals.ofTask(task.tenantId, task.id)).find(
+    (approval) => approval.status === 'pending',
+  );
+  if (undecided) throw new ApprovalWait(undecided.id);
 
-  const activities = new Map<string, ToolActivity>();
-  const publish = (event: Parameters<EngineEvents['emit']>[0]['event']) =>
-    deps.events.emit({ tenantId: task.tenantId, event });
-  let content: string;
+  const replies = await ReplyMessages.open(deps, context, message, replyId);
+  let content: string | undefined;
   let ending: ReplyEnding = 'answer';
   try {
-    content = await runAgent(deps, context, agent, {
+    const text = await runAgent(deps, context, agent, {
       instructions: instructionsFor(agent, deps.clock.now()),
       messages: await conversation(deps, task.tenantId, message),
-      onDelta: (delta) =>
-        publish({ type: 'message.delta', messageId: replyId, sessionId: message.sessionId, delta }),
-      onActivity: (activity) => {
-        activities.set(activity.callId, activity);
-        publish({
-          type: 'message.activity',
-          messageId: replyId,
-          sessionId: message.sessionId,
-          activity,
-        });
-      },
+      onDelta: (delta) => replies.delta(delta),
+      onTurn: (number, turnText) => replies.turn(number, turnText),
+      onActivity: (activity) => replies.activity(activity),
+      onHold: () => replies.hold(),
+      onDecided: () => replies.next(),
     });
+    replies.finish(text);
   } catch (error) {
+    if (error instanceof ApprovalWait) {
+      await replies.park();
+      throw error;
+    }
     // In chat, a question for the user is the reply: their next message answers it.
     if (!(error instanceof EscalationError)) throw error;
     content = error.message;
@@ -269,18 +279,17 @@ async function writeReply(deps: ChatDeps, context: StageContext): Promise<StageO
   // Artifacts the task wrote are shown with the reply and preview inline (CHAT-3).
   const artifacts = await deps.files.artifactsOf(task.tenantId, task.id);
   const latest = new Map(artifacts.map((artifact) => [artifact.path, artifact]));
-  await transaction(deps.db, (tx) =>
-    deps.chat.updateMessage(tx, task.tenantId, replyId, {
-      content,
-      parts: [...activities.values()],
-      attachments: [...latest.values()].map((artifact) => ({
-        name: artifact.path.split('/').at(-1) ?? artifact.path,
-        path: artifact.path,
-        mediaType: mediaTypeOf(artifact.path),
-        size: artifact.size,
-      })),
-    }),
-  );
+  await replies.save({
+    content,
+    attachments: [...latest.values()].map((artifact) => ({
+      name: artifact.path.split('/').at(-1) ?? artifact.path,
+      path: artifact.path,
+      mediaType: mediaTypeOf(artifact.path),
+      size: artifact.size,
+    })),
+  });
+  await replies.stopLeftovers();
+  await context.step(REPLY_MESSAGE, z.string(), async () => replies.id);
   await context.step(REPLY_ENDING, ReplyEnding, async () => ending);
-  return { kind: 'advance', note: `Wrote a reply using ${activities.size} tool calls` };
+  return { kind: 'advance', note: `Wrote a reply using ${replies.toolCalls} tool calls` };
 }

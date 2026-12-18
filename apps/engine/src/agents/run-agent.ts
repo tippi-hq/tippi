@@ -43,7 +43,13 @@ export interface RunAgentOptions {
   /** Without tools, e.g. for a decision. Default: the task's tools. */
   withTools?: boolean;
   onDelta?(delta: string): void;
+  /** Each agent-loop turn's text, replayed ones included. */
+  onTurn?(turnNumber: number, text: string): void;
   onActivity?(activity: ToolActivity): void;
+  /** A CLI agent starts waiting inside its run for the user's decision. */
+  onHold?(): Promise<void>;
+  /** A CLI agent waited inside its run for the user's decision, and carries on now. */
+  onDecided?(): Promise<void>;
 }
 
 /**
@@ -61,11 +67,12 @@ export async function runAgent(
 ): Promise<string> {
   const { task } = context;
   const tools = options.withTools === false ? [] : await deps.tools(task);
-  const release = releaseGate(deps, context, agent.id);
   const news = await teamNews(deps.db, task.tenantId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});
   const onActivity = options.onActivity ?? (() => {});
+  const onHold = options.onHold ?? (async () => {});
+  const onDecided = options.onDecided ?? (async () => {});
   const recordUsage = async (
     model: ModelTarget,
     usage: { inputTokens: number; outputTokens: number },
@@ -99,21 +106,27 @@ export async function runAgent(
       ? withoutImages(options.messages)
       : options.messages;
     if (SubscriptionSourceKind.safeParse(target.kind).success) {
-      return cliReply({
-        context,
-        grants: deps.grants,
-        codex: deps.codex,
-        home: deps.home,
-        kind: SubscriptionSourceKind.parse(target.kind),
-        modelId: target.modelId,
-        instructions,
-        messages,
-        tools,
-        onDelta,
-        onActivity,
-        release,
-        onUsage: (usage) => recordUsage(target, usage),
-      });
+      // A CLI agent can't be paused, so its gated calls are held open until the user decides.
+      try {
+        return await cliReply({
+          context,
+          grants: deps.grants,
+          codex: deps.codex,
+          home: deps.home,
+          kind: SubscriptionSourceKind.parse(target.kind),
+          modelId: target.modelId,
+          instructions,
+          messages,
+          tools,
+          onDelta,
+          onActivity,
+          release: releaseGate(deps, context, agent.id, { kind: 'hold', onHold, onDecided }),
+          onUsage: (usage) => recordUsage(target, usage),
+        });
+      } finally {
+        // Whatever it stopped waiting for can no longer reach it.
+        await deps.approvals.expirePending(task.tenantId, { taskId: task.id });
+      }
     }
     // Loaded on first use: the AI SDK is the heaviest import, and boot must stay under 1 s.
     const { runAgentLoop } = await import('./agent-loop.js');
@@ -125,8 +138,10 @@ export async function runAgent(
       tools,
       maxTurns: MAX_TURNS,
       onDelta,
+      onTurn: options.onTurn ?? (() => {}),
       onActivity,
-      release,
+      // The loop parks the task at a gated call and replays its journal once the user decides.
+      release: releaseGate(deps, context, agent.id, { kind: 'park' }),
       onUsage: recordUsage,
     });
     return result.text;

@@ -12,6 +12,8 @@ export interface ToolCallReport {
   callId: string;
   tool: string;
   label: string;
+  /** Aborted when the agent hangs up on the call before it is answered. */
+  signal: AbortSignal;
 }
 
 export interface GrantSpec {
@@ -89,9 +91,15 @@ export class ToolGrants {
         callId: `mcp-${this.#calls}`,
         tool: tool.name,
         label: toolLabel(tool, tool.name, input),
+        signal: hungUp.signal,
       });
       if (!output.ok) return errorResult(output.error);
       return { content: [{ type: 'text' as const, text: JSON.stringify(output.value) }] };
+    });
+    // One HTTP request carries one call: closed before it is answered, the agent gave up on it.
+    const hungUp = new AbortController();
+    response.on('close', () => {
+      if (!response.writableFinished) hungUp.abort();
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

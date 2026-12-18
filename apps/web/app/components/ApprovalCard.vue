@@ -10,6 +10,7 @@ const OUTCOME: Record<Approval['status'], string> = {
   approved: 'Allowed',
   declined: 'Denied',
   done: 'Allowed · done',
+  expired: 'Expired · not done',
 };
 const pending = computed(() => props.approval.status === 'pending');
 </script>

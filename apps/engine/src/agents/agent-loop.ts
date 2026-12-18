@@ -15,7 +15,7 @@ import { z } from 'zod';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
-import { EscalationError, type StageContext } from '../tasks/stage-context.js';
+import { ApprovalWait, EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 import { ModelFailure } from './model-failure.js';
@@ -34,6 +34,8 @@ export interface AgentLoopOptions {
   tools: readonly EngineTool[];
   maxTurns: number;
   onDelta(text: string): void;
+  /** Each turn's text once known, replayed turns included. */
+  onTurn(turnNumber: number, text: string): void;
   onActivity(activity: ToolActivity): void;
   /** Decides what happens to tools with an external effect. */
   release: ReleaseFn;
@@ -54,7 +56,9 @@ type Turn = z.infer<typeof Turn>;
 /**
  * The inner loop. The AI SDK agent makes one model call per turn (tools have no `execute`, so
  * it stops at tool calls); each turn is committed to the journal, then each tool call runs as
- * its own journaled step. A crash resumes at the first uncommitted turn or tool call.
+ * its own journaled step. A crash resumes at the first uncommitted turn or tool call. A call
+ * waiting for approval parks the task after the turn's other calls ran; on waking, the journal
+ * replays up to it and the approved call runs, its result going to the model like any other.
  */
 export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: string }> {
   const { context, tools } = options;
@@ -77,14 +81,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
     return model;
   };
 
+  // Turns streamed in this run are set apart, so their text doesn't run together.
+  let streamedText = false;
   for (let turnNumber = 0; turnNumber < options.maxTurns; turnNumber++) {
+    let turnStreamed = false;
+    const onDelta = (delta: string) => {
+      if (!turnStreamed && streamedText) options.onDelta('\n\n');
+      turnStreamed = true;
+      streamedText = true;
+      options.onDelta(delta);
+    };
     const turn = await context.step(`turn:${turnNumber}`, Turn, () =>
-      callModel(options, lazyModel, toolSet, messages),
+      callModel(options, lazyModel, toolSet, messages, onDelta),
     );
+    options.onTurn(turnNumber, turn.text);
     messages.push(...turn.responseMessages);
     if (turn.toolCalls.length === 0) return { text: turn.text };
 
     const results: ModelMessage = { role: 'tool', content: [] };
+    let waiting: ApprovalWait | undefined;
     for (const call of turn.toolCalls) {
       const engineTool = byName.get(call.toolName);
       const activity = {
@@ -94,14 +109,22 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
         label: toolLabel(engineTool, call.toolName, call.input),
       };
       options.onActivity({ ...activity, state: 'running' });
-      const output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
-        runTool(
-          engineTool,
-          call.toolName,
-          call.input,
-          toolContextOf(context, options.onActivity, options.release),
-        ),
-      );
+      let output: ToolOutput;
+      try {
+        output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
+          runTool(
+            engineTool,
+            call.toolName,
+            call.input,
+            toolContextOf(context, options.onActivity, options.release),
+          ),
+        );
+      } catch (error) {
+        // The turn's other calls still run, so every approval it needs is asked at once.
+        if (!(error instanceof ApprovalWait)) throw error;
+        waiting ??= error;
+        continue;
+      }
       options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
       results.content.push({
         type: 'tool-result',
@@ -112,6 +135,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
           : { type: 'error-text', value: output.error },
       });
     }
+    if (waiting) throw waiting;
     messages.push(results);
   }
   throw new EscalationError(
@@ -125,9 +149,10 @@ async function callModel(
   model: () => Promise<ResolvedModel>,
   tools: ToolSet,
   messages: ModelMessage[],
+  onDelta: (text: string) => void,
 ): Promise<Turn> {
   try {
-    return await streamTurn(options, await model(), tools, messages);
+    return await streamTurn(options, await model(), tools, messages, onDelta);
   } catch (error) {
     const failure = classify(error);
     if (failure.kind === 'aborted') throw toTaskError(failure, error);
@@ -140,6 +165,7 @@ async function streamTurn(
   model: ResolvedModel,
   tools: ToolSet,
   messages: ModelMessage[],
+  onDelta: (text: string) => void,
 ): Promise<Turn> {
   const agent = new ToolLoopAgent({
     model: model.model,
@@ -150,7 +176,7 @@ async function streamTurn(
   });
   const result = await agent.stream({ messages, abortSignal: options.context.signal });
   for await (const part of result.fullStream) {
-    if (part.type === 'text-delta') options.onDelta(part.text);
+    if (part.type === 'text-delta') onDelta(part.text);
     else if (part.type === 'error') throw part.error;
   }
   const [responseMessages, text, toolCalls, finishReason, usage] = await Promise.all([

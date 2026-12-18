@@ -37,6 +37,18 @@ describe('crash recovery (TASK-11, J11)', () => {
     expect(lines(join(dir, 'outside-world.log'))).toHaveLength(1);
   });
 
+  it('resumes an approved action after a kill without doing it twice (SAFE-2)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tippi-crash-'));
+    expect(runProcess('approval-process.ts', [dir]).signal).toBe('SIGKILL');
+    expect(lines(join(dir, 'outside-world.log'))).toEqual(['sam']);
+    const restarted = runProcess('approval-process.ts', [dir]);
+    expect(JSON.parse(restarted.output)).toEqual({
+      state: 'done',
+      reply: 'Saw [{"type":"json","value":{"sentTo":"sam"}}]',
+    });
+    expect(lines(join(dir, 'outside-world.log'))).toEqual(['sam']);
+  });
+
   it('escalates an unknown effect it cannot check', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tippi-crash-'));
     expect(runEngine(dir, 'mid-effect', 'no').signal).toBe('SIGKILL');

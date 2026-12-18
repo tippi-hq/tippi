@@ -8,6 +8,7 @@ import type { ToolActivity } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
+import { launchSpec } from '../src/cli-agents/cli-agents.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { defineTool } from '../src/tools/tool.js';
@@ -51,6 +52,46 @@ describe('Claude Code over ACP', () => {
       ['lookup', 'running'],
       ['lookup', 'done'],
     ]);
+  });
+});
+
+describe('lending tools to a CLI agent', () => {
+  const server = {
+    type: 'http' as const,
+    name: 'tippi',
+    url: 'http://127.0.0.1:1/mcp',
+    headers: [{ name: 'Authorization', value: 'Bearer grant' }],
+  };
+  const DAY_SECONDS = 24 * 60 * 60;
+
+  it('declares our server in Codex config, so a call can wait a day for an approval', async () => {
+    const launch = await launchSpec('codex', 'default', [server], async () => '/bin/codex');
+    expect(launch.mcpServers).toEqual([]);
+    expect(launch.env.CODEX_PATH).toBe('/bin/codex');
+    expect(JSON.parse(launch.env.CODEX_CONFIG ?? '')).toEqual({
+      mcp_servers: {
+        tippi: {
+          url: server.url,
+          http_headers: { Authorization: 'Bearer grant' },
+          tool_timeout_sec: DAY_SECONDS,
+        },
+      },
+    });
+  });
+
+  it('hands Claude Code our server in the session, with its tool timeout raised', async () => {
+    const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
+    await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
+    await chmod(join(bin, 'claude'), 0o755);
+    const originalPath = process.env.PATH;
+    process.env.PATH = [bin, originalPath].join(delimiter);
+    try {
+      const launch = await launchSpec('claude-code', 'haiku', [server], async () => '/bin/codex');
+      expect(launch.mcpServers).toEqual([server]);
+      expect(launch.env.MCP_TOOL_TIMEOUT).toBe(String(DAY_SECONDS * 1000));
+    } finally {
+      process.env.PATH = originalPath;
+    }
   });
 });
 
@@ -126,6 +167,50 @@ describe('tool grants', () => {
 
     grant.revoke();
     await expect(connect({ [auth.name]: auth.value })).rejects.toThrow();
+  });
+
+  it('tells a call when the agent hung up on it', async () => {
+    let started: () => void = () => {};
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let abandoned = false;
+    const grant = grants.grant({
+      tools: [echo],
+      run: (_tool, _input, call) => {
+        started();
+        return new Promise((resolve) => {
+          call.signal.addEventListener('abort', () => {
+            abandoned = true;
+            resolve({ ok: false, error: 'gone' });
+          });
+        });
+      },
+    });
+    const auth = grant.server.headers[0];
+    if (!auth) throw new Error('grant without a header');
+    const hangUp = new AbortController();
+    const request = fetch(grant.server.url, {
+      method: 'POST',
+      headers: {
+        [auth.name]: auth.value,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'echo', arguments: { text: 'hi' } },
+      }),
+      signal: hangUp.signal,
+    });
+    await running;
+    expect(abandoned).toBe(false);
+    hangUp.abort();
+    await expect(request).rejects.toThrow();
+    await expect.poll(() => abandoned).toBe(true);
+    grant.revoke();
   });
 
   it('refuses requests without a grant token', async () => {

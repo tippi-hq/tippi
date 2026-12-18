@@ -55,7 +55,9 @@ const CANCEL_GRACE_MS = 2000;
  */
 export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult> {
   const { client, ndJsonStream, PROTOCOL_VERSION } = await import('@agentclientprotocol/sdk');
-  const launch = await launchSpec(options.kind, options.modelId, () => codexPath(options));
+  const launch = await launchSpec(options.kind, options.modelId, options.mcpServers, () =>
+    codexPath(options),
+  );
   const child = spawn(launch.command, launch.args, {
     cwd: options.cwd,
     env: { ...process.env, ...launch.env },
@@ -97,7 +99,7 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
           clientInfo: { name: 'tippi', version: '1' },
         });
         const session = await agent
-          .buildSession({ cwd: options.cwd, mcpServers: options.mcpServers })
+          .buildSession({ cwd: options.cwd, mcpServers: launch.mcpServers })
           .start();
         const cancel = () => {
           void agent.notify('session/cancel', { sessionId: session.sessionId });

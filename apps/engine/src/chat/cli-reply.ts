@@ -52,15 +52,14 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
     await mkdir(cwd, { recursive: true });
     const grant = options.grants.grant({
       tools: options.tools,
-      run: async (tool, input, call) => {
+      run: async (tool, input, { signal, ...call }) => {
         const activity = { type: 'tool' as const, ...call };
         options.onActivity({ ...activity, state: 'running' });
-        const output = await runTool(
-          tool,
-          tool.name,
-          input,
-          toolContextOf(context, options.onActivity, options.release),
-        );
+        const toolContext = toolContextOf(context, options.onActivity, options.release);
+        const output = await runTool(tool, tool.name, input, {
+          ...toolContext,
+          signal: AbortSignal.any([toolContext.signal, signal]),
+        });
         options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
         return output;
       },

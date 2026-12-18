@@ -19,13 +19,19 @@ import { loadRoles } from '../src/agents/roles.js';
 import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { ReplyMessages } from '../src/chat/reply-messages.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
+import { transaction } from '../src/db/transaction.js';
 import { Notifier } from '../src/notifications/notifier.js';
+import { readJournal } from '../src/tasks/journal.js';
+import { releaseGate } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
+import { createStageContext, EscalationError } from '../src/tasks/stage-context.js';
 import { toTaskDto } from '../src/tasks/task-store.js';
 import { toolCatalog } from '../src/tools/catalog.js';
+import { toolContextOf } from '../src/tools/run-tool.js';
 import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -34,16 +40,25 @@ import { defaultModels, mockModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
+/** A task kind that only waits, for driving a CLI agent's held call by hand. */
+const HELD = 'held-call';
 
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 5, text: 5, reasoning: undefined },
 };
 
-const toolCall = (toolName: string, input: string) => ({
+const toolCall = (toolName: string, input: string, text = '') => ({
   stream: simulateReadableStream({
     chunks: [
-      { type: 'tool-call' as const, toolCallId: 'call-1', toolName, input },
+      ...(text
+        ? [
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: text },
+            { type: 'text-end' as const, id: 't' },
+          ]
+        : []),
+      { type: 'tool-call' as const, toolCallId: `call-${toolName}`, toolName, input },
       {
         type: 'finish' as const,
         finishReason: { unified: 'tool-calls' as const, raw: undefined },
@@ -53,15 +68,40 @@ const toolCall = (toolName: string, input: string) => ({
   }),
 });
 
+const answer = (text: string) => ({
+  stream: simulateReadableStream({
+    chunks: [
+      { type: 'text-start' as const, id: 't' },
+      { type: 'text-delta' as const, id: 't', delta: text },
+      { type: 'text-end' as const, id: 't' },
+      {
+        type: 'finish' as const,
+        finishReason: { unified: 'stop' as const, raw: undefined },
+        usage,
+      },
+    ],
+  }),
+});
+
+type Prompt = Parameters<MockLanguageModelV4['doStream']>[0]['prompt'];
+
+/** What the last tool call returned, as the model saw it; empty before any call. */
+const lastToolOutput = (prompt: Prompt): string => {
+  const results = prompt.filter((message) => message.role === 'tool').at(-1);
+  return results
+    ? JSON.stringify(results.content.map((part) => ('output' in part ? part.output : part)))
+    : '';
+};
+
 /**
- * Calls `send_note` once, then answers in text after seeing the tool's result. With `keyRevoked`,
- * the provider rejects the key instead of answering.
+ * Says it will send a note and calls `send_note`, then answers with what the tool returned. With
+ * `keyRevoked`, the provider rejects the key instead of answering.
  */
 function noteModel({ keyRevoked = false } = {}) {
   return new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
-      const sawResult = prompt.some((message) => message.role === 'tool');
-      if (sawResult && keyRevoked) {
+      const output = lastToolOutput(prompt);
+      if (output && keyRevoked) {
         throw new APICallError({
           message: 'Invalid API key',
           url: 'https://provider.test',
@@ -69,26 +109,23 @@ function noteModel({ keyRevoked = false } = {}) {
           statusCode: 401,
         });
       }
-      if (sawResult) {
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: 'text-start' as const, id: 't' },
-              { type: 'text-delta' as const, id: 't', delta: 'Handled.' },
-              { type: 'text-end' as const, id: 't' },
-              {
-                type: 'finish' as const,
-                finishReason: { unified: 'stop' as const, raw: undefined },
-                usage,
-              },
-            ],
-          }),
-        };
-      }
-      return toolCall('send_note', '{"to":"sam","text":"hello"}');
+      if (output) return answer(`Saw ${output}`);
+      return toolCall('send_note', '{"to":"sam","text":"hello"}', 'Sending it.');
     },
   });
 }
+
+/** Looks the team up, creates a ticket in it, then names the ticket: two approvals in a row. */
+const ticketModel = () =>
+  new MockLanguageModelV4({
+    doStream: async ({ prompt }) => {
+      const output = lastToolOutput(prompt);
+      if (output.includes('team-7')) return toolCall('create_ticket', '{"teamId":"team-7"}');
+      const created = output.match(/TP-\d+/)?.[0];
+      if (created) return answer(`Created ${created}.`);
+      return toolCall('find_team', '{"name":"tippi"}');
+    },
+  });
 
 /** Never stops calling tools, so the agent runs out of turns and asks the user how to go on. */
 const restlessModel = () =>
@@ -102,12 +139,15 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let events: ServerEvent[];
   let service: ChatService;
   let sent: { to: string; text: string }[];
+  let ran: string[];
+  let sendNote: ReturnType<typeof defineTool>;
   let model: MockLanguageModelV4;
 
   beforeEach(async () => {
     sent = [];
+    ran = [];
     model = noteModel();
-    const sendNote = defineTool({
+    sendNote = defineTool({
       name: 'send_note',
       group: 'web',
       description: 'Send a note to someone',
@@ -119,10 +159,31 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         return { sent: true };
       },
     });
+    const external = (name: string, input: z.ZodObject, value: unknown) =>
+      defineTool({
+        name,
+        group: 'web',
+        description: name,
+        input,
+        label: () => name,
+        external: { actionType: `ticket.${name}` },
+        run: async () => {
+          ran.push(name);
+          return value;
+        },
+      });
+    const ticketTools = [
+      external('find_team', z.object({ name: z.string() }), { teamId: 'team-7' }),
+      external('create_ticket', z.object({ teamId: z.string() }), { id: 'TP-301' }),
+    ];
     let handlers: StageHandlers | undefined;
+    const wait = async (): Promise<never> => {
+      throw new EscalationError('Waiting on the test');
+    };
+    const waits = { frame: wait, work: wait, check: wait, release: wait };
     harness = await createHarness(
       await freshDatabase(kind),
-      (taskKind) => (taskKind === CHAT_TASK ? handlers : undefined),
+      (taskKind) => (taskKind === CHAT_TASK ? handlers : taskKind === HELD ? waits : undefined),
       { approval: approvalDecided(approvals) },
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
@@ -143,7 +204,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       chat,
       agents,
       models: mockModels(() => model),
-      tools: toolCatalog([sendNote]),
+      tools: toolCatalog([sendNote, ...ticketTools]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       home: tmpdir(),
@@ -161,13 +222,17 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     await harness.stop();
   });
 
-  const ask = async () => {
+  const ask = async (content = 'Tell Sam hello') => {
     const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
-    const { reply } = await service.send(TENANT, session.id, {
-      content: 'Tell Sam hello',
-      attachments: [],
-    });
+    const { reply } = await service.send(TENANT, session.id, { content, attachments: [] });
     return { session, reply };
+  };
+
+  /** The agent's last message in the chat: after an approval, a new one below the card. */
+  const lastReply = async (session: Session): Promise<Message> => {
+    const last = (await chat.listMessages(TENANT, session.id)).at(-1);
+    if (last?.author !== 'agent') throw new Error('no reply');
+    return last;
   };
 
   const settled = async (reply: Message, state: string) =>
@@ -178,12 +243,14 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       .toBe(state);
 
   const pending = async (session: Session): Promise<Approval> => {
-    const [approval] = await approvals.ofSession(TENANT, session.id);
-    if (approval?.status !== 'pending') throw new Error('no pending approval');
+    const approval = (await approvals.ofSession(TENANT, session.id)).find(
+      (each) => each.status === 'pending',
+    );
+    if (!approval) throw new Error('no pending approval');
     return approval;
   };
 
-  it('asks in the chat before acting, then acts exactly once', async () => {
+  it('asks in the chat before acting, acts once, and carries on with the result', async () => {
     const { session, reply } = await ask();
     await settled(reply, 'waiting');
     expect(sent).toEqual([]);
@@ -194,14 +261,96 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       input: { to: 'sam', text: 'hello' },
     });
     expect(events).toContainEqual({ type: 'approval', approval });
-    expect((await chat.getMessage(TENANT, reply.id))?.status).toBe('complete');
+    // The reply so far stays above the card, complete, without the call it waits on.
+    expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({
+      status: 'complete',
+      content: 'Sending it.',
+      parts: [],
+    });
 
     await approvals.decide(TENANT, approval.id, { decision: 'approve' });
     await settled(reply, 'done');
     expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
     expect((await approvals.get(TENANT, approval.id))?.status).toBe('done');
-    const messages = await chat.listMessages(TENANT, session.id);
-    expect(messages.at(-1)?.content).toBe('Done: Send a note to sam');
+    const continued = await lastReply(session);
+    expect(continued.id).not.toBe(reply.id);
+    expect(continued).toMatchObject({ status: 'complete', replyTo: reply.replyTo });
+    expect(continued.createdAt).toBeGreaterThanOrEqual(approval.createdAt);
+    expect(continued.content).toContain('"sent":true');
+    const task = reply.taskId ? await harness.tasks.get(TENANT, reply.taskId) : undefined;
+    expect(task?.result).toEqual({ replyId: continued.id });
+  });
+
+  it('retries a reply split at an approval as one new attempt, stopping its other parts', async () => {
+    const { session, reply } = await ask();
+    await settled(reply, 'waiting');
+    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    await settled(reply, 'done');
+    const continued = await lastReply(session);
+
+    const retried = await service.retry(TENANT, continued.id);
+    expect(retried.taskId).not.toBe(reply.taskId);
+    expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({
+      status: 'stopped',
+      content: 'Sending it.',
+    });
+  });
+
+  it('finishes a chain of approved steps, using each result in the next', async () => {
+    model = ticketModel();
+    const { session, reply } = await ask('Create a ticket in the tippi project');
+    await settled(reply, 'waiting');
+    const lookup = await pending(session);
+    expect(lookup.action.tool).toBe('find_team');
+    await approvals.decide(TENANT, lookup.id, { decision: 'approve' });
+
+    await expect
+      .poll(() => pending(session).then((next) => next.action))
+      .toMatchObject({
+        tool: 'create_ticket',
+        input: { teamId: 'team-7' },
+      });
+    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    await settled(reply, 'done');
+    expect(ran).toEqual(['find_team', 'create_ticket']);
+    expect((await lastReply(session)).content).toBe('Created TP-301.');
+  });
+
+  it('carries on once every approval a turn asked for is decided', async () => {
+    model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        const output = lastToolOutput(prompt);
+        if (output) return answer(`Saw ${output}`);
+        return {
+          stream: simulateReadableStream({
+            chunks: ['sam', 'kim'].map((to) => ({
+              type: 'tool-call' as const,
+              toolCallId: `call-${to}`,
+              toolName: 'send_note',
+              input: JSON.stringify({ to, text: 'hello' }),
+            })),
+          }),
+        };
+      },
+    });
+    const { session, reply } = await ask('Tell Sam and Kim hello');
+    await settled(reply, 'waiting');
+    const [first, second] = await approvals.ofSession(TENANT, session.id);
+    if (!first || !second) throw new Error('expected two approvals');
+    await approvals.decide(TENANT, first.id, { decision: 'approve' });
+    await expect
+      .poll(async () => reply.taskId && (await harness.tasks.get(TENANT, reply.taskId))?.waitingFor)
+      .toEqual({ kind: 'approval', approvalId: second.id });
+    expect(sent).toEqual([]);
+
+    await approvals.decide(TENANT, second.id, { decision: 'decline' });
+    await settled(reply, 'done');
+    expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
+    const replies = (await chat.listMessages(TENANT, session.id)).filter(
+      (message) => message.taskId === reply.taskId,
+    );
+    expect(replies.map((message) => message.id)).toEqual([reply.id, (await lastReply(session)).id]);
+    expect((await lastReply(session)).content).toMatch(/"sent":true.*the user declined it/);
   });
 
   it('never acts on a declined action, and says so', async () => {
@@ -211,11 +360,231 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     await approvals.decide(TENANT, approval.id, { decision: 'decline' });
     await settled(reply, 'done');
     expect(sent).toEqual([]);
-    const messages = await chat.listMessages(TENANT, session.id);
-    expect(messages.at(-1)?.content).toContain('you declined it');
+    const continued = await lastReply(session);
+    expect(continued.id).not.toBe(reply.id);
+    expect(continued.content).toContain('the user declined it');
     await expect(approvals.decide(TENANT, approval.id, { decision: 'approve' })).rejects.toThrow(
       'Already decided',
     );
+  });
+
+  describe("a CLI agent's held call", () => {
+    /** The release gate as a CLI agent's task gets it, with how often it moved on. */
+    const holdGate = async (tool = sendNote) => {
+      const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+      const task = await transaction(harness.db, (tx) =>
+        harness.tasks.create(tx, {
+          tenantId: TENANT,
+          kind: HELD,
+          goal: 'Tell Sam hello',
+          doneWhen: 'Sent',
+          trigger: { kind: 'user' },
+          owner: 'user',
+          scope: { tools: [], connectors: [] },
+          budget: {},
+          agentId: session.agentId,
+          sessionId: session.id,
+        }),
+      );
+      const context = createStageContext(
+        { db: harness.db, clock: systemClock, tasks: harness.tasks },
+        task,
+        'work',
+        1,
+        [],
+        new AbortController().signal,
+        { add: () => {} },
+      );
+      const decided = { count: 0 };
+      const release = releaseGate({ db: harness.db, approvals }, context, session.agentId, {
+        kind: 'hold',
+        onHold: async () => {},
+        onDecided: async () => {
+          decided.count++;
+        },
+      });
+      const call = (signal = new AbortController().signal) =>
+        release(tool, { to: 'sam', text: 'hello' }, 'Send a note to sam', {
+          ...toolContextOf(context),
+          signal,
+        });
+      const waiting = () => expect.poll(() => pending(session).catch(() => undefined));
+      return { session, task, context, call, decided, waiting };
+    };
+
+    it('stays open until the user decides, then runs the action once', async () => {
+      const { session, call, decided, waiting } = await holdGate();
+      const held = call();
+      await waiting().toBeDefined();
+      expect(sent).toEqual([]);
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await expect(held).resolves.toEqual({ ok: true, value: { sent: true } });
+      expect(decided.count).toBe(1);
+      // Called again, as after a restart, it answers from the record without acting twice.
+      await expect(call()).resolves.toEqual({ ok: true, value: { sent: true } });
+      expect(sent).toHaveLength(1);
+      expect(decided.count).toBe(1);
+    });
+
+    /** A chat message and the reply a CLI agent's task fills, split at its decisions. */
+    const cliReplies = async () => {
+      const { session, task, context } = await holdGate();
+      const [message, reply] = await transaction(harness.db, async (tx) => {
+        const base = { tenantId: TENANT, sessionId: session.id, attachments: [] };
+        return [
+          await chat.insertMessage(tx, {
+            ...base,
+            author: 'user',
+            agentId: null,
+            taskId: null,
+            replyTo: null,
+            content: 'Tell Sam hello',
+            status: 'complete',
+          }),
+          await chat.insertMessage(tx, {
+            ...base,
+            author: 'agent',
+            agentId: session.agentId,
+            taskId: task.id,
+            replyTo: null,
+            content: '',
+            status: 'streaming',
+          }),
+        ];
+      });
+      const deps = { db: harness.db, events: harness.events, chat };
+      const replies = await ReplyMessages.open(deps, context, message, reply.id);
+      return { session, context, message, reply, replies };
+    };
+
+    it('moves what the agent does after the decision below the card', async () => {
+      const { message, reply, replies } = await cliReplies();
+      const call = { type: 'tool' as const, callId: 'c1', tool: 'send_note', label: 'Send a note' };
+      replies.delta('Sending it.');
+      replies.activity({ ...call, state: 'running' });
+      await replies.hold();
+      // While the user decides, the reply above the card is done, so the chat can take a message.
+      expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({ status: 'complete' });
+      await replies.next();
+      replies.activity({ ...call, state: 'done' });
+      replies.delta('Sent.');
+      await replies.save({});
+      // The held call shows as its card, not as a step still running above it.
+      expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({
+        content: 'Sending it.',
+        parts: [],
+        status: 'complete',
+      });
+      expect(await chat.getMessage(TENANT, replies.id)).toMatchObject({
+        content: 'Sent.',
+        parts: [{ ...call, state: 'done' }],
+        replyTo: message.id,
+      });
+    });
+
+    it('continues calls decided together in one message, without repeating the reply', async () => {
+      const { session, reply, replies } = await cliReplies();
+      replies.delta('Sending both.');
+      await Promise.all([replies.hold(), replies.hold()]);
+      await Promise.all([replies.next(), replies.next()]);
+      // The agent said nothing more: its whole reply was the text above the cards.
+      replies.finish('Sending both.');
+      await replies.save({});
+      const agentMessages = (await chat.listMessages(TENANT, session.id)).filter(
+        (each) => each.taskId === reply.taskId && each.id !== reply.id,
+      );
+      expect(agentMessages.map((each) => each.id)).toEqual([replies.id]);
+      expect(agentMessages[0]?.content).toBe('');
+      expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({ content: 'Sending both.' });
+    });
+
+    it('expires the call the agent hung up on, and moves the reply on', async () => {
+      const { session, call, decided, waiting } = await holdGate();
+      const hangUp = new AbortController();
+      const held = call(hangUp.signal);
+      await waiting().toBeDefined();
+      const approval = await pending(session);
+      hangUp.abort();
+      await held.catch(() => undefined);
+      expect(await approvals.get(TENANT, approval.id)).toMatchObject({ status: 'expired' });
+      expect(decided.count).toBe(1);
+      expect(sent).toEqual([]);
+    });
+
+    it('stops a message the run before a crash moved on to, once the rerun finishes', async () => {
+      const { context, message, reply, replies } = await cliReplies();
+      await replies.hold();
+      await replies.next();
+      const leftover = replies.id;
+      // The CLI agent starts over after a crash, so the rerun writes to the first message again.
+      const deps = { db: harness.db, events: harness.events, chat };
+      const journal = await readJournal(harness.db, TENANT, context.task.id);
+      const rerunContext = createStageContext(
+        { db: harness.db, clock: systemClock, tasks: harness.tasks },
+        context.task,
+        'work',
+        1,
+        journal,
+        new AbortController().signal,
+        { add: () => {} },
+      );
+      const rerun = await ReplyMessages.open(deps, rerunContext, message, reply.id);
+      expect(rerun.id).toBe(reply.id);
+      await rerun.save({ status: 'complete' });
+      await rerun.stopLeftovers();
+      expect(await chat.getMessage(TENANT, leftover)).toMatchObject({ status: 'stopped' });
+    });
+
+    it('answers a failed action with its failure when asked again, never running it twice', async () => {
+      const attempts: unknown[] = [];
+      const failing = defineTool({
+        name: 'send_note',
+        group: 'web',
+        description: 'Send a note to someone',
+        input: z.object({ to: z.string(), text: z.string() }),
+        label: ({ to }) => `Send a note to ${to}`,
+        external: { actionType: 'note.send' },
+        run: async (input) => {
+          attempts.push(input);
+          throw new Error('Mail server down');
+        },
+      });
+      const { session, call, waiting } = await holdGate(failing);
+      const held = call();
+      await waiting().toBeDefined();
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      const failed = { ok: false, error: 'Mail server down' };
+      await expect(held).resolves.toEqual(failed);
+      await expect(call()).resolves.toEqual(failed);
+      expect(attempts).toHaveLength(1);
+    });
+
+    it('expires what the agent stopped waiting for, and never acts on it', async () => {
+      const { session, task, call, decided, waiting } = await holdGate();
+      const held = call();
+      await waiting().toBeDefined();
+      const approval = await pending(session);
+      await approvals.expirePending(TENANT, { taskId: task.id });
+      await expect(held).resolves.toMatchObject({
+        ok: false,
+        error: expect.stringContaining('in time'),
+      });
+      expect(decided.count).toBe(0);
+      expect(events).toContainEqual({
+        type: 'approval',
+        approval: { ...approval, status: 'expired' },
+      });
+      await expect(approvals.decide(TENANT, approval.id, { decision: 'approve' })).rejects.toThrow(
+        'Already decided',
+      );
+      expect(sent).toEqual([]);
+      // Asked again, as after a restart or on another model, it is a new question.
+      const again = call();
+      await waiting().toMatchObject({ id: expect.not.stringMatching(approval.id) });
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await expect(again).resolves.toEqual({ ok: true, value: { sent: true } });
+      expect(sent).toHaveLength(1);
+    });
   });
 
   describe('notifications', () => {
@@ -279,9 +648,9 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         type: 'finished',
         urgency: 'normal',
         sessionId: session.id,
-        focusId: reply.id,
+        focusId: (await lastReply(session)).id,
         title,
-        body: (await chat.getMessage(TENANT, reply.id))?.content,
+        body: (await lastReply(session)).content,
         sound: false,
       });
     });
@@ -325,7 +694,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
       await handled(reply, 'failed');
       expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
-      expect((await chat.getMessage(TENANT, reply.id))?.status).toBe('failed');
+      expect((await lastReply(session)).status).toBe('failed');
       expect(posted().at(-1)).toMatchObject({
         id: `task:${reply.taskId}`,
         type: 'error',

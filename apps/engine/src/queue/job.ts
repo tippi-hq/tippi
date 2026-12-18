@@ -19,7 +19,8 @@ export interface LaneConfig {
 }
 
 export const DEFAULT_LANES: Record<Lane, LaneConfig> = {
-  llm: { leaseMs: 60_000, maxAttempts: 5, concurrency: 8 },
+  // High because a CLI agent's run holds its slot while it waits for an approval (TP-254).
+  llm: { leaseMs: 60_000, maxAttempts: 5, concurrency: 32 },
   sandbox: { leaseMs: 300_000, maxAttempts: 3, concurrency: 2 },
   connector: { leaseMs: 60_000, maxAttempts: 5, concurrency: 8 },
   system: { leaseMs: 60_000, maxAttempts: 3, concurrency: 2 },

@@ -1,5 +1,4 @@
 import { Approval, type DecideApproval } from '@tippi/protocol';
-import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
@@ -36,7 +35,7 @@ function approvalFromRow(row: ApprovalRow): Approval {
     taskId: row.task_id,
     agentId: row.agent_id,
     action: parseJson(Action, row.action, 'approvals.action'),
-    status: z.enum(['pending', 'approved', 'declined', 'done']).parse(row.status),
+    status: Approval.shape.status.parse(row.status),
     createdAt: Number(row.created_at),
     decidedAt: row.decided_at === null ? null : Number(row.decided_at),
   };
@@ -86,7 +85,10 @@ export class Approvals {
     return row && approvalFromRow(row);
   }
 
-  /** The approval already asked for this action in this task, if any. */
+  /**
+   * The approval already asked for this action in this task, if any. An expired one doesn't
+   * count: nobody decided it, so after a restart or another model the action is asked again.
+   */
   async forAction(
     tenantId: string,
     taskId: string,
@@ -98,6 +100,7 @@ export class Approvals {
       .where('tenant_id', '=', tenantId)
       .where('task_id', '=', taskId)
       .where('action_key', '=', actionKey)
+      .where('status', '!=', 'expired')
       .executeTakeFirst();
     return row && approvalFromRow(row);
   }
@@ -141,6 +144,75 @@ export class Approvals {
       .execute();
     const approval = await this.get(tenantId, id, tx);
     if (approval) tx.afterCommit(() => this.#publish(tenantId, approval));
+  }
+
+  /**
+   * Resolves once the user has decided, or rejects when `signal` aborts. Only CLI agents hold a
+   * call open like this; they run on the user's Mac, where one engine process holds both ends.
+   */
+  decision(tenantId: string, id: string, signal: AbortSignal): Promise<Approval> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const settle = (finish: () => void) => {
+        if (settled) return;
+        settled = true;
+        unsubscribe();
+        signal.removeEventListener('abort', onAbort);
+        finish();
+      };
+      const onAbort = () => settle(() => reject(signal.reason));
+      // Events only hint that something changed; the row is the truth.
+      const check = () =>
+        this.get(tenantId, id).then(
+          (approval) => {
+            if (!approval) settle(() => reject(new ApprovalError('Not found', 'not-found')));
+            else if (approval.status !== 'pending') settle(() => resolve(approval));
+          },
+          (error: unknown) => settle(() => reject(error)),
+        );
+      const unsubscribe = this.events.subscribe(({ tenantId: tenant, event }) => {
+        if (tenant === tenantId && event.type === 'approval' && event.approval.id === id) {
+          void check();
+        }
+      });
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
+      else void check();
+    });
+  }
+
+  /**
+   * The agent stopped waiting: what is still pending, in its whole task or one call, can no longer
+   * be done.
+   */
+  async expirePending(tenantId: string, where: { taskId: string } | { id: string }): Promise<void> {
+    await transaction(this.db, async (tx) => {
+      const pending = await tx.db
+        .selectFrom('approvals')
+        .selectAll()
+        .where('tenant_id', '=', tenantId)
+        .where(
+          'taskId' in where ? 'task_id' : 'id',
+          '=',
+          'taskId' in where ? where.taskId : where.id,
+        )
+        .where('status', '=', 'pending')
+        .execute();
+      if (pending.length === 0) return;
+      await tx.db
+        .updateTable('approvals')
+        .set({ status: 'expired' })
+        .where(
+          'id',
+          'in',
+          pending.map((row) => row.id),
+        )
+        .execute();
+      for (const row of pending) {
+        const expired: Approval = { ...approvalFromRow(row), status: 'expired' };
+        tx.afterCommit(() => this.#publish(tenantId, expired));
+      }
+    });
   }
 
   async #list(tenantId: string, column: 'task_id' | 'session_id', value: string) {

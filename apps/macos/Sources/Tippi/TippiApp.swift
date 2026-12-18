@@ -22,6 +22,11 @@ struct TippiApp: App {
         }
         .windowToolbarStyle(.unifiedCompact)
         .defaultSize(width: 1240, height: 820)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About tippi") { appDelegate.showAbout() }
+            }
+        }
 
         MenuBarExtra {
             MenuPanel(
@@ -46,6 +51,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let power = Power()
     private(set) lazy var updates = AppUpdates(engine: engine)
     private var sandboxes: SandboxHost?
+
+    /// The standard About panel, with the release that runs: engine updates (TP-266) move it past
+    /// the app's own Info.plist, and Settings shows the same version and build (TP-259).
+    func showAbout() {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if let running = engine.running {
+            options[.applicationVersion] = running.version
+            options[.version] = String(running.build)
+        }
+        NSApp.orderFrontStandardAboutPanel(options: options)
+        NSApp.activate()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Writing to an engine that just exited must fail the write, not kill the app.

@@ -37,7 +37,8 @@ final class EngineProcess {
     private var process: Process?
     /// Where the engine reads the app's lines: Sparkle's progress and the menu bar's Install.
     private var input: FileHandle?
-    private var running: EngineBuild?
+    /// The engine build running now, which may be newer than the app (TP-266).
+    private(set) var running: EngineBuild?
     /// Downloaded builds that failed to start, in case their marker could not be written.
     private var failedBuilds: Set<Int> = []
     private var quickFailures = 0

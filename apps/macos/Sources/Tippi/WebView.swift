@@ -55,9 +55,10 @@ struct WebView: NSViewRepresentable {
 
     /// Tells the page it runs in the Mac app, and lets the empty parts of its top row move the
     /// window, as a title bar would: a web view never moves the window itself. The web view's
-    /// right-click menu (Reload, Back) is left out, except in text fields and on selected text,
-    /// where it offers Cut, Copy and Paste.
-    private static let shellScript = WKUserScript(
+    /// right-click menu is a browser's (Reload, Back, Look Up, Copy Link with Highlight), so it's
+    /// left out everywhere but text fields and editors, where it offers Cut, Copy and Paste.
+    /// Selected text still copies with ⌘C.
+    static let shellScript = WKUserScript(
         source: """
         document.documentElement.dataset.shell = 'mac';
         addEventListener('mousedown', (event) => {
@@ -66,7 +67,7 @@ struct WebView: NSViewRepresentable {
           window.webkit.messageHandlers.window.postMessage(event.detail === 2 ? 'double-click' : 'drag');
         });
         addEventListener('contextmenu', (event) => {
-          if (event.target.closest('input, textarea, [contenteditable]') || !getSelection().isCollapsed) return;
+          if (event.target.closest('input, textarea, [contenteditable]')) return;
           event.preventDefault();
         });
         """,

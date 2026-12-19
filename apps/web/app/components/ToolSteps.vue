@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ReplyStep, ToolStep } from '@tippi/protocol';
 import { countUnder, stepBlocks } from '~/composables/replyBlocks';
-import { stepState } from '~/composables/steps';
+import { showsCommand, stepState } from '~/composables/steps';
 
 /**
  * Tool calls made one after another: the last few show, the rest fold. Each opens to what went in
@@ -51,7 +51,7 @@ function toggle(step: ToolStep) {
     <li v-for="step in shown" :key="step.id" class="flex flex-col gap-1">
       <button
         type="button"
-        class="flex min-w-0 items-center gap-2 self-start text-start"
+        class="flex max-w-full min-w-0 items-start gap-2 self-start text-start"
         :class="[
           STATE_COLOR[state(step)],
           opens(step) ? 'hover:text-(--text)' : 'cursor-default',
@@ -62,15 +62,15 @@ function toggle(step: ToolStep) {
       >
         <UIcon
           :name="STATE_ICON[state(step)]"
-          class="size-3 shrink-0"
+          class="mt-1 size-3 shrink-0"
           :class="{ 'tp-spin': state(step) === 'running', '[--icon-stroke:2.5]': state(step) === 'done' }"
         />
-        <span class="min-w-0 truncate">{{ step.label }}</span>
+        <span class="min-w-0" :class="showsCommand(step) ? 'font-mono text-[12px] wrap-anywhere' : 'truncate'">{{ step.label }}</span>
         <span v-if="under(step)" class="shrink-0 text-(--text-3)">· {{ under(step) }} {{ under(step) === 1 ? 'step' : 'steps' }}</span>
         <UIcon
           v-if="opens(step)"
           name="i-tabler-chevron-right"
-          class="size-3 shrink-0 text-(--text-3) transition-transform"
+          class="mt-1 size-3 shrink-0 text-(--text-3) transition-transform"
           :class="{ 'rotate-90': isOpen(step) }"
         />
       </button>

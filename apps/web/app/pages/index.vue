@@ -64,15 +64,14 @@ watch(choices, () => {
 
 <template>
   <UDashboardPanel id="new-chat">
-    <template #header>
-      <UDashboardNavbar :ui="{ left: 'flex-1' }">
-        <template #left>
-          <ChatTabs />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
     <template #body>
+      <Teleport defer to="#top-bar">
+        <UDashboardNavbar :ui="{ root: 'h-10 border-b-0', left: 'flex-1' }">
+          <template #left>
+            <ChatTabs />
+          </template>
+        </UDashboardNavbar>
+      </Teleport>
       <div class="tp-stagger mx-auto flex h-full w-full max-w-174 flex-col justify-center gap-6 pb-24">
         <template v-if="loaded && choices.length === 0">
           <div class="flex flex-col gap-2">

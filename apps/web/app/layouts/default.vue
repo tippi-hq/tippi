@@ -153,106 +153,126 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
 </script>
 
 <template>
-  <UDashboardGroup unit="px" class="bg-(--app) text-[13px]">
-    <UDashboardSidebar
-      v-model:collapsed="sidebarCollapsed"
-      collapsible
-      :inert="sidebarCollapsed"
-      :default-size="240"
-      :collapsed-size="0"
-      :ui="{
-        // Not Nuxt UI's min-h-svh: under CSS zoom (text size in a browser) it outgrows the window.
-        root: 'tp-slide min-h-0 min-w-0 overflow-hidden border-e-0 bg-(--app)',
-        header: 'h-auto p-0',
-        // While the width closes, the contents keep theirs and fade, so they clip instead of wrapping.
-        body: 'gap-0 px-2 py-0 transition-opacity duration-200 lg:w-60 in-data-[collapsed=true]:opacity-0',
-        // Ends where the panel does, 8px above the window's edge.
-        footer: 'gap-1.5 px-2 pt-1 pb-2 ps-3 transition-opacity duration-200 lg:w-60 in-data-[collapsed=true]:opacity-0',
-      }"
-    >
-      <template #header>
-        <!-- On wide windows this only holds the row's place: the row itself is drawn over the window below. -->
-        <SidebarHeader v-model:collapsed="sidebarCollapsed" class="w-full lg:invisible" />
-      </template>
+  <UDashboardGroup unit="px" class="flex-col bg-(--app) text-[13px]">
+    <!-- The top row never moves: the logo and toggle, then the page's own bar, such as its open
+         chats. Collapsing the sidebar widens only the panel under it. -->
+    <div class="flex shrink-0 lg:h-10">
+      <SidebarHeader v-model:collapsed="sidebarCollapsed" class="w-60 shrink-0 max-lg:hidden" />
+      <div id="top-bar" class="min-w-0 flex-1 lg:pe-2" />
+    </div>
+    <div class="flex min-h-0 flex-1">
+      <UDashboardSidebar
+        v-model:collapsed="sidebarCollapsed"
+        collapsible
+        :inert="sidebarCollapsed"
+        :default-size="240"
+        :collapsed-size="0"
+        :ui="{
+          // Not Nuxt UI's min-h-svh: under CSS zoom (text size in a browser) it outgrows the window.
+          root: 'tp-slide min-h-0 min-w-0 overflow-hidden border-e-0 bg-(--app)',
+          header: 'h-auto p-0',
+          // While the width closes, the contents keep theirs and fade, so they clip instead of wrapping.
+          body: 'gap-0 px-2 py-0 transition-opacity duration-200 lg:w-60 in-data-[collapsed=true]:opacity-0',
+          // Ends where the panel does, 8px above the window's edge.
+          footer: 'gap-1.5 px-2 pt-1 pb-2 ps-3 transition-opacity duration-200 lg:w-60 in-data-[collapsed=true]:opacity-0',
+        }"
+      >
+        <template #header>
+          <!-- On wide windows the row is drawn once, in the top row above the sidebar. -->
+          <SidebarHeader v-model:collapsed="sidebarCollapsed" class="w-full lg:hidden" />
+        </template>
 
-      <SettingsNav v-if="inSettings" />
-      <template v-else>
-        <div class="mt-1 flex flex-col gap-px">
-          <SidebarLink icon="i-tabler-edit" label="New chat" to="/">
-            <UKbd value="⌘N" />
-          </SidebarLink>
-          <SidebarLink icon="i-tabler-plug-connected" label="Connectors" to="/connectors">
-            <span v-if="connectorCount" class="text-[11px] text-(--text-3)">{{ connectorCount }}</span>
-          </SidebarLink>
-          <SidebarLink icon="i-tabler-search" label="Search" @click="searchOpen = true">
-            <UKbd value="⌘K" />
-          </SidebarLink>
-        </div>
-
-        <nav aria-labelledby="chats-heading" class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
-          <div class="mt-3 flex h-7 shrink-0 items-center px-2">
-            <h2 id="chats-heading" class="text-[12px] font-medium text-(--text-3)">Chats</h2>
+        <SettingsNav v-if="inSettings" />
+        <template v-else>
+          <div class="mt-1 flex flex-col gap-px">
+            <SidebarLink icon="i-tabler-edit" label="New chat" to="/">
+              <UKbd value="⌘N" />
+            </SidebarLink>
+            <SidebarLink icon="i-tabler-plug-connected" label="Connectors" to="/connectors">
+              <span v-if="connectorCount" class="text-[11px] text-(--text-3)">{{ connectorCount }}</span>
+            </SidebarLink>
+            <SidebarLink icon="i-tabler-search" label="Search" @click="searchOpen = true">
+              <UKbd value="⌘K" />
+            </SidebarLink>
           </div>
-          <p v-if="sessions.length === 0" class="px-2 text-[12px] text-(--text-3)">No chats yet.</p>
-          <NuxtLink
-            v-for="row in chatRows"
-            :key="row.session.id"
-            :to="`/chat/${row.session.id}`"
-            class="tp-c flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-[12px]"
-            :class="[row.color, { 'bg-(--selected)': row.current, 'font-medium': row.unread }]"
-          >
-            <ChatActivityIcon :activity="row.state" :unread="row.unread" />
-            <span class="flex-1 truncate">{{ row.session.title }}</span>
-            <span class="text-[11px] font-normal text-(--text-3)">{{ row.age }}</span>
-          </NuxtLink>
-        </nav>
-        <SidebarLink
-          v-if="updateWaiting"
-          icon="i-tabler-circle-arrow-up"
-          label="Update ready"
-          to="/settings"
-          class="mb-1.5 shrink-0 bg-(--selected) font-medium text-(--strong)"
-        >
-          <span class="text-[11px] font-normal text-(--text-3)">build {{ updateWaiting.build }}</span>
-        </SidebarLink>
-      </template>
 
-      <template #footer>
-        <div class="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-          <span
-            class="relative flex size-7.5 shrink-0 items-center justify-center rounded-full bg-(--btn2) text-(--text)"
+          <nav aria-labelledby="chats-heading" class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
+            <div class="mt-3 flex h-7 shrink-0 items-center px-2">
+              <h2 id="chats-heading" class="text-[12px] font-medium text-(--text-3)">Chats</h2>
+            </div>
+            <p v-if="sessions.length === 0" class="px-2 text-[12px] text-(--text-3)">No chats yet.</p>
+            <NuxtLink
+              v-for="row in chatRows"
+              :key="row.session.id"
+              :to="`/chat/${row.session.id}`"
+              class="tp-c flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-[12px]"
+              :class="[row.color, { 'bg-(--selected)': row.current, 'font-medium': row.unread }]"
+            >
+              <ChatActivityIcon :activity="row.state" :unread="row.unread" />
+              <span class="flex-1 truncate">{{ row.session.title }}</span>
+              <span class="text-[11px] font-normal text-(--text-3)">{{ row.age }}</span>
+            </NuxtLink>
+          </nav>
+          <SidebarLink
+            v-if="updateWaiting"
+            icon="i-tabler-circle-arrow-up"
+            label="Update ready"
+            to="/settings"
+            class="mb-1.5 shrink-0 bg-(--selected) font-medium text-(--strong)"
           >
-            <UIcon name="i-tabler-device-laptop" class="size-4" />
+            <span class="text-[11px] font-normal text-(--text-3)">build {{ updateWaiting.build }}</span>
+          </SidebarLink>
+        </template>
+
+        <template #footer>
+          <div class="flex min-w-0 flex-1 items-center gap-2 px-1.5">
             <span
-              v-if="!connected"
-              class="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-2 border-(--app) bg-(--warn)"
+              class="relative flex size-7.5 shrink-0 items-center justify-center rounded-full bg-(--btn2) text-(--text)"
+            >
+              <UIcon name="i-tabler-device-laptop" class="size-4" />
+              <span
+                v-if="!connected"
+                class="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-2 border-(--app) bg-(--warn)"
+              />
+            </span>
+            <span class="flex min-w-0 flex-col leading-[15px]">
+              <span class="truncate text-[12px] font-medium text-(--text)">This Mac</span>
+              <span class="truncate text-[11px] text-(--text-3)">
+                {{ connected ? 'Local · not synced' : 'Reconnecting…' }}
+              </span>
+            </span>
+          </div>
+          <span class="relative">
+            <UButton
+              icon="i-tabler-settings"
+              color="neutral"
+              variant="ghost"
+              square
+              :to="inSettings ? returnTo : '/settings'"
+              :aria-label="inSettings ? 'Close settings' : updateWaiting ? 'Settings, update ready' : 'Settings'"
+              class="size-7"
+              :class="{ 'bg-(--selected) text-(--strong)': inSettings }"
+            />
+            <span
+              v-if="updateWaiting && !inSettings"
+              class="pointer-events-none absolute top-0.75 right-0.75 size-1.75 rounded-full bg-(--primary) shadow-[0_0_0_2px_var(--app)]"
             />
           </span>
-          <span class="flex min-w-0 flex-col leading-[15px]">
-            <span class="truncate text-[12px] font-medium text-(--text)">This Mac</span>
-            <span class="truncate text-[11px] text-(--text-3)">
-              {{ connected ? 'Local · not synced' : 'Reconnecting…' }}
-            </span>
-          </span>
+        </template>
+      </UDashboardSidebar>
+
+      <div
+        class="tp-slide relative m-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] border border-(--border) bg-(--panel) shadow-(--shadow-sm) lg:mt-0"
+        :class="{ 'lg:ms-0': !sidebarCollapsed }"
+      >
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+          <UpdateBanner class="mx-3 mt-3 shrink-0" />
+          <div class="flex min-h-0 min-w-0 flex-1">
+            <slot />
+          </div>
         </div>
-        <span class="relative">
-          <UButton
-            icon="i-tabler-settings"
-            color="neutral"
-            variant="ghost"
-            square
-            :to="inSettings ? returnTo : '/settings'"
-            :aria-label="inSettings ? 'Close settings' : updateWaiting ? 'Settings, update ready' : 'Settings'"
-            class="size-7"
-            :class="{ 'bg-(--selected) text-(--strong)': inSettings }"
-          />
-          <span
-            v-if="updateWaiting && !inSettings"
-            class="pointer-events-none absolute top-0.75 right-0.75 size-1.75 rounded-full bg-(--primary) shadow-[0_0_0_2px_var(--app)]"
-          />
-        </span>
-      </template>
-    </UDashboardSidebar>
+      </div>
+    </div>
 
     <UDashboardSearch
       v-model:open="searchOpen"
@@ -260,23 +280,5 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
       :color-mode="false"
       placeholder="Search chats, agents and pages"
     />
-
-    <!-- The top row never moves: collapsing closes the menu and chats under it, and the panel
-         slides beneath it, so the row becomes a title bar over the panel. -->
-    <SidebarHeader
-      v-model:collapsed="sidebarCollapsed"
-      class="absolute start-0 top-0 z-10 w-60 bg-(--app) max-lg:hidden"
-    />
-    <div
-      class="tp-slide relative m-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] border border-(--border) bg-(--panel) shadow-(--shadow-sm)"
-      :class="sidebarCollapsed ? 'lg:mt-10' : 'lg:ms-0'"
-    >
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <UpdateBanner class="mx-3 mt-3 shrink-0" />
-        <div class="flex min-h-0 min-w-0 flex-1">
-          <slot />
-        </div>
-      </div>
-    </div>
   </UDashboardGroup>
 </template>

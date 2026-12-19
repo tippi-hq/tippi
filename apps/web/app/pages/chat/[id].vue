@@ -227,23 +227,25 @@ onUnmounted(() => {
   <UDashboardPanel id="chat" :ui="{ body: 'flex-row gap-0 p-0 sm:p-0' }">
     <template #body>
       <div class="flex min-w-0 flex-1 flex-col">
-        <UDashboardNavbar :ui="{ root: 'gap-2', left: 'flex-1' }">
-          <template #left>
-            <ChatTabs :current="sessionId" />
-          </template>
-          <template #right>
-            <UButton
-              icon="i-tabler-layout-sidebar-right"
-              color="neutral"
-              variant="ghost"
-              square
-              :aria-pressed="paneOpen"
-              aria-label="Toggle the side panel: artifacts, terminal and files"
-              :ui="{ leadingIcon: 'size-4' }"
-              @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
-            />
-          </template>
-        </UDashboardNavbar>
+        <Teleport defer to="#top-bar">
+          <UDashboardNavbar :ui="{ root: 'h-10 gap-2 border-b-0', left: 'flex-1' }">
+            <template #left>
+              <ChatTabs :current="sessionId" />
+            </template>
+            <template #right>
+              <UButton
+                icon="i-tabler-layout-sidebar-right"
+                color="neutral"
+                variant="ghost"
+                square
+                :aria-pressed="paneOpen"
+                aria-label="Toggle the side panel: artifacts, terminal and files"
+                :ui="{ leadingIcon: 'size-4' }"
+                @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
+              />
+            </template>
+          </UDashboardNavbar>
+        </Teleport>
         <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto select-text">
           <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 pt-6 pb-5">
             <template v-for="entry in timeline" :key="entry.id">

@@ -13,11 +13,13 @@ import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { newId } from '../ids.js';
+import { log } from '../log.js';
 import { estimateCost } from '../models/catalog.js';
 import { MissingSourceError, type ModelStore, type ModelTarget } from '../models/model-store.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
 import { releaseGate } from '../tasks/release-gate.js';
+import type { TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
@@ -37,6 +39,7 @@ export interface RunAgentDeps {
   approvals: Approvals;
   sandbox: Sandbox;
   snapshots: Snapshots;
+  runner: Pick<TaskRunner, 'showHeld'>;
 }
 
 export interface RunAgentOptions {
@@ -77,6 +80,14 @@ export async function runAgent(
   const onActivity = options.onActivity ?? (() => {});
   const onHold = options.onHold ?? (async () => {});
   const onDecided = options.onDecided ?? (async () => {});
+  // The approvals a CLI agent's calls are held on: the task waits for the user until none is left.
+  const held = new Set<string>();
+  const showHeld = () =>
+    deps.runner
+      .showHeld(task.tenantId, task.id, () => held.values().next().value)
+      // Only the indicator failed: the call still waits for, or acts on, the user's decision, and
+      // the stage's end clears what is shown.
+      .catch((error: unknown) => log.error('agent.show_held_failed', error, { taskId: task.id }));
   const recordUsage = async (
     model: ModelTarget,
     usage: { inputTokens: number; outputTokens: number },
@@ -126,7 +137,19 @@ export async function runAgent(
           tools,
           onDelta,
           onActivity,
-          release: releaseGate(deps, context, agent.id, { kind: 'hold', onHold, onDecided }),
+          release: releaseGate(deps, context, agent.id, {
+            kind: 'hold',
+            onHold: async (approvalId) => {
+              held.add(approvalId);
+              await onHold();
+              await showHeld();
+            },
+            onWaited: async (approvalId) => {
+              held.delete(approvalId);
+              await showHeld();
+            },
+            onDecided,
+          }),
           onUsage: (usage) => recordUsage(target, usage),
         });
       } finally {

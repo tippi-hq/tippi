@@ -201,6 +201,37 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
     ]);
   });
 
+  it('lists a chat as waiting while its CLI agent holds a call, and its step once decided', async () => {
+    const held = await chatAt('Q3 invoices', 20);
+    const replyId = newId();
+    const task = await work(held, undefined, replyId);
+    const reason = await transaction(harness.db, async (tx) => {
+      await harness.tasks.update(tx, task, { state: 'running' });
+      return approval(held)(tx, task.id);
+    });
+    const lines: RecentChatsLine[] = [];
+    const stop = recent.start(TENANT, (line) => lines.push(line));
+    const listed = () => lines.at(-1)?.chats[0];
+    step(held, replyId, 'Sending the invoices');
+    await expect.poll(() => listed()?.step).toBe('Sending the invoices');
+
+    await harness.runner.showHeld(TENANT, task.id, () => reason.approvalId);
+    await expect.poll(listed).toMatchObject({
+      sessionId: held,
+      status: 'waiting',
+      step: 'Send an email to sam@example.com',
+    });
+
+    // Approved, the held call carries on: its step shows again.
+    await harness.runner.showHeld(TENANT, task.id, () => undefined);
+    await expect.poll(listed).toMatchObject({
+      sessionId: held,
+      status: 'running',
+      step: 'Sending the invoices',
+    });
+    stop();
+  });
+
   it(`keeps busy chats however old, and lists at most ${RECENT_CHATS}`, async () => {
     const old = await chatAt('Long job', 1);
     await work(old);

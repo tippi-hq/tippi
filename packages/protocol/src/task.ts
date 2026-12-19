@@ -50,7 +50,7 @@ export type Usage = z.infer<typeof Usage>;
 
 export const EMPTY_USAGE: Usage = { inputTokens: 0, outputTokens: 0, costMicros: 0, timeMs: 0 };
 
-/** Why a task is waiting, so signals can wake it. */
+/** Why a task is waiting, so signals can wake it, or which approval a running CLI agent holds. */
 export const WaitReason = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('approval'), approvalId: Id }),
   z.object({ kind: z.literal('until'), at: Timestamp }),
@@ -67,12 +67,10 @@ export type WaitReason = z.infer<typeof WaitReason>;
 /** What an unfinished task means for its chat: working, or waiting for the user. */
 export type ChatActivity = 'running' | 'waiting';
 
-/** A task waiting on a teammate or a timer is still working; one waiting on the user is not. */
-export function chatActivityOf(task: Pick<Task, 'state' | 'waitingFor'>): ChatActivity {
+/** Waiting on the user, even in a call a running CLI agent holds, is not working; anything else is. */
+export function chatActivityOf(task: Pick<Task, 'waitingFor'>): ChatActivity {
   const kind = task.waitingFor?.kind;
-  return task.state === 'waiting' && (kind === 'approval' || kind === 'user')
-    ? 'waiting'
-    : 'running';
+  return kind === 'approval' || kind === 'user' ? 'waiting' : 'running';
 }
 
 /** Small references a task's handlers need; never content. */

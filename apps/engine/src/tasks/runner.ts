@@ -84,7 +84,8 @@ export class TaskRunner {
     }
 
     const stage = task.state === 'waiting' ? stageAfterWake(task.stage) : task.stage;
-    if (task.state !== 'running' || stage !== task.stage) {
+    // A call held for the user before a crash is held no longer: the new run asks again if need be.
+    if (task.state !== 'running' || stage !== task.stage || task.waitingFor !== null) {
       // Re-read under the lock: a kill or pause may have landed since the read above.
       task = await transaction(this.deps.db, async (tx) => {
         const current = await tasks.lock(tx, job.tenantId, taskId);
@@ -169,6 +170,7 @@ export class TaskRunner {
       if (ended) {
         const failed = await this.deps.tasks.update(tx, task, {
           state: 'failed',
+          waitingFor: null,
           result: { error: `Stopped after an error (${name}).` },
         });
         const settled = (await ended(tx, failed)) ?? failed;
@@ -219,6 +221,24 @@ export class TaskRunner {
       this.#finish(tx, tenantId, taskId, 'discarded'),
     );
     for (const id of killed) this.#running.get(id)?.abort();
+  }
+
+  /** Show a running task as waiting for the user while a CLI agent holds a call for approval. */
+  async showHeld(
+    tenantId: string,
+    taskId: string,
+    heldApproval: () => string | undefined,
+  ): Promise<void> {
+    await transaction(this.deps.db, async (tx) => {
+      const task = await this.deps.tasks.lock(tx, tenantId, taskId);
+      if (task?.state !== 'running') return;
+      // Read under the lock: calls held and ended side by side settle on the latest answer.
+      const approvalId = heldApproval();
+      const held = task.waitingFor?.kind === 'approval' ? task.waitingFor.approvalId : undefined;
+      if (approvalId === held) return;
+      const waitingFor = approvalId ? { kind: 'approval' as const, approvalId } : null;
+      this.#publish(tx, await this.deps.tasks.update(tx, task, { waitingFor }));
+    });
   }
 
   /** Stage passes number each entry into a stage. A wait does not end a pass, so waking replays it. */
@@ -272,6 +292,7 @@ export class TaskRunner {
     if (t.kind === 'continue') {
       updated = await tasks.update(tx, task, {
         stage: t.stage,
+        waitingFor: null,
         usage: totalUsage,
         bounces: next.bounces,
       });
@@ -282,7 +303,11 @@ export class TaskRunner {
       const check = this.#waitChecks[reason.kind];
       if (check && (await check(tx, task, reason))) {
         // The signal arrived while the stage ran: carry on instead of waiting for a lost wake.
-        updated = await tasks.update(tx, task, { usage: totalUsage, bounces: next.bounces });
+        updated = await tasks.update(tx, task, {
+          waitingFor: null,
+          usage: totalUsage,
+          bounces: next.bounces,
+        });
         await tasks.enqueueRun(tx, updated, clock.now());
       } else {
         updated = await tasks.update(tx, task, {
@@ -296,6 +321,7 @@ export class TaskRunner {
     } else {
       updated = await tasks.update(tx, task, {
         state: t.kind === 'done' ? 'done' : 'failed',
+        waitingFor: null,
         result: t.kind === 'done' ? t.result : { error: t.reason },
         usage: totalUsage,
         bounces: next.bounces,

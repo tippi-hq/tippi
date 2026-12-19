@@ -175,7 +175,8 @@ export class RecentChats {
     }
     await this.#prune(
       tenantId,
-      tasks.filter((task) => chatActivityOf(task) === 'running'),
+      // A held call is still under way: once decided, its step shows again.
+      tasks.filter((task) => task.state === 'running' || chatActivityOf(task) === 'running'),
       known,
     );
     return busy;

@@ -1,8 +1,11 @@
+import { chmod, copyFile, mkdtemp } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type Approval,
+  chatActivityOf,
   DEFAULT_NOTIFICATION_SETTINGS,
   type DesktopNotice,
   type Message,
@@ -12,7 +15,7 @@ import {
 } from '@tippi/protocol';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
@@ -24,6 +27,7 @@ import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
+import { newId } from '../src/ids.js';
 import { Notifier } from '../src/notifications/notifier.js';
 import { readJournal } from '../src/tasks/journal.js';
 import { releaseGate } from '../src/tasks/release-gate.js';
@@ -44,6 +48,7 @@ const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
 /** A task kind that only waits, for driving a CLI agent's held call by hand. */
 const HELD = 'held-call';
+const CLAUDE_CODE = { sourceId: newId(), modelId: 'haiku' };
 
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -144,6 +149,26 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let ran: string[];
   let sendNote: ReturnType<typeof defineTool>;
   let model: MockLanguageModelV4;
+  /** Serves the tools lent to Claude Code, as the engine's HTTP server does. */
+  let grantServer: Server;
+  let grants: ToolGrants;
+
+  beforeAll(async () => {
+    grantServer = createServer((request, response) => {
+      let raw = '';
+      request.on('data', (chunk: Buffer) => {
+        raw += chunk.toString('utf8');
+      });
+      request.on('end', () => {
+        void grants.handle(request, response, raw ? JSON.parse(raw) : undefined);
+      });
+    });
+    await new Promise<void>((resolve) => grantServer.listen(0, '127.0.0.1', resolve));
+  });
+
+  afterAll(() => {
+    grantServer.close();
+  });
 
   beforeEach(async () => {
     sent = [];
@@ -197,6 +222,9 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       defaultModels,
     );
     approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
+    const address = grantServer.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    grants = new ToolGrants(() => `http://127.0.0.1:${port}`);
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -205,9 +233,9 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
-      models: mockModels(() => model),
+      models: mockModels(() => model, [], [CLAUDE_CODE.sourceId]),
       tools: toolCatalog([sendNote, ...ticketTools]),
-      grants: new ToolGrants(() => 'http://127.0.0.1:1'),
+      grants,
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
@@ -493,9 +521,16 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         { add: () => {} },
       );
       const decided = { count: 0 };
+      const waited = { count: 0 };
+      const hold = { fails: false };
       const release = releaseGate({ db: harness.db, approvals }, context, session.agentId, {
         kind: 'hold',
-        onHold: async () => {},
+        onHold: async () => {
+          if (hold.fails) throw new Error('Database unavailable');
+        },
+        onWaited: async () => {
+          waited.count++;
+        },
         onDecided: async () => {
           decided.count++;
         },
@@ -506,7 +541,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           signal,
         });
       const waiting = () => expect.poll(() => pending(session).catch(() => undefined));
-      return { session, task, context, call, decided, waiting };
+      return { session, task, context, call, decided, waited, hold, waiting };
     };
 
     it('stays open until the user decides, then runs the action once', async () => {
@@ -656,8 +691,26 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       expect(attempts).toHaveLength(1);
     });
 
+    it('stops waiting for the user even when starting to wait fails', async () => {
+      const { call, waited, hold } = await holdGate();
+      hold.fails = true;
+      await expect(call()).rejects.toThrow('Database unavailable');
+      expect(waited.count).toBe(1);
+    });
+
+    it('stops waiting for the user even when waiting for the decision fails', async () => {
+      const { session, call, waited, waiting } = await holdGate();
+      const held = call();
+      await waiting().toBeDefined();
+      const approval = await pending(session);
+      await harness.db.kysely.deleteFrom('approvals').where('id', '=', approval.id).execute();
+      harness.events.emit({ tenantId: TENANT, event: { type: 'approval', approval } });
+      await expect(held).rejects.toThrow('Not found');
+      expect(waited.count).toBe(1);
+    });
+
     it('expires what the agent stopped waiting for, and never acts on it', async () => {
-      const { session, task, call, decided, waiting } = await holdGate();
+      const { session, task, call, decided, waited, waiting } = await holdGate();
       const held = call();
       await waiting().toBeDefined();
       const approval = await pending(session);
@@ -666,7 +719,9 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         ok: false,
         error: expect.stringContaining('in time'),
       });
+      // Nobody carries on, but the call no longer waits for the user.
       expect(decided.count).toBe(0);
+      expect(waited.count).toBe(1);
       expect(events).toContainEqual({
         type: 'approval',
         approval: { ...approval, status: 'expired' },
@@ -681,6 +736,92 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
       await expect(again).resolves.toEqual({ ok: true, value: { sent: true } });
       expect(sent).toHaveLength(1);
+    });
+  });
+
+  describe('with Claude Code', () => {
+    let originalPath: string | undefined;
+
+    beforeEach(async () => {
+      const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
+      await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
+      await chmod(join(bin, 'claude'), 0o755);
+      originalPath = process.env.PATH;
+      process.env.PATH = [bin, originalPath].join(delimiter);
+    });
+
+    afterEach(() => {
+      process.env.PATH = originalPath;
+    });
+
+    /** Send `content` to an agent on Claude Code, and read the task writing its reply. */
+    const askClaude = async (content: string) => {
+      const { session } = await agents.hire(TENANT, {
+        roleId: 'content-writer',
+        models: [CLAUDE_CODE],
+      });
+      const { reply } = await service.send(TENANT, session.id, { content, attachments: [] });
+      const taskId = reply.taskId;
+      if (!taskId) throw new Error('reply without a task');
+      const task = async () => {
+        const found = await harness.tasks.get(TENANT, taskId);
+        if (!found) throw new Error('no task');
+        return found;
+      };
+      return { session, reply, task };
+    };
+
+    it('shows the chat waiting for the user while a call is held, then working once decided', async () => {
+      const { session, reply, task } = await askClaude('Send the note');
+      await expect
+        .poll(async () => chatActivityOf(await task()), { timeout: 5000 })
+        .toBe('waiting');
+      const approval = await pending(session);
+      // Still running: Claude Code holds the call open rather than the task sleeping.
+      expect(await task()).toMatchObject({
+        state: 'running',
+        waitingFor: { kind: 'approval', approvalId: approval.id },
+      });
+      expect(sent).toEqual([]);
+
+      await approvals.decide(TENANT, approval.id, { decision: 'approve' });
+      await settled(reply, 'done');
+      expect(sent).toHaveLength(1);
+      const shown = events.flatMap((event) =>
+        event.type === 'task' && event.task.id === reply.taskId
+          ? [`${event.task.state}:${event.task.waitingFor?.kind ?? 'none'}`]
+          : [],
+      );
+      // Waiting while held, then working again as soon as the user decided, until done.
+      expect(shown).toContain('running:approval');
+      const fromHold = shown.slice(shown.indexOf('running:approval'));
+      expect(fromHold.slice(0, 2)).toEqual(['running:approval', 'running:none']);
+      expect(fromHold.at(-1)).toBe('done:none');
+    });
+
+    it('keeps the chat waiting until every call held side by side is decided', async () => {
+      const { session, reply, task } = await askClaude('Send two notes');
+      const undecided = async () =>
+        (await approvals.ofSession(TENANT, session.id)).filter((each) => each.status === 'pending');
+      await expect.poll(async () => (await undecided()).length, { timeout: 5000 }).toBe(2);
+      const heldId = async () => {
+        const { waitingFor } = await task();
+        return waitingFor?.kind === 'approval' ? waitingFor.approvalId : undefined;
+      };
+      await expect.poll(heldId).toBeDefined();
+
+      const first = await heldId();
+      if (!first) throw new Error('no call held');
+      await approvals.decide(TENANT, first, { decision: 'approve' });
+      const [other] = await undecided();
+      if (!other) throw new Error('no call left held');
+      await expect.poll(heldId).toBe(other.id);
+      expect(chatActivityOf(await task())).toBe('waiting');
+
+      await approvals.decide(TENANT, other.id, { decision: 'approve' });
+      await settled(reply, 'done');
+      expect(sent).toHaveLength(2);
+      expect((await task()).waitingFor).toBeNull();
     });
   });
 

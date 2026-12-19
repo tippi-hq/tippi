@@ -297,4 +297,39 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
     const dead = await harness.db.kysely.selectFrom('dead_jobs').select('id').execute();
     expect([jobs.length, dead.length]).toEqual([0, 0]);
   });
+
+  it('stops showing a call held for the user once its run is over', async () => {
+    const approvalId = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+    const seen: (string | undefined)[] = [];
+    const record = async (context: StageContext) => {
+      seen.push((await harness.tasks.get('tenant', context.task.id))?.waitingFor?.kind);
+    };
+    handlers.set('holding', {
+      ...simple,
+      frame: async (context) => {
+        await record(context);
+        return advance();
+      },
+      // A CLI agent holds a call, and its run ends without saying the call is over.
+      work: async (context) => {
+        await harness.runner.showHeld('tenant', context.task.id, () => approvalId);
+        await record(context);
+        return advance();
+      },
+      check: async (context) => {
+        await record(context);
+        return advance();
+      },
+    });
+    // Left running and held, as by a crash mid-call.
+    const task = await transaction(harness.db, async (tx) => {
+      const created = await harness.tasks.create(tx, { ...base, kind: 'holding' });
+      return harness.tasks.update(tx, created, {
+        state: 'running',
+        waitingFor: { kind: 'approval', approvalId },
+      });
+    });
+    expect((await settled(task.id)).waitingFor).toBeNull();
+    expect(seen).toEqual([undefined, 'approval', undefined]);
+  });
 });

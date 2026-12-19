@@ -23,10 +23,17 @@ export type ReleaseFn = (
 /**
  * How the gate waits for the user. `park` stops the stage (`ApprovalWait`) so the task sleeps and
  * replays its journal on waking. `hold` keeps the call open, for CLI agents that can't be paused:
- * `onHold` runs as it starts waiting, and `onDecided` before it answers a call the user decided.
+ * `onHold` runs as it starts waiting, `onWaited` once it stops however that ended, and `onDecided`
+ * before it answers a call the user decided.
  */
 export type ReleaseWait =
-  { kind: 'park' } | { kind: 'hold'; onHold(): Promise<void>; onDecided(): Promise<void> };
+  | { kind: 'park' }
+  | {
+      kind: 'hold';
+      onHold(approvalId: string): Promise<void>;
+      onWaited(approvalId: string): Promise<void>;
+      onDecided(): Promise<void>;
+    };
 
 /** Same tool and input in the same task: the same action, asked about once. */
 export function actionKey(tool: string, input: unknown): string {
@@ -72,8 +79,13 @@ export function releaseGate(
       ));
     if (approval.status === 'pending') {
       if (wait.kind === 'park') throw new ApprovalWait(approval.id);
-      await wait.onHold();
-      approval = await held(deps, stage, approval, context);
+      const { id } = approval;
+      try {
+        await wait.onHold(id);
+        approval = await held(deps, stage, approval, context);
+      } finally {
+        await wait.onWaited(id);
+      }
       // Expired as the run ended, nobody is left to carry on; an agent that hung up carries on.
       if (approval.status !== 'expired' || context.signal.aborted) await wait.onDecided();
     }

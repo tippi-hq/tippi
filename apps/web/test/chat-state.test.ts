@@ -42,6 +42,16 @@ describe('chat status', () => {
     expect(activity.value.s1).toBeUndefined();
   });
 
+  it('shows a chat waiting while its CLI agent holds a call for approval', () => {
+    const { activity, track } = useChatStatus();
+    const held = { id: 't1', sessionId: 's1', state: 'running' as const };
+    track({ ...held, waitingFor: { kind: 'approval', approvalId: 'p' } });
+    expect(activity.value.s1).toBe('waiting');
+
+    track({ ...held, waitingFor: null });
+    expect(activity.value.s1).toBe('running');
+  });
+
   it('counts a task waiting on another agent as working, and waiting for the user wins', () => {
     const { activity, track } = useChatStatus();
     track({

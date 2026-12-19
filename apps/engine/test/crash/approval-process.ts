@@ -114,6 +114,7 @@ const deps = {
   grants: new ToolGrants(() => 'http://127.0.0.1:1'),
   codex: new CodexInstall(join(dir, 'codex')),
   ...sandboxDeps(systemClock),
+  namer: { name: async () => {}, stop: async () => {} },
   files: new WorkspaceFiles(db, systemClock, dir),
   jobs: { get: async () => undefined },
   approvals,

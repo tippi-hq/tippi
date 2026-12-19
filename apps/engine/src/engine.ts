@@ -4,6 +4,7 @@ import { loadRoles, type Role } from './agents/roles.js';
 import { Approvals, approvalDecided } from './chat/approvals.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
+import { ChatNamer } from './chat/chat-title.js';
 import { RecentChats } from './chat/recent-chats.js';
 import { CodexInstall } from './cli-agents/codex-install.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
@@ -282,6 +283,7 @@ export class Engine {
       jobs,
       sandbox,
       snapshots,
+      namer: new ChatNamer({ db, clock, models, sandbox, codex, chat }),
     };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
@@ -380,6 +382,7 @@ export class Engine {
 
   async stop(): Promise<void> {
     clearInterval(this.#zoneWatch);
+    await this.chatService.close();
     this.updater.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();

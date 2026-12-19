@@ -18,7 +18,8 @@ import type { TaskStore } from '../tasks/task-store.js';
 import { requestOutcomes } from '../team/requests.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { mediaTypeOf } from '../workspaces/media-types.js';
-import type { ChatStore } from './chat-store.js';
+import { type ChatStore, titleFrom, UNTITLED } from './chat-store.js';
+import type { ChatNamer } from './chat-title.js';
 import { priorCliSession } from './cli-sessions.js';
 import { type ConversationDeps, conversation, instructionsFor, modelMessages } from './prompt.js';
 import { ChatInput, ReplyInput, ReplyMessages } from './reply-messages.js';
@@ -50,6 +51,7 @@ export interface ChatDeps extends RunAgentDeps {
   agents: AgentStore;
   files: WorkspaceFiles;
   jobs: ConversationDeps['jobs'];
+  namer: Pick<ChatNamer, 'name' | 'stop'>;
 }
 
 /** Sending, stopping and retrying chat messages. Each user message is one task (CHAT-1). */
@@ -63,13 +65,16 @@ export class ChatService {
     input: SendMessage,
   ): Promise<{ message: Message; reply: Message }> {
     const { chat, agents } = this.deps;
-    return transaction(this.deps.db, async (tx) => {
+    let named: Agent | undefined;
+    const sent = await transaction(this.deps.db, async (tx) => {
       const session = await chat.getSession(tenantId, sessionId, tx);
       if (!session) throw new ChatError('Session not found', 'not-found');
       const agent = await agents.get(tenantId, session.agentId, tx);
       if (agent?.status !== 'active') {
         throw new ChatError('This agent is paused or no longer hired', 'conflict');
       }
+      // The first message names the chat: its first line now, the agent's summary soon after.
+      if (session.title === UNTITLED && titleFrom(input.content) !== UNTITLED) named = agent;
       const message = await chat.insertMessage(tx, {
         tenantId,
         sessionId,
@@ -84,6 +89,14 @@ export class ChatService {
       const reply = await this.#startReply(tx, tenantId, agent, message, newId());
       return { message, reply };
     });
+    // Alongside the reply, not before it: naming never holds the conversation up.
+    if (named) void this.deps.namer.name(tenantId, named, sessionId, input.content);
+    return sent;
+  }
+
+  /** Stop the work that runs outside tasks, before the engine shuts down. */
+  close(): Promise<void> {
+    return this.deps.namer.stop();
   }
 
   /** Stop the task writing this reply (CHAT-2). */

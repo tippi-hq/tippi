@@ -14,6 +14,7 @@ import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import type { ChatNamer } from '../src/chat/chat-title.js';
 import { CLI_RESUMED, cliReply } from '../src/chat/cli-reply.js';
 import { ReplyMessages } from '../src/chat/reply-messages.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
@@ -95,6 +96,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   let events: ServerEvent[];
   let grants: ToolGrants;
   let codex: CodexInstall;
+  let namings: Parameters<ChatNamer['name']>[];
 
   beforeEach(async () => {
     grants = new ToolGrants(() => 'http://127.0.0.1:1');
@@ -132,7 +134,16 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
       jobs: { get: async () => undefined },
+      namer: {
+        // Never done: a send that waited for the name would hang.
+        name: (...request: Parameters<ChatNamer['name']>) => {
+          namings.push(request);
+          return new Promise<void>(() => {});
+        },
+        stop: async () => {},
+      },
     };
+    namings = [];
     handlers = chatHandlers(deps);
     service = new ChatService(deps);
     events = [];
@@ -211,6 +222,31 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       type: 'session',
       session: expect.objectContaining({ id: session.id, title: 'Plan the launch' }),
     });
+    // Its agent is asked for a better name once, for the first message only.
+    expect(namings).toEqual([
+      [TENANT, expect.objectContaining({ id: agent.id }), session.id, sent.message.content],
+    ]);
+  });
+
+  it('asks for no name for a chat that already has one, or a message with no words', async () => {
+    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const create = (title: string) =>
+      transaction(harness.db, (tx) =>
+        chat.createSession(tx, {
+          tenantId: TENANT,
+          workspaceId: agent.workspaceId,
+          agentId: agent.id,
+          title,
+        }),
+      );
+    const titled = await create('Launch plan');
+    const empty = await create(UNTITLED);
+    const sent = [
+      await service.send(TENANT, titled.id, { content: 'Plan the launch', attachments: [] }),
+      await service.send(TENANT, empty.id, { content: '  \n ', attachments: [] }),
+    ];
+    for (const each of sent) await reply(each.reply.id, 'complete');
+    expect(namings).toEqual([]);
   });
 
   it('marks a chat unread when a reply finishes, until the user sees it', async () => {

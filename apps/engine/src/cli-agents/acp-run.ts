@@ -100,6 +100,7 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     launch.readable,
     options.cwd,
   );
+  options.signal.throwIfAborted();
   // In its own process group: a cancel stops whatever it started.
   const child = spawn(sandboxed.command, sandboxed.args, {
     cwd: options.cwd,
@@ -108,6 +109,11 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     detached: true,
   });
   sandboxed.started?.(child);
+  // Stopped before it has a session, there is nothing to cancel gracefully, and it may never start.
+  const stopStarting = () => {
+    if (child.pid !== undefined) killGroup(child.pid, 'SIGTERM');
+  };
+  options.signal.addEventListener('abort', stopStarting, { once: true });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL);
@@ -168,6 +174,8 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
             if (child.pid !== undefined) killGroup(child.pid, 'SIGTERM');
           }, CANCEL_GRACE_MS).unref();
         };
+        // Handed over in the same tick, so no stop falls between the two.
+        options.signal.removeEventListener('abort', stopStarting);
         options.signal.addEventListener('abort', cancel, { once: true });
         try {
           const takesImages = agentCapabilities?.promptCapabilities?.image === true;
@@ -191,6 +199,7 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     });
   } finally {
     steps.endThought();
+    options.signal.removeEventListener('abort', stopStarting);
     child.kill('SIGTERM');
   }
 }

@@ -165,6 +165,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(clock),
+      namer: { name: async () => {}, stop: async () => {} },
       files: new WorkspaceFiles(db, clock, tmpdir()),
       approvals: new Approvals(db, clock, events, tasks),
       jobs,

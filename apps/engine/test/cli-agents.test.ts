@@ -154,6 +154,76 @@ describe('Claude Code over ACP', () => {
   });
 });
 
+/**
+ * Stands in for `agy acp`: never answers at all, or, with SLOW_SESSION, opens a session after a
+ * wait and then never answers the prompt.
+ */
+const SLOW_AGENT = `#!/usr/bin/env node
+if (!process.env.SLOW_SESSION) setInterval(() => {}, 1000);
+else {
+  const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
+  let buffered = '';
+  process.stdin.on('data', (chunk) => {
+    buffered += chunk;
+    const lines = buffered.split('\\n');
+    buffered = lines.pop();
+    for (const line of lines.filter(Boolean)) {
+      const { id, method } = JSON.parse(line);
+      if (method === 'initialize') reply(id, { protocolVersion: 1, agentCapabilities: {} });
+      if (method === 'session/new') setTimeout(() => reply(id, { sessionId: 's1' }), 500);
+    }
+  });
+}
+`;
+
+describe('a CLI agent that is slow to start', () => {
+  let originalPath: string | undefined;
+
+  beforeAll(async () => {
+    const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
+    await writeFile(join(bin, 'agy'), SLOW_AGENT);
+    await chmod(join(bin, 'agy'), 0o755);
+    originalPath = process.env.PATH;
+    process.env.PATH = [bin, originalPath].join(delimiter);
+  });
+
+  afterAll(() => {
+    process.env.PATH = originalPath;
+    delete process.env.SLOW_SESSION;
+  });
+
+  it('is stopped when its run is, before it has a session', async () => {
+    await expectStoppedWithin(200);
+  });
+
+  it('is stopped when its run is stopped while its session opens', async () => {
+    process.env.SLOW_SESSION = '1';
+    await expectStoppedWithin(250);
+  });
+
+  async function expectStoppedWithin(stopAfterMs: number) {
+    const stop = new AbortController();
+    const run = runAcpPrompt({
+      kind: 'antigravity',
+      modelId: 'gemini',
+      cwd: tmpdir(),
+      root: tmpdir(),
+      prompt: [{ type: 'text', text: 'Say hello' }],
+      sandbox: unsandboxed,
+      ownTools: false,
+      mcpServers: [],
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      signal: stop.signal,
+      onText: () => {},
+      onStep: () => {},
+    });
+    setTimeout(() => stop.abort(new Error('Stopped')), stopAfterMs);
+    const started = Date.now();
+    await expect(run).rejects.toThrow('Stopped');
+    expect(Date.now() - started).toBeLessThan(5000);
+  }
+});
+
 describe('lending tools to a CLI agent', () => {
   const server = {
     type: 'http' as const,

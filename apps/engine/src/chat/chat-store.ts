@@ -251,6 +251,25 @@ export class ChatStore {
     this.#publish(tx, tenantId, updated);
   }
 
+  /** Rename a chat only if it is still called `from`, so a later name is never overwritten. */
+  async renameSession(
+    tenantId: string,
+    sessionId: string,
+    from: string,
+    to: string,
+  ): Promise<void> {
+    await transaction(this.db, async (tx) => {
+      const result = await tx.db
+        .updateTable('sessions')
+        .set({ title: to })
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', sessionId)
+        .where('title', '=', from)
+        .executeTakeFirst();
+      if (result.numUpdatedRows > 0n) await this.#publishSessionOf(tx, tenantId, sessionId);
+    });
+  }
+
   /** The user has seen everything in the chat so far. False if there is no such chat. */
   async markSeen(tenantId: string, sessionId: string): Promise<boolean> {
     return transaction(this.db, async (tx) => {

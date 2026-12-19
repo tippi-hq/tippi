@@ -238,6 +238,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       grants,
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
+      namer: { name: async () => {}, stop: async () => {} },
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals,
       jobs: { get: async () => undefined },

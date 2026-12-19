@@ -107,7 +107,7 @@ function refresh() {
   ]);
 }
 
-defineShortcuts({ meta_n: () => navigateTo('/') });
+useAppShortcuts();
 
 /** macOS asks right after the user's first message, never during onboarding. Once is enough. */
 let askedForNotifications = false;

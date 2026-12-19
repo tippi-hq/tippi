@@ -123,6 +123,8 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
   );
   let text = '';
+  // Text after a tool call starts a new paragraph, as in the engine's own loop, so it doesn't run on.
+  let toolSinceText = false;
   let sessionId: string | undefined;
   const activities = new Map<string, ToolActivity>();
   const app = client({ name: 'tippi' })
@@ -134,11 +136,15 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
       if (params.sessionId !== sessionId) return;
       const delta = textOf(params.update);
       if (delta) {
-        text += delta;
-        options.onText(delta);
+        const piece = toolSinceText && text ? `\n\n${delta}` : delta;
+        toolSinceText = false;
+        text += piece;
+        options.onText(piece);
       }
       const activity = activityOf(params.update, activities);
       if (activity) {
+        // Only a new call: a late update or repeat for an earlier one may land mid-sentence.
+        if (!activities.has(activity.callId)) toolSinceText = true;
         activities.set(activity.callId, activity);
         options.onActivity(activity);
       }

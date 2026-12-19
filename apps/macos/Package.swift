@@ -40,11 +40,5 @@ let package = Package(
             path: "Tests/TippiTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        .testTarget(
-            name: "TippiTests",
-            dependencies: ["Tippi"],
-            path: "Tests/TippiTests",
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
     ]
 )

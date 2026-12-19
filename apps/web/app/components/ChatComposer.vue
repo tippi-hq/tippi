@@ -12,6 +12,7 @@ const { sendWith } = usePreferences();
   <UChatPrompt
     v-model="prompt"
     v-model:files="files"
+    :name="CHAT_BOX_NAME"
     variant="naked"
     :rows="2"
     :submit-on-enter="sendWith === 'enter'"

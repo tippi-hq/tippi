@@ -48,13 +48,31 @@ describe('Claude Code over ACP', () => {
       onText: (delta) => deltas.push(delta),
       onActivity: (activity) => activities.push(activity),
     });
-    expect(result.text).toBe('Hello from Claude (text: 9, images: 1)');
+    // Text after a tool call starts its own paragraph instead of running on.
+    expect(result.text).toBe('Hello from Claude\n\nRead (text: 9, images: 1)');
     expect(deltas.join('')).toBe(result.text);
     expect(result.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
     expect(activities.map((activity) => [activity.label, activity.state])).toEqual([
       ['lookup', 'running'],
       ['lookup', 'done'],
     ]);
+  });
+
+  it('keeps a sentence whole when an earlier call is announced or updated again inside it', async () => {
+    const result = await runAcpPrompt({
+      kind: 'claude-code',
+      modelId: 'haiku',
+      cwd: tmpdir(),
+      prompt: [{ type: 'text', text: 'Report late\n\nReply to the user’s last message.' }],
+      sandbox: unsandboxed,
+      ownTools: true,
+      mcpServers: [],
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      signal: new AbortController().signal,
+      onText: () => {},
+      onActivity: () => {},
+    });
+    expect(result.text).toMatch(/^Hello from Claude\n\nRead \(text: \d+, images: 0\) and done\.$/);
   });
 });
 

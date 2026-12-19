@@ -68,10 +68,22 @@ print({
     type: 'content_block_delta',
     delta: {
       type: 'text_delta',
-      text: ` (text: ${text.join('').length}, images: ${images.length})`,
+      text: `Read (text: ${text.join('').length}, images: ${images.length})`,
     },
   },
 });
+// A prompt asking for a late report gets the earlier call announced and finished again mid-sentence.
+if (asked('Report late')) {
+  print({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', id: 't1', name: 'lookup', input: {} }] },
+  });
+  print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1' }] } });
+  print({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' and done.' } },
+  });
+}
 print({
   type: 'result',
   is_error: false,

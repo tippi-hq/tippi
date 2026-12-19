@@ -34,6 +34,9 @@ const REPLY_ENDING = 'reply-ending';
 /** The message the reply ended in: after an approval, a later one than the first. */
 const REPLY_MESSAGE = 'reply-message';
 
+/** Archived chats take no new work; what was already running finishes. */
+const ARCHIVED = 'This chat is archived';
+
 export class ChatError extends Error {
   constructor(
     message: string,
@@ -68,8 +71,9 @@ export class ChatService {
     const { chat, agents } = this.deps;
     let named: Agent | undefined;
     const sent = await transaction(this.deps.db, async (tx) => {
-      const session = await chat.getSession(tenantId, sessionId, tx);
+      const session = await chat.lockSession(tx, tenantId, sessionId);
       if (!session) throw new ChatError('Session not found', 'not-found');
+      if (session.archivedAt !== null) throw new ChatError(ARCHIVED, 'conflict');
       const agent = await agents.get(tenantId, session.agentId, tx);
       if (agent?.status !== 'active') {
         throw new ChatError('This agent is paused or no longer hired', 'conflict');
@@ -111,19 +115,33 @@ export class ChatService {
     if (!(await this.deps.chat.getSession(tenantId, sessionId))) {
       throw new ChatError('Session not found', 'not-found');
     }
-    const unfinished = await this.deps.db.kysely
+    await this.stopTasks(tenantId, sessionId);
+  }
+
+  /**
+   * Discard the chat's unfinished tasks, even once the chat is gone. Returns all its tasks and
+   * those under them, for waiting on any still winding down, as one stopped a moment before.
+   */
+  async stopTasks(tenantId: string, sessionId: string): Promise<string[]> {
+    const ofChat = this.deps.db.kysely
       .selectFrom('tasks')
       .select('id')
       .where('tenant_id', '=', tenantId)
-      .where('session_id', '=', sessionId)
-      .where('state', 'not in', FINAL_TASK_STATES)
-      .execute();
-    for (const { id } of unfinished) await this.deps.runner.kill(tenantId, id);
+      .where('session_id', '=', sessionId);
+    const unfinished = await ofChat.where('state', 'not in', FINAL_TASK_STATES).execute();
+    const all = new Set<string>();
+    for (const { id } of unfinished) {
+      for (const killed of await this.deps.runner.kill(tenantId, id)) all.add(killed);
+    }
+    for (const { id } of await ofChat.execute()) all.add(id);
+    return [...all];
   }
 
   /** Write this reply again, from a fresh task (CHAT-2). */
   async retry(tenantId: string, replyId: string): Promise<Message> {
     const reply = await this.#reply(tenantId, replyId);
+    const session = await this.deps.chat.getSession(tenantId, reply.sessionId);
+    if (session?.archivedAt != null) throw new ChatError(ARCHIVED, 'conflict');
     if (reply.taskId) await this.deps.runner.kill(tenantId, reply.taskId);
     // A reply split at approvals has other parts: the new attempt replaces them all.
     const otherParts = (await this.deps.chat.listMessages(tenantId, reply.sessionId)).filter(
@@ -134,6 +152,8 @@ export class ChatService {
         each.author === 'agent',
     );
     return transaction(this.deps.db, async (tx) => {
+      const parts = [reply, ...otherParts].map((part) => part.id);
+      await this.deps.chat.lockMessages(tx, tenantId, { ids: parts });
       for (const part of otherParts) {
         await this.deps.chat.updateMessage(tx, tenantId, part.id, { status: 'stopped' });
       }
@@ -143,7 +163,13 @@ export class ChatService {
       if (!message || !agent || agent.status !== 'active') {
         throw new ChatError('This reply can no longer be retried', 'conflict');
       }
-      return this.#startReply(tx, tenantId, agent, message, reply.id);
+      const restarted = await this.#startReply(tx, tenantId, agent, message, reply.id);
+      // Held last, after its messages as a reply finishing holds them, so a delete can't
+      // deadlock with it: a chat deleted meanwhile undoes the retry.
+      if (!(await this.deps.chat.lockSession(tx, tenantId, reply.sessionId))) {
+        throw new ChatError('Session not found', 'not-found');
+      }
+      return restarted;
     });
   }
 

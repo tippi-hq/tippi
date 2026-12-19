@@ -189,6 +189,31 @@ export default defineAppConfig({
       defaultVariants: { size: 'sm' },
     },
     dropdownMenu: { slots: { ...menu, group: 'p-1' } },
+    // A chat's right-click menu, as on the design: one 168px panel, hairline border, 28px rows.
+    contextMenu: {
+      slots: {
+        content:
+          'w-42 min-w-0 p-1 bg-(--raised) border border-(--border) ring-0 shadow-(--shadow-sm) rounded-lg',
+        viewport: 'divide-y-0',
+        group: 'p-0',
+        separator: 'mx-0 my-1 h-px bg-(--border)',
+        item: 'items-center text-(--text) before:inset-0 before:rounded-[5px] data-highlighted:not-data-disabled:before:bg-(--hover) data-highlighted:not-data-disabled:text-(--text)',
+        itemLeadingIcon: 'text-(--icon)',
+      },
+      variants: {
+        size: { md: { item: 'h-7 px-2 py-0 gap-2 text-[12.5px]', itemLeadingIcon: 'size-3.5' } },
+      },
+      compoundVariants: [
+        {
+          color: 'error',
+          active: false,
+          class: {
+            item: 'text-(--danger) data-highlighted:not-data-disabled:text-(--danger)',
+            itemLeadingIcon: 'text-(--danger) group-data-highlighted:text-(--danger)',
+          },
+        },
+      ],
+    },
     tooltip: {
       slots: {
         content:

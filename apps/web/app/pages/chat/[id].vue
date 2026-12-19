@@ -9,6 +9,7 @@ import {
   type PermissionMode,
   type ServerEvent,
 } from '@tippi/protocol';
+import { TippiApiError } from '@tippi/sdk';
 
 type LiveEvent = Extract<ServerEvent, { type: 'message.delta' | 'message.step' }>;
 
@@ -18,7 +19,7 @@ const tippi = useTippi();
 const toast = useToast();
 const connected = useEngineConnected();
 const { sessions, refresh: refreshSessions } = useSessions();
-const { open: openTab } = useChatTabs();
+const { open: openTab, close: closeTab } = useChatTabs();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
 const scheduledJobs = useScheduledJobs();
@@ -64,6 +65,12 @@ const mode = computed<PermissionMode>({
     session.value?.permissionMode ?? agent.value?.permissionMode ?? appMode.mode.value ?? DEFAULT_PERMISSION_MODE,
   set: (next) => act(() => tippi.sessions.setPermissionMode(sessionId.value, { mode: next })),
 });
+/** An archived chat takes no new messages or retries; work already running finishes. */
+const archived = computed(() => Boolean(session.value?.archivedAt));
+const placeholder = computed(() => {
+  if (archived.value) return 'This chat is archived';
+  return agent.value?.status === 'paused' ? `${agent.value.name} is paused` : undefined;
+});
 const agentLabel = computed(() => {
   const model = agent.value?.models[0]?.modelId;
   return agent.value && (model ? `${agent.value.name} · ${model}` : agent.value.name);
@@ -78,15 +85,24 @@ function openPane(tab: string) {
 const arrivedWhileLoading = new Set<LiveEvent[]>();
 
 async function load() {
+  const id = sessionId.value;
   const arrived: LiveEvent[] = [];
   arrivedWhileLoading.add(arrived);
   try {
     [messages.value, approvals.value] = await Promise.all([
-      tippi.sessions.messages(sessionId.value),
-      tippi.approvals.list(sessionId.value),
+      tippi.sessions.messages(id),
+      tippi.approvals.list(id),
       appMode.load(),
     ]);
     for (const event of arrived) applyLive(event);
+  } catch (error) {
+    // Deleted, perhaps while this app wasn't listening: its tab closes, as on the delete itself.
+    if (!(error instanceof TippiApiError && error.status === 404)) throw error;
+    // Not the chat shown before it, while the tab closes.
+    messages.value = [];
+    approvals.value = [];
+    await closeTab(id, sessionId.value);
+    return;
   } finally {
     arrivedWhileLoading.delete(arrived);
   }
@@ -264,6 +280,7 @@ onUnmounted(() => {
                 :id="entry.id"
                 :message="entry.message"
                 :workspace-id="session?.workspaceId"
+                :archived="archived"
                 @retry="retry(entry.message)"
               />
               <ApprovalCard v-else :id="entry.id" :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
@@ -281,8 +298,8 @@ onUnmounted(() => {
             v-model="prompt"
             v-model:files="files"
             :status="status"
-            :disabled="agent?.status !== 'active'"
-            :placeholder="agent?.status === 'paused' ? `${agent.name} is paused` : undefined"
+            :disabled="archived || agent?.status !== 'active'"
+            :placeholder="placeholder"
             class="mx-auto max-w-174"
             @submit="send"
             @stop="stop"

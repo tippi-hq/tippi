@@ -12,7 +12,7 @@ import { AgentStore } from '../src/agents/agent-store.js';
 import { ModelFailure } from '../src/agents/model-failure.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
-import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
+import { ChatStore, LIST_LIMIT, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import type { ChatNamer } from '../src/chat/chat-title.js';
 import { CLI_RESUMED, cliReply } from '../src/chat/cli-reply.js';
@@ -397,6 +397,117 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     await service.stopChat(TENANT, session.id);
     await reply(sent.reply.id, 'stopped');
     await expect(service.stopChat(TENANT, newId())).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('takes messages sent to one chat at the same moment, one after the other', async () => {
+    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const session = await transaction(harness.db, (tx) =>
+      chat.createSession(tx, {
+        tenantId: TENANT,
+        workspaceId: agent.workspaceId,
+        agentId: agent.id,
+        title: UNTITLED,
+      }),
+    );
+    // As from two windows: each holds the chat while it posts, so neither may block the other.
+    const sent = await Promise.all(
+      ['Hi', 'Hello'].map((content) =>
+        service.send(TENANT, session.id, { content, attachments: [] }),
+      ),
+    );
+    for (const each of sent) await reply(each.reply.id, 'complete');
+    const users = (await chat.listMessages(TENANT, session.id)).filter((m) => m.author === 'user');
+    expect(users.map((message) => message.content).sort()).toEqual(['Hello', 'Hi']);
+  });
+
+  it('renames and archives a chat, leaving its place and read state as they were', async () => {
+    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const session = await transaction(harness.db, (tx) =>
+      chat.createSession(tx, {
+        tenantId: TENANT,
+        workspaceId: agent.workspaceId,
+        agentId: agent.id,
+        title: UNTITLED,
+      }),
+    );
+    const renamed = await chat.updateSession(TENANT, session.id, { title: 'Launch plan' });
+    expect(renamed).toMatchObject({ title: 'Launch plan', archivedAt: null });
+    expect(renamed?.updatedAt).toBe(session.updatedAt);
+    // A name the user gave is kept when the first message comes.
+    const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+    await reply(sent.reply.id, 'complete');
+    expect((await chat.getSession(TENANT, session.id))?.title).toBe('Launch plan');
+
+    const before = await chat.getSession(TENANT, session.id);
+    const archived = await chat.updateSession(TENANT, session.id, { archived: true });
+    expect(archived?.archivedAt).toEqual(expect.any(Number));
+    expect(archived).toMatchObject({ updatedAt: before?.updatedAt, unread: before?.unread });
+    expect(events).toContainEqual({
+      type: 'session',
+      session: expect.objectContaining({ id: session.id, archivedAt: archived?.archivedAt }),
+    });
+    expect((await chat.updateSession(TENANT, session.id, { archived: true }))?.archivedAt).toBe(
+      archived?.archivedAt,
+    );
+    expect((await chat.updateSession(TENANT, session.id, { archived: false }))?.archivedAt).toBe(
+      null,
+    );
+    expect(await chat.updateSession('other-tenant', session.id, { archived: true })).toBe(
+      undefined,
+    );
+    expect((await chat.getSession(TENANT, session.id))?.archivedAt).toBe(null);
+  });
+
+  it('lists archived chats apart, so they never take the place of other chats', async () => {
+    await harness.db.kysely.deleteFrom('sessions').execute();
+    const row = (index: number, archived: boolean) => ({
+      id: newId(),
+      tenant_id: TENANT,
+      workspace_id: 'w',
+      agent_id: 'a',
+      title: `Chat ${index}`,
+      created_at: index,
+      updated_at: index,
+      seen_at: index,
+      archived_at: archived ? 1 : null,
+    });
+    // The newest chats are archived, and there are as many as the list holds.
+    await harness.db.kysely
+      .insertInto('sessions')
+      .values([
+        ...Array.from({ length: LIST_LIMIT }, (_, index) => row(index, false)),
+        ...Array.from({ length: 2 }, (_, index) => row(LIST_LIMIT + index, true)),
+      ])
+      .execute();
+    const listed = await chat.listSessions(TENANT);
+    expect(listed.filter((session) => session.archivedAt === null)).toHaveLength(LIST_LIMIT);
+    expect(listed.filter((session) => session.archivedAt !== null)).toHaveLength(2);
+    // Newest first in each part, and an agent's chats only when asked for.
+    expect(listed.at(0)?.title).toBe(`Chat ${LIST_LIMIT - 1}`);
+    expect(listed.at(-2)?.title).toBe(`Chat ${LIST_LIMIT + 1}`);
+    expect(await chat.listSessions(TENANT, 'another-agent')).toEqual([]);
+  });
+
+  it('lets running work finish in an archived chat, but takes no new messages or retries', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+    await chat.updateSession(TENANT, session.id, { archived: true });
+    await reply(sent.reply.id, 'complete');
+
+    await expect(
+      service.send(TENANT, session.id, { content: 'More', attachments: [] }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    await expect(service.retry(TENANT, sent.reply.id)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    expect((await chat.listMessages(TENANT, session.id)).at(-1)).toMatchObject({
+      id: sent.reply.id,
+      status: 'complete',
+    });
+
+    await chat.updateSession(TENANT, session.id, { archived: false });
+    const again = await service.send(TENANT, session.id, { content: 'More', attachments: [] });
+    await reply(again.reply.id, 'complete');
   });
 
   it('fails the reply, saying what to fix, when none of its models is set up', async () => {

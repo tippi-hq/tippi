@@ -9,10 +9,12 @@ import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
-import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CHAT_TASK, type ChatDeps, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { deleteChat } from '../src/chat/delete-chat.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
-import { transaction } from '../src/db/transaction.js';
+import { type Tx, transaction } from '../src/db/transaction.js';
+import { lockChat, recordAnswer } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
 import { jobFromRow } from '../src/queue/job.js';
 import { FIRE_JOB, fireKey, JobStore } from '../src/schedules/job-store.js';
@@ -122,6 +124,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
   let scheduler: Scheduler;
   let runs: Runs;
   let service: ChatService;
+  let serviceDeps: ChatDeps;
+  let approvals: Approvals;
   let clock: ReturnType<typeof movableClock>;
   const state: ModelState = { mode: 'ok', schedule: {} };
 
@@ -150,6 +154,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     agents = new AgentStore(db, clock, chat, () => loadRoles(ROLES_DIR), defaultModels);
     jobs = new JobStore({ db, clock, queue, events, zone: () => ZONE });
     runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs });
+    approvals = new Approvals(db, clock, events, tasks);
     scheduler = new Scheduler({ db, clock, agents, jobs, runs });
     ({ fire, retry } = runs);
     const model = jobModel(state);
@@ -168,11 +173,12 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       ...sandboxDeps(clock),
       namer: { name: async () => {}, stop: async () => {} },
       files: new WorkspaceFiles(db, clock, tmpdir()),
-      approvals: new Approvals(db, clock, events, tasks),
+      approvals,
       jobs,
     };
     handlers.set(CHAT_TASK, chatHandlers(deps));
     handlers.set(SCHEDULED_RUN, runHandlers({ ...deps, runs }));
+    serviceDeps = deps;
     service = new ChatService(deps);
     harness.start();
   });
@@ -474,6 +480,321 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       expect.objectContaining({ retrying: true }),
       { error: expect.any(String) },
     ]);
+  });
+
+  it('starts no run in an archived chat, and posts nothing there', async () => {
+    const max = await hire();
+    const hourly = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
+    const once = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    await chat.updateSession(TENANT, max.session.id, { archived: true });
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, once.id))?.status, { timeout: 5000 })
+      .toBe('finished');
+    await expect
+      .poll(async () => (await jobs.view(TENANT, hourly.id))?.nextRuns[0], { timeout: 5000 })
+      .toBeGreaterThan(clock.now());
+    await expect(scheduler.runNow(TENANT, hourly.id)).rejects.toMatchObject({ code: 'conflict' });
+    expect(await runPosts(max.session.id)).toEqual([]);
+    expect(await runTasks()).toHaveLength(0);
+  });
+
+  const sendEmail = {
+    tool: 'email',
+    actionType: 'email.send',
+    label: 'Send an email',
+    input: {},
+    covers: [{ key: 'email.send', label: 'Send email' }],
+    refusedBy: [],
+    once: false,
+  };
+  /** The user's answer to "Send email?", holding for the rest of the chat. */
+  const answer = (tx: Tx, sessionId: string) =>
+    recordAnswer(tx, {
+      tenantId: TENANT,
+      sessionId,
+      covers: sendEmail.covers,
+      answer: 'allow',
+      now: clock.now(),
+    });
+  const answersIn = (sessionId: string) =>
+    harness.db.kysely
+      .selectFrom('chat_permissions')
+      .select('id')
+      .where('session_id', '=', sessionId)
+      .execute();
+
+  it('deletes a chat for good: its work stops, and its jobs and folder go with it', async () => {
+    const max = await hire();
+    const other = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
+    const kept = await createJob(other, { kind: 'cron', cron: '0 * * * *' });
+    const files = new WorkspaceFiles(harness.db, clock, tmpdir());
+    const folder = `sessions/${max.session.id}`;
+    await files.write(TENANT, max.agent.workspaceId, `${folder}/notes.md`, Buffer.from('Notes'));
+    state.mode = 'hang';
+    const { reply } = await service.send(TENANT, max.session.id, {
+      content: 'Hi',
+      attachments: [],
+    });
+    const taskId = (await chat.getMessage(TENANT, reply.id))?.taskId ?? '';
+    await transaction(harness.db, (tx) =>
+      approvals.add(tx, {
+        tenantId: TENANT,
+        sessionId: max.session.id,
+        taskId,
+        agentId: max.agent.id,
+        actionKey: `key-${taskId}`,
+        action: sendEmail,
+      }),
+    );
+    await transaction(harness.db, (tx) => answer(tx, max.session.id));
+    const deleted: unknown[] = [];
+    harness.events.subscribe(
+      ({ event }) => event.type === 'session.deleted' && deleted.push(event),
+    );
+    const deps = {
+      db: harness.db,
+      chat,
+      chatService: service,
+      runner: harness.runner,
+      jobs,
+      files,
+    };
+
+    expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
+    expect(await chat.getSession(TENANT, max.session.id)).toBeUndefined();
+    expect(await chat.listMessages(TENANT, max.session.id)).toEqual([]);
+    expect(await approvals.ofSession(TENANT, max.session.id)).toEqual([]);
+    expect(await answersIn(max.session.id)).toEqual([]);
+    expect(await jobs.view(TENANT, job.id)).toBeUndefined();
+    expect(await fireJobs(job.id)).toHaveLength(0);
+    expect((await jobs.view(TENANT, kept.id))?.status).toBe('active');
+    expect(await files.list(max.agent.workspaceId, 'sessions')).toEqual([]);
+    // The reply being written was stopped; the task stays for the agent's usage history.
+    expect((await harness.tasks.get(TENANT, taskId))?.state).toBe('discarded');
+    expect(deleted).toEqual([{ type: 'session.deleted', sessionId: max.session.id }]);
+    expect(await deleteChat(deps, TENANT, max.session.id)).toBe(false);
+  });
+
+  it('stops work started while a chat is being deleted, before its folder goes', async () => {
+    const max = await hire();
+    const files = new WorkspaceFiles(harness.db, clock, tmpdir());
+    await files.write(
+      TENANT,
+      max.agent.workspaceId,
+      `sessions/${max.session.id}/notes.md`,
+      Buffer.from('Notes'),
+    );
+    state.mode = 'hang';
+    let late = '';
+    const steps: string[] = [];
+    const deps = {
+      db: harness.db,
+      chat,
+      jobs,
+      chatService: {
+        // A message sent from another window just after the chat's work was stopped.
+        stopTasks: async (tenantId: string, sessionId: string) => {
+          const stopped = await service.stopTasks(tenantId, sessionId);
+          if (!late) {
+            const { reply } = await service.send(TENANT, sessionId, {
+              content: 'Hi',
+              attachments: [],
+            });
+            late = (await chat.getMessage(TENANT, reply.id))?.taskId ?? '';
+          }
+          return stopped;
+        },
+      },
+      runner: {
+        ended: async (ids: string[]) => {
+          await harness.runner.ended(ids);
+          steps.push(`ended [${ids.join()}]`);
+        },
+      },
+      files: {
+        remove: async (workspaceId: string, path: string) => {
+          steps.push('folder removed');
+          await files.remove(workspaceId, path);
+        },
+      },
+    };
+
+    expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
+    expect((await harness.tasks.get(TENANT, late))?.state).toBe('discarded');
+    expect(steps).toEqual(['ended []', `ended [${late}]`, 'folder removed']);
+    expect(await files.list(max.agent.workspaceId, 'sessions')).toEqual([]);
+    await expect(
+      service.send(TENANT, max.session.id, { content: 'Hi', attachments: [] }),
+    ).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  /** Runs `write` until it calls `hold`, deletes the chat meanwhile, then lets `write` go on. */
+  const deleteDuring = async <T>(
+    sessionId: string,
+    write: (hold: () => Promise<void>) => Promise<T>,
+  ): Promise<T> => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let holding = () => {};
+    const held = new Promise<void>((resolve) => {
+      holding = resolve;
+    });
+    const writing = write(async () => {
+      holding();
+      await released;
+    });
+    await held;
+    const deps = {
+      db: harness.db,
+      chat,
+      chatService: service,
+      runner: harness.runner,
+      jobs,
+      files: new WorkspaceFiles(harness.db, clock, tmpdir()),
+    };
+    const deleting = deleteChat(deps, TENANT, sessionId);
+    // Long enough for the delete to be waiting on the writer, where it would deadlock or miss
+    // what the writer adds.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    const written = await writing;
+    expect(await deleting).toBe(true);
+    const left = await harness.db.kysely
+      .selectFrom('messages')
+      .select('id')
+      .where('session_id', '=', sessionId)
+      .execute();
+    expect(left).toEqual([]);
+    return written;
+  };
+
+  it('deletes a chat while a message is being sent to it, leaving nothing behind', async () => {
+    const max = await hire();
+    state.mode = 'hang';
+    let hold = async () => {};
+    // The send pauses once it holds the chat, as a slow one would.
+    const pausing = new Proxy(agents, {
+      get: (target, property) =>
+        property === 'get'
+          ? async (...args: Parameters<AgentStore['get']>) => {
+              await hold();
+              return target.get(...args);
+            }
+          : Reflect.get(target, property, target),
+    });
+    const sender = new ChatService({ ...serviceDeps, agents: pausing });
+    const { reply } = await deleteDuring(max.session.id, (paused) => {
+      hold = paused;
+      return sender.send(TENANT, max.session.id, { content: 'Hi', attachments: [] });
+    });
+    const task = await harness.tasks.get(TENANT, reply.taskId ?? '');
+    expect(task?.state).toBe('discarded');
+  });
+
+  it('deletes a chat while a reply in it is finishing, without deadlock', async () => {
+    const max = await hire();
+    const earlier = await transaction(harness.db, (tx) =>
+      chat.insertMessage(tx, {
+        tenantId: TENANT,
+        sessionId: max.session.id,
+        author: 'agent',
+        agentId: max.agent.id,
+        taskId: null,
+        replyTo: null,
+        content: 'Hi',
+        attachments: [],
+        status: 'streaming',
+      }),
+    );
+    // A reply finishing updates its message, then the chat.
+    await deleteDuring(max.session.id, (hold) =>
+      transaction(harness.db, async (tx: Tx) => {
+        await chat.updateMessage(tx, TENANT, earlier.id, { content: 'Hi there' });
+        await hold();
+        await chat.updateMessage(tx, TENANT, earlier.id, { status: 'complete' });
+      }),
+    );
+  });
+
+  it('deletes a chat while an answer in it is being given, without deadlock', async () => {
+    const max = await hire();
+    const asked = await transaction(harness.db, (tx) =>
+      approvals.add(tx, {
+        tenantId: TENANT,
+        sessionId: max.session.id,
+        taskId: 'task-1',
+        agentId: max.agent.id,
+        actionKey: 'email-1',
+        action: sendEmail,
+      }),
+    );
+    // Giving an answer holds the chat, then settles its questions and records what holds.
+    await deleteDuring(max.session.id, (hold) =>
+      transaction(harness.db, async (tx: Tx) => {
+        await lockChat(harness.db, tx, TENANT, max.session.id);
+        await hold();
+        await approvals.markDone(tx, TENANT, asked.id);
+        await answer(tx, max.session.id);
+      }),
+    );
+    expect(await approvals.ofSession(TENANT, max.session.id)).toEqual([]);
+    expect(await answersIn(max.session.id)).toEqual([]);
+  });
+
+  it('still deletes a chat whose folder can’t be removed', async () => {
+    const max = await hire();
+    const deps = {
+      db: harness.db,
+      chat,
+      jobs,
+      chatService: service,
+      runner: harness.runner,
+      files: {
+        remove: async () => {
+          throw new Error('EACCES: permission denied');
+        },
+      },
+    };
+    expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
+    expect(await chat.getSession(TENANT, max.session.id)).toBeUndefined();
+  });
+
+  it('starts no run for jobs that outlived their chat, and deletes them when due', async () => {
+    const max = await hire();
+    // Two, due together, as jobs an agent set up while their chat was being deleted.
+    const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
+    const other = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
+    await transaction(harness.db, (tx) => chat.deleteSession(tx, TENANT, max.session.id));
+    await expect(scheduler.runNow(TENANT, job.id)).rejects.toMatchObject({ code: 'conflict' });
+    clock.advance(HOUR);
+    for (const id of [job.id, other.id]) {
+      await expect
+        .poll(async () => (await jobs.view(TENANT, id))?.status, { timeout: 5000 })
+        .toBe('deleted');
+      expect(await fireJobs(id)).toHaveLength(0);
+    }
+    expect(await runTasks()).toHaveLength(0);
+  });
+
+  it('stops trying a failed run again once its chat is archived', async () => {
+    const max = await hire();
+    state.mode = 'broken';
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const view = () => jobs.view(TENANT, job.id);
+    clock.advance(((await view())?.nextRuns[0] ?? 0) - clock.now());
+    await expect
+      .poll(async () => (await view())?.lastRun?.state, { timeout: 5000 })
+      .toBe('retrying');
+    await chat.updateSession(TENANT, max.session.id, { archived: true });
+    clock.advance(RETRY_AFTER_MS);
+    await expect
+      .poll(async () => (await view())?.lastRun?.state, { timeout: 5000 })
+      .toBe('stopped');
+    expect(await runTasks()).toHaveLength(1);
   });
 
   it('does not try again a run that already acted outside tippi', async () => {

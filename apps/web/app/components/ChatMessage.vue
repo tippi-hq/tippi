@@ -7,7 +7,7 @@ import { replyBlocks } from '~/composables/replyBlocks';
  * they happened (CHAT-2).
  * A scheduled run's post starts with its run line; job cards and lists come after the text.
  */
-const props = defineProps<{ message: Message; workspaceId?: string }>();
+const props = defineProps<{ message: Message; workspaceId?: string; archived?: boolean }>();
 defineEmits<{ retry: [] }>();
 
 const { jobs } = useScheduledJobs();
@@ -29,8 +29,10 @@ const jobCards = computed(() =>
     return job ? [{ part, job }] : [];
   }),
 );
-// A run is run again with Run now, never by retrying its post.
-const retryable = computed(() => !fromUser.value && props.message.taskId && !streaming.value && !run.value);
+// A run is run again with Run now, never by retrying its post. An archived chat takes no retries.
+const retryable = computed(
+  () => !fromUser.value && props.message.taskId && !streaming.value && !run.value && !props.archived,
+);
 </script>
 
 <template>

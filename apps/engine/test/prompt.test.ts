@@ -19,6 +19,7 @@ const SESSION: Session = {
   updatedAt: 1,
   unread: false,
   permissionMode: null,
+  archivedAt: null,
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 

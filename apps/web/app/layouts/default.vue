@@ -3,7 +3,8 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui';
 
 const route = useRoute();
 const { agents, refresh: refreshAgents } = useAgents();
-const { sessions, refresh: refreshSessions, upsert } = useSessions();
+const { listed, refresh: refreshSessions, upsert, forget } = useSessions();
+const { close: closeTab } = useChatTabs();
 const { activity, track, refresh: refreshStatus } = useChatStatus();
 const connected = useEngineConnected();
 const toast = useToast();
@@ -46,7 +47,7 @@ watch(
 
 /** Each chat row as designed: bright while working, open or unread; heavier when unread. */
 const chatRows = computed(() =>
-  sessions.value.map((session) => {
+  listed.value.map((session) => {
     const state = activity.value[session.id];
     const current = route.path === `/chat/${session.id}`;
     // The open chat is marked read as it changes; it never shows a dot while that round trip runs.
@@ -62,7 +63,7 @@ const search = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => [
   {
     id: 'chats',
     label: 'Chats',
-    items: sessions.value.map((session) => ({
+    items: listed.value.map((session) => ({
       label: session.title,
       suffix: agents.value.find((agent) => agent.id === session.agentId)?.name,
       icon: 'i-tabler-message',
@@ -127,6 +128,14 @@ async function openFromNotification() {
 
 useEngineEvents((event) => {
   if (event.type === 'session') upsert(event.session);
+  if (event.type === 'session.deleted') {
+    forget(event.sessionId);
+    // Its tab closes; when it was the chat in view, its neighbour opens.
+    const current = route.path.startsWith('/chat/') ? String(route.params.id) : undefined;
+    closeTab(event.sessionId, current).catch((error: unknown) =>
+      toast.add({ title: 'Couldn’t close the chat', description: errorMessage(error), color: 'error' }),
+    );
+  }
   if (event.type === 'task') track(event.task);
   if (event.type === 'updates') updates.status.value = event.status;
   if (event.type === 'message' && event.message.author === 'user') {
@@ -200,18 +209,17 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
             <div class="mt-3 flex h-7 shrink-0 items-center px-2">
               <h2 id="chats-heading" class="text-[12px] font-medium text-(--text-3)">Chats</h2>
             </div>
-            <p v-if="sessions.length === 0" class="px-2 text-[12px] text-(--text-3)">No chats yet.</p>
-            <NuxtLink
+            <p v-if="listed.length === 0" class="px-2 text-[12px] text-(--text-3)">No chats yet.</p>
+            <SidebarChat
               v-for="row in chatRows"
               :key="row.session.id"
-              :to="`/chat/${row.session.id}`"
-              class="tp-c flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-[12px]"
-              :class="[row.color, { 'bg-(--selected)': row.current, 'font-medium': row.unread }]"
-            >
-              <ChatActivityIcon :activity="row.state" :unread="row.unread" />
-              <span class="flex-1 truncate">{{ row.session.title }}</span>
-              <span class="text-[11px] font-normal text-(--text-3)">{{ row.age }}</span>
-            </NuxtLink>
+              :session="row.session"
+              :activity="row.state"
+              :current="row.current"
+              :unread="row.unread"
+              :color="row.color"
+              :age="row.age"
+            />
           </nav>
           <SidebarLink
             v-if="updateWaiting"

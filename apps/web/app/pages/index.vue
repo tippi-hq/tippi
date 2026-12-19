@@ -5,7 +5,7 @@ import type { Attachment } from '@tippi/protocol';
 const tippi = useTippi();
 const toast = useToast();
 const { agents, loaded, refresh: refreshAgents } = useAgents();
-const { sessions, upsert } = useSessions();
+const { listed, upsert } = useSessions();
 const { open: openTab } = useChatTabs();
 
 const prompt = ref('');
@@ -30,7 +30,7 @@ const { newChatAgent } = usePreferences();
 function defaultAgent() {
   const active = new Set(choices.value.map((choice) => choice.value));
   if (active.has(newChatAgent.value)) return newChatAgent.value;
-  return sessions.value.find((session) => active.has(session.agentId))?.agentId ?? choices.value[0]?.value;
+  return listed.value.find((session) => active.has(session.agentId))?.agentId ?? choices.value[0]?.value;
 }
 
 async function send() {

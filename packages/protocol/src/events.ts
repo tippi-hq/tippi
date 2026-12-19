@@ -9,6 +9,7 @@ import { UpdateStatus } from './updates.js';
 export const ServerEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('task'), task: Task }),
   z.object({ type: z.literal('session'), session: Session }),
+  z.object({ type: z.literal('session.deleted'), sessionId: Id }),
   z.object({ type: z.literal('message'), message: Message }),
   /** Text added to a reply being written. `seq` orders a reply's live events. */
   z.object({

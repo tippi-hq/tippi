@@ -26,6 +26,8 @@ export function useChatTabs() {
   /** Closes a tab; closing the one in view moves to its neighbour, or to a new chat. */
   async function close(sessionId: string, current: string | undefined) {
     const index = tabs.value.indexOf(sessionId);
+    // Already closed, as a deleted chat's tab is both on the event and when its page can't load.
+    if (index === -1) return;
     const next = tabs.value.filter((id) => id !== sessionId);
     save(next);
     if (sessionId !== current) return;

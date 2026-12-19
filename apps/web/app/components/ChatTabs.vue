@@ -7,11 +7,15 @@ const { tabs, close } = useChatTabs();
 const { activity } = useChatStatus();
 
 const items = computed(() =>
-  tabs.value.map((id) => ({
-    id,
-    title: sessions.value.find((session) => session.id === id)?.title ?? 'Chat',
-    selected: id === props.current,
-  })),
+  tabs.value.map((id) => {
+    const session = sessions.value.find((each) => each.id === id);
+    return {
+      id,
+      title: session?.title ?? 'Chat',
+      archived: Boolean(session?.archivedAt),
+      selected: id === props.current,
+    };
+  }),
 );
 </script>
 
@@ -25,6 +29,7 @@ const items = computed(() =>
         :class="tab.selected ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
       >
         <ChatActivityIcon :activity="activity[tab.id]" />
+        <UIcon v-if="tab.archived" name="i-tabler-archive" class="size-3.5 shrink-0 text-(--text-3)" aria-label="Archived" />
         <NuxtLink
           :to="`/chat/${tab.id}`"
           :aria-current="tab.selected ? 'page' : undefined"

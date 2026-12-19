@@ -263,6 +263,14 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
     expect(await recent.list(TENANT)).toEqual([expect.objectContaining({ status: 'idle' })]);
   });
 
+  it('leaves out archived chats, busy or not', async () => {
+    const kept = await chatAt('Weekly report', 10);
+    const archived = await chatAt('Old invoices', 20, 10);
+    await work(archived);
+    await chat.updateSession(TENANT, archived, { archived: true });
+    expect(await recent.list(TENANT)).toEqual([expect.objectContaining({ sessionId: kept })]);
+  });
+
   it('sends the list again on request, as after an agent is renamed', async () => {
     await chatAt('Weekly report', 10);
     const lines: RecentChatsLine[] = [];

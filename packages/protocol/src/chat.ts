@@ -15,6 +15,8 @@ export const Session = z.object({
   unread: z.boolean(),
   /** Null: its agent's mode, else the app-wide default. A change applies from the next message. */
   permissionMode: PermissionMode.nullable(),
+  /** Hidden from the chat lists, and closed to new messages. Work already running finishes. */
+  archivedAt: Timestamp.nullable(),
 });
 export type Session = z.infer<typeof Session>;
 
@@ -145,6 +147,18 @@ export type DecideApproval = z.infer<typeof DecideApproval>;
 
 export const NewSession = z.object({ agentId: Id, title: z.string().max(200).optional() });
 export type NewSession = z.infer<typeof NewSession>;
+
+/** Rename a chat, or archive it or bring it back. */
+export const UpdateSession = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    archived: z.boolean().optional(),
+  })
+  // A misspelt field would otherwise change nothing and still succeed.
+  .refine((change) => change.title !== undefined || change.archived !== undefined, {
+    message: 'Give a title or archived',
+  });
+export type UpdateSession = z.infer<typeof UpdateSession>;
 
 /** A chat in the Mac menu bar's list (APP-1). */
 export const RecentChat = z.object({

@@ -56,8 +56,12 @@ const StageEnter = z.object({ pass: z.number().int().positive() });
 /** Runs one stage of a task per job, then commits the outcome, the journal and the next job together. */
 export class TaskRunner {
   readonly #waitChecks: Partial<Record<WaitReason['kind'], WaitCheck>>;
-  /** Stages running in this process, so a kill stops them at once rather than at their end. */
-  readonly #running = new Map<string, AbortController>();
+  /**
+   * Stages running in this process, so a kill stops them at once rather than at their end, and a
+   * caller can wait for them to have ended. A task can have two, as when its job is claimed
+   * again after a lost lease while the first is still winding down.
+   */
+  readonly #running = new Map<string, Set<{ cancel: AbortController; ended: Promise<void> }>>();
 
   constructor(private readonly deps: TaskRunnerDeps) {
     this.#waitChecks = {
@@ -72,9 +76,30 @@ export class TaskRunner {
   }
 
   readonly handle = async (job: Job, jobContext: JobContext): Promise<void> => {
-    const { tasks, clock } = this.deps;
     const taskId = job.taskId;
     if (!taskId) throw new Error(`Job ${job.id} has no task`);
+    // Known from the start, so a kill while the stage is still being set up stops it too.
+    const cancel = new AbortController();
+    const ended = Promise.withResolvers<void>();
+    const run = { cancel, ended: ended.promise };
+    const runs = this.#running.get(taskId) ?? new Set();
+    this.#running.set(taskId, runs.add(run));
+    try {
+      await this.#handle(job, jobContext, taskId, cancel);
+    } finally {
+      runs.delete(run);
+      if (runs.size === 0) this.#running.delete(taskId);
+      ended.resolve();
+    }
+  };
+
+  async #handle(
+    job: Job,
+    jobContext: JobContext,
+    taskId: string,
+    cancel: AbortController,
+  ): Promise<void> {
+    const { tasks, clock } = this.deps;
     let task = await tasks.get(job.tenantId, taskId);
     if (!task || isFinal(task) || task.pausedAt !== null) return;
 
@@ -122,13 +147,13 @@ export class TaskRunner {
     const tracker = {
       add: (partial: Partial<Usage>) => (usage = addUsage(usage, { ...EMPTY_USAGE, ...partial })),
     };
-    const cancel = new AbortController();
     const signal = AbortSignal.any([jobContext.signal, cancel.signal]);
     const context = createStageContext(this.deps, task, stage, pass, journal, signal, tracker);
+    // Killed while the stage was being set up: the kill already finished the task.
+    if (cancel.signal.aborted) return;
 
     const started = clock.now();
     let outcome: StageOutcome;
-    this.#running.set(taskId, cancel);
     try {
       outcome = await handlers[stage](context);
     } catch (error) {
@@ -149,13 +174,11 @@ export class TaskRunner {
       } else {
         throw error;
       }
-    } finally {
-      this.#running.delete(taskId);
     }
     if (cancel.signal.aborted) return;
     tracker.add({ timeMs: clock.now() - started });
     await jobContext.complete((tx) => this.#apply(tx, job.tenantId, taskId, stage, outcome, usage));
-  };
+  }
 
   /** A job that failed for good: the task stops and asks its owner rather than failing silently. */
   readonly onDead = async (job: Job, error: unknown): Promise<void> => {
@@ -215,12 +238,24 @@ export class TaskRunner {
     });
   }
 
-  /** Discard a task and everything under it. */
-  async kill(tenantId: string, taskId: string): Promise<void> {
+  /** Discard a task and everything under it. Returns the tasks discarded. */
+  async kill(tenantId: string, taskId: string): Promise<string[]> {
     const killed = await transaction(this.deps.db, (tx) =>
       this.#finish(tx, tenantId, taskId, 'discarded'),
     );
-    for (const id of killed) this.#running.get(id)?.abort();
+    for (const id of killed) for (const run of this.#running.get(id) ?? []) run.cancel.abort();
+    return killed;
+  }
+
+  /**
+   * Resolves once the stages of these tasks running in this process have ended. A killed stage
+   * learns of it at once, but can take a moment to wind down, as a sandboxed command it waits on
+   * to exit.
+   */
+  async ended(taskIds: string[]): Promise<void> {
+    await Promise.all(
+      taskIds.flatMap((id) => [...(this.#running.get(id) ?? [])].map((run) => run.ended)),
+    );
   }
 
   /** Show a running task as waiting for the user while a CLI agent holds a call for approval. */

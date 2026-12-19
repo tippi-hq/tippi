@@ -39,6 +39,9 @@ export class Scheduler {
       const job = await this.#lockOrThrow(tx, tenantId, id);
       if (job.status === 'deleted') throw new ScheduledJobError('This job was deleted', 'conflict');
       if (key !== undefined && job.runNowKey === key) return;
+      if (await this.deps.runs.inClosedChat(tx, job)) {
+        throw new ScheduledJobError('This job’s chat is archived', 'conflict');
+      }
       if (await this.deps.runs.running(tx, job)) {
         throw new ScheduledJobError('This job is running now', 'conflict');
       }

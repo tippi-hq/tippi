@@ -38,6 +38,7 @@ import {
   type UpdateAgent,
   type UpdateMemory,
   type UpdateScheduledJob,
+  type UpdateSession,
   type UpdateSettings,
   UpdateStatus,
   Workspace,
@@ -128,6 +129,11 @@ export class TippiClient {
     list: (agentId?: string) =>
       this.#request(z.array(Session), 'GET', `/v1/sessions${query({ agentId })}`),
     create: (input: NewSession) => this.#request(Session, 'POST', '/v1/sessions', input),
+    /** Rename the chat, or archive it or bring it back. */
+    update: (id: string, input: UpdateSession) =>
+      this.#request(Session, 'PATCH', `/v1/sessions/${id}`, input),
+    /** Delete the chat for good, with its files and scheduled jobs. */
+    remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/sessions/${id}`),
     /** The user opened the chat: it is read in every app. */
     markSeen: (id: string) => this.#request(NoContent, 'POST', `/v1/sessions/${id}/seen`),
     /** The chat's own permission mode, or null for its agent's; applies from the next message. */

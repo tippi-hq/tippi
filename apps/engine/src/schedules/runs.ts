@@ -76,13 +76,22 @@ export class Runs {
         if (job?.status === 'active') await this.deps.jobs.reschedule(tx, job);
         return;
       }
+      if (!(await this.deps.chat.getSession(job.tenantId, job.sessionId, tx))) {
+        // It outlived its chat, as one an agent set up while the chat was deleted: it goes too,
+        // alone, as other jobs of the chat may be firing beside it.
+        await this.deps.jobs.update(tx, job, { status: 'deleted', nextRunAt: null });
+        return;
+      }
       const now = this.deps.clock.now();
       const late = now - dueAt > LATE_AFTER_MS;
       // Never once per missed time: the next run is the first one after now.
       const nextRunAt = this.deps.jobs.nextAfter(job, Math.max(now, dueAt));
       const start: RunStart = { dueAt, late, manual: false, nextRunAt };
       let change: JobChange;
-      if (late && job.ifMissed === 'skip') {
+      if (await this.inClosedChat(tx, job)) {
+        // Nothing is posted in an archived chat; a one-time job is over.
+        change = job.rule.kind === 'once' ? { status: 'finished' } : {};
+      } else if (late && job.ifMissed === 'skip') {
         change = { lastRun: await this.#postSkipped(tx, job, start, 'missed') };
       } else if (await this.running(tx, job)) {
         // The run still going stays the job's latest; this one is only noted in the chat.
@@ -108,7 +117,7 @@ export class Runs {
       const job = await this.deps.jobs.lock(tx, queued.tenantId, scheduledJobId);
       if (!job || job.lastRun?.messageId !== messageId || job.lastRun.state !== 'retrying') return;
       const change =
-        job.status === 'deleted' || job.status === 'paused'
+        job.status === 'deleted' || job.status === 'paused' || (await this.inClosedChat(tx, job))
           ? await this.#settle(tx, job, { state: 'stopped', error: null })
           : await this.#startRun(tx, job, undefined, attempt, messageId);
       await this.deps.jobs.update(tx, job, change);
@@ -145,6 +154,15 @@ export class Runs {
       });
     });
   };
+
+  /**
+   * An archived chat takes no new runs; one already going finishes. Nor does a deleted one, should
+   * a job outlive it; such a job is deleted when it is next due.
+   */
+  async inClosedChat(tx: Tx, job: StoredJob): Promise<boolean> {
+    const session = await this.deps.chat.getSession(job.tenantId, job.sessionId, tx);
+    return session === undefined || session.archivedAt !== null;
+  }
 
   /** A run the user asked for. The job's next scheduled run stays as it was. */
   async startNow(tx: Tx, job: StoredJob): Promise<JobChange> {

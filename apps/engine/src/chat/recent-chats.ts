@@ -23,6 +23,7 @@ const RANK: readonly RecentChat['status'][] = ['waiting', 'running', 'unread', '
 const CHANGES: ReadonlySet<ServerEvent['type']> = new Set([
   'task',
   'session',
+  'session.deleted',
   'approval',
   'message.step',
 ]);
@@ -119,6 +120,7 @@ export class RecentChats {
       .selectAll('sessions')
       .select('agents.name as agent_name')
       .where('sessions.tenant_id', '=', tenantId)
+      .where('sessions.archived_at', 'is', null)
       .orderBy('sessions.updated_at', 'desc');
     // Busy chats come first however old; unread ones before the rest.
     const [recent, unread, active] = await Promise.all([

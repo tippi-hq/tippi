@@ -246,6 +246,57 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
     expect((await settled(child.id, ['discarded'])).state).toBe('discarded');
   });
 
+  it('stops a stage killed while it is still being set up', async () => {
+    let ranUnstopped = false;
+    handlers.set('early', {
+      ...simple,
+      frame: async ({ signal }) => {
+        await killing;
+        ranUnstopped = !signal.aborted;
+        return { kind: 'advance', note: 'ok' };
+      },
+    });
+    let killing: Promise<string[]> | undefined;
+    let taskId = '';
+    const get = handlers.get.bind(handlers);
+    // The kill lands as the runner looks up the stage to run, after it has claimed the task.
+    handlers.get = (kind: string) => {
+      if (kind === 'early') killing ??= harness.runner.kill('tenant', taskId);
+      return get(kind);
+    };
+    taskId = (await create({ kind: 'early' })).id;
+    await expect.poll(() => killing, { timeout: 5000 }).toBeDefined();
+    await harness.runner.ended((await killing) ?? []);
+    expect(ranUnstopped).toBe(false);
+    expect((await settled(taskId, ['discarded'])).state).toBe('discarded');
+  });
+
+  it('tells when a killed stage has ended, as one that takes a moment to stop', async () => {
+    let entered = () => {};
+    const working = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let stopped = false;
+    handlers.set('lingering', {
+      ...simple,
+      work: async ({ signal }) => {
+        entered();
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        // As a command given a moment to exit once told to stop.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        stopped = true;
+        throw signal.reason;
+      },
+    });
+    const task = await create({ kind: 'lingering' });
+    await working;
+    const killed = await harness.runner.kill('tenant', task.id);
+    expect(killed).toEqual([task.id]);
+    expect(stopped).toBe(false);
+    await harness.runner.ended(killed);
+    expect(stopped).toBe(true);
+  });
+
   it('does not lose a signal that arrives while the stage is still running', async () => {
     let approved = false;
     let work = 0;

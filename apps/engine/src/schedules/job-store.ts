@@ -200,6 +200,28 @@ export class JobStore {
     return row && jobFromRow(row);
   }
 
+  /**
+   * A deleted chat's jobs go with it, for good: no Undo brings one back to post in a chat that is
+   * gone. The apps see each one deleted; a run already firing finds no job and does nothing.
+   */
+  async removeForSession(tx: Tx, tenantId: string, sessionId: string): Promise<void> {
+    const rows = await tx.db
+      .selectFrom('scheduled_jobs')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', sessionId)
+      .execute();
+    for (const { id } of rows) {
+      const job = await this.lock(tx, tenantId, id);
+      if (job) await this.update(tx, job, { status: 'deleted', nextRunAt: null });
+    }
+    await tx.db
+      .deleteFrom('scheduled_jobs')
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', sessionId)
+      .execute();
+  }
+
   /** Read a job and hold its row until the transaction ends, so changes and firings serialise. */
   async lock(tx: Tx, tenantId: string, id: string): Promise<StoredJob | undefined> {
     let query = tx.db

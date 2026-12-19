@@ -7,6 +7,7 @@ import {
   ReplyStep,
   type Session,
   TaskState,
+  type UpdateSession,
 } from '@tippi/protocol';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -42,6 +43,9 @@ export function titleFrom(content: string): string {
   return `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…`;
 }
 
+/** How many chats, and how many archived ones, the apps are sent. */
+export const LIST_LIMIT = 200;
+
 /** How many earlier messages a reply sees: the conversation is shared context (CHAT-1). */
 const HISTORY_LIMIT = 50;
 
@@ -75,6 +79,7 @@ function sessionFromRow(row: SessionRow): Session {
     updatedAt: Number(row.updated_at),
     unread: Number(row.updated_at) > Number(row.seen_at),
     permissionMode: PermissionMode.nullable().parse(row.permission_mode),
+    archivedAt: row.archived_at === null ? null : Number(row.archived_at),
   };
 }
 
@@ -151,6 +156,7 @@ export class ChatStore {
       updated_at: now,
       seen_at: now,
       permission_mode: null,
+      archived_at: null,
     };
     await tx.db.insertInto('sessions').values(row).execute();
     const created = sessionFromRow(row);
@@ -158,15 +164,77 @@ export class ChatStore {
     return created;
   }
 
+  /**
+   * The latest chats, and apart from them the latest archived ones: archived chats never take
+   * the place of chats in the lists, and their open tabs still know them.
+   */
   async listSessions(tenantId: string, agentId?: string): Promise<Session[]> {
-    let select = this.db.kysely
-      .selectFrom('sessions')
-      .selectAll()
+    const latest = (archived: boolean) => {
+      let select = this.db.kysely
+        .selectFrom('sessions')
+        .selectAll()
+        .where('tenant_id', '=', tenantId)
+        .where('archived_at', archived ? 'is not' : 'is', null)
+        .orderBy('updated_at', 'desc')
+        .limit(LIST_LIMIT);
+      if (agentId) select = select.where('agent_id', '=', agentId);
+      return select.execute();
+    };
+    const [listed, archived] = await Promise.all([latest(false), latest(true)]);
+    return [...listed, ...archived].map(sessionFromRow);
+  }
+
+  /**
+   * Rename the chat, or archive it or bring it back. Neither is activity: the chat keeps its place
+   * and read state. Undefined if there is no such chat.
+   */
+  async updateSession(
+    tenantId: string,
+    id: string,
+    change: UpdateSession,
+  ): Promise<Session | undefined> {
+    return transaction(this.db, async (tx) => {
+      const current = await this.getSession(tenantId, id, tx);
+      if (!current) return undefined;
+      // Archiving an archived chat keeps the time it was first archived.
+      const archivedAt = change.archived ? (current.archivedAt ?? this.clock.now()) : null;
+      await tx.db
+        .updateTable('sessions')
+        .set({
+          title: change.title,
+          archived_at: change.archived === undefined ? undefined : archivedAt,
+        })
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', id)
+        .execute();
+      const updated = await this.getSession(tenantId, id, tx);
+      if (updated) this.#publishSession(tx, tenantId, updated);
+      return updated;
+    });
+  }
+
+  /** Delete the chat with its messages, approval requests and the answers that held in it. */
+  async deleteSession(tx: Tx, tenantId: string, id: string): Promise<void> {
+    // Messages, then the chat, then what else it holds: the order a reply finishing and an answer
+    // being given take them in, so none of them can deadlock with this. Deleting the chat waits
+    // out work holding it (see lockSession); what that work added is deleted after.
+    await this.lockMessages(tx, tenantId, { sessionId: id });
+    const deleted = await tx.db
+      .deleteFrom('sessions')
       .where('tenant_id', '=', tenantId)
-      .orderBy('updated_at', 'desc')
-      .limit(200);
-    if (agentId) select = select.where('agent_id', '=', agentId);
-    return (await select.execute()).map(sessionFromRow);
+      .where('id', '=', id)
+      .executeTakeFirst();
+    for (const table of ['approvals', 'chat_permissions', 'messages'] as const) {
+      await tx.db
+        .deleteFrom(table)
+        .where('tenant_id', '=', tenantId)
+        .where('session_id', '=', id)
+        .execute();
+    }
+    if (deleted.numDeletedRows === 0n) return;
+    tx.afterCommit(() =>
+      this.events.emit({ tenantId, event: { type: 'session.deleted', sessionId: id } }),
+    );
   }
 
   async getSession(tenantId: string, id: string, tx?: Tx): Promise<Session | undefined> {
@@ -177,6 +245,42 @@ export class ChatStore {
       .where('id', '=', id)
       .executeTakeFirst();
     return row ? sessionFromRow(row) : undefined;
+  }
+
+  /**
+   * Read the chat and hold it until the transaction ends, so work can't start in a chat being
+   * deleted: deleting waits for the hold, and a read that waited on a delete finds no chat.
+   */
+  async lockSession(tx: Tx, tenantId: string, id: string): Promise<Session | undefined> {
+    let query = tx.db
+      .selectFrom('sessions')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id);
+    // Not a shared hold: the holder updates the chat's row as it posts, and two shared holders
+    // doing so would deadlock. SQLite runs one transaction at a time, which is the hold.
+    if (this.db.kind === 'postgres') query = query.forNoKeyUpdate();
+    const row = await query.executeTakeFirst();
+    return row ? sessionFromRow(row) : undefined;
+  }
+
+  /**
+   * Hold these messages until the transaction ends, taken oldest first: work that changes several
+   * of a chat's messages takes them in this one order, so it can't deadlock with other such work.
+   */
+  async lockMessages(
+    tx: Tx,
+    tenantId: string,
+    which: { sessionId: string } | { ids: string[] },
+  ): Promise<void> {
+    // SQLite runs one transaction at a time.
+    if (this.db.kind !== 'postgres') return;
+    let query = tx.db.selectFrom('messages').select('id').where('tenant_id', '=', tenantId);
+    query =
+      'sessionId' in which
+        ? query.where('session_id', '=', which.sessionId)
+        : query.where('id', 'in', which.ids);
+    await query.orderBy('created_at').orderBy('id').forUpdate().execute();
   }
 
   async insertMessage(tx: Tx, message: NewMessage): Promise<Message> {

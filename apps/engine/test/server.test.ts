@@ -120,6 +120,37 @@ describe('engine API v1', () => {
     expect((await inject('POST', `/v1/sessions/${newId()}/seen`)).statusCode).toBe(404);
   });
 
+  it('renames and archives a chat, then takes no messages in it', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    const url = `/v1/sessions/${session.id}`;
+    const updated = await inject('PATCH', url, auth, { title: ' Launch plan ', archived: true });
+    expect(updated.json()).toMatchObject({ title: 'Launch plan', archivedAt: expect.any(Number) });
+    // Still listed, marked, for an open tab of it.
+    expect((await inject('GET', '/v1/sessions')).json()).toContainEqual(updated.json());
+    const sent = await inject('POST', `${url}/messages`, auth, { content: 'Hi', attachments: [] });
+    expect(sent.statusCode).toBe(409);
+    expect((await inject('PATCH', url, auth, { title: ' ' })).statusCode).toBe(400);
+    expect((await inject('PATCH', url, auth, { archive: false })).statusCode).toBe(400);
+    expect(
+      (await inject('PATCH', `/v1/sessions/${newId()}`, auth, { archived: true })).statusCode,
+    ).toBe(404);
+  });
+
+  it('deletes a chat, archived or not, and refuses one that does not exist', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    const url = `/v1/sessions/${session.id}`;
+    await inject('PATCH', url, auth, { archived: true });
+    expect((await inject('DELETE', url)).statusCode).toBe(204);
+    const sessions = (await inject('GET', '/v1/sessions')).json();
+    expect(sessions.map((each: { id: string }) => each.id)).not.toContain(session.id);
+    expect((await inject('GET', `${url}/messages`)).statusCode).toBe(404);
+    expect((await inject('DELETE', url)).statusCode).toBe(404);
+  });
+
   it('stops a chat, and refuses one that does not exist', async () => {
     const { session } = (
       await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })

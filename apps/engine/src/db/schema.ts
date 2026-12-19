@@ -81,6 +81,8 @@ export interface SessionRow {
   seen_at: number;
   /** `auto`, `manual`, or null for its agent's mode. */
   permission_mode: string | null;
+  /** When the user archived the chat; null while it is in their lists. */
+  archived_at: number | null;
 }
 
 export interface MessageRow {

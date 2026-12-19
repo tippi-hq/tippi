@@ -1,11 +1,13 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -20,9 +22,11 @@ import {
   SendMessage,
   type Session,
   SetPermissionMode,
+  UpdateSession,
 } from '@tippi/protocol';
 import { z } from 'zod';
 import { UNTITLED } from '../chat/chat-store.js';
+import { deleteChat } from '../chat/delete-chat.js';
 import { transaction } from '../db/transaction.js';
 import type { Engine } from '../engine.js';
 import { permissionSettings, setPermissionSettings } from '../permissions/modes.js';
@@ -58,6 +62,26 @@ export class ChatController {
         title: input.title ?? UNTITLED,
       }),
     );
+  }
+
+  /** Rename the chat, or archive it or bring it back. */
+  @Patch('sessions/:id')
+  async updateSession(@Param('id') id: string, @Body() body: unknown): Promise<Session> {
+    const session = await this.engine.chat.updateSession(
+      this.engine.tenantId,
+      parseInput(Id, id),
+      parseInput(UpdateSession, body),
+    );
+    if (!session) throw new NotFoundException();
+    return session;
+  }
+
+  /** Delete the chat for good, with its files and scheduled jobs. */
+  @Delete('sessions/:id')
+  @HttpCode(204)
+  async deleteSession(@Param('id') id: string): Promise<void> {
+    const deleted = await deleteChat(this.engine, this.engine.tenantId, parseInput(Id, id));
+    if (!deleted) throw new NotFoundException();
   }
 
   /** The user opened the chat: it is read in every app. */

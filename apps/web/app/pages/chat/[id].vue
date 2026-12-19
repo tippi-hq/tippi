@@ -63,11 +63,19 @@ function openPane(tab: string) {
   paneOpen.value = true;
 }
 
+const withLiveSteps = (message: Message) =>
+  keepLiveSteps(
+    message,
+    messages.value.find((each) => each.id === message.id),
+  );
+
 async function load() {
-  [messages.value, approvals.value] = await Promise.all([
+  const [stored, storedApprovals] = await Promise.all([
     tippi.sessions.messages(sessionId.value),
     tippi.approvals.list(sessionId.value),
   ]);
+  messages.value = stored.map(withLiveSteps);
+  approvals.value = storedApprovals;
   await scheduledJobs.loadFor(messages.value, true);
   if (!session.value) await refreshSessions();
   if (session.value && agent.value?.id !== session.value.agentId) {
@@ -80,7 +88,7 @@ function upsertIn<T extends { id: string }>(list: T[], item: T) {
   if (index === -1) list.push(item);
   else list[index] = item;
 }
-const upsert = (message: Message) => upsertIn(messages.value, message);
+const upsert = (message: Message) => upsertIn(messages.value, withLiveSteps(message));
 
 function onEvent(event: ServerEvent) {
   if (

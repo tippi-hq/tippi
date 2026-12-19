@@ -8,11 +8,21 @@ import type { JobsPart, Message, ToolActivity } from '@tippi/protocol';
 const props = defineProps<{ message: Message; workspaceId?: string }>();
 defineEmits<{ retry: [] }>();
 
-const TOOL_ICON = { running: 'i-tabler-loader-2', done: 'i-tabler-check', failed: 'i-tabler-x' } as const;
+const STEP_ICON = {
+  running: 'i-tabler-loader-2',
+  done: 'i-tabler-check',
+  failed: 'i-tabler-x',
+  stopped: 'i-tabler-cancel',
+} as const;
+const STEP_COLOR = { running: 'text-(--text-2)', done: 'text-(--text-2)', failed: 'text-(--danger)', stopped: 'text-(--text-3)' };
 const { jobs } = useScheduledJobs();
 const fromUser = computed(() => props.message.author === 'user');
 const streaming = computed(() => props.message.status === 'streaming');
-const tools = computed(() => props.message.parts.filter((part): part is ToolActivity => part.type === 'tool'));
+const tools = computed(() =>
+  props.message.parts
+    .filter((part): part is ToolActivity => part.type === 'tool')
+    .map((part) => ({ ...part, state: stepState(part, props.message.status) })),
+);
 const run = computed(() => props.message.parts.find((part) => part.type === 'run'));
 const lists = computed(() => props.message.parts.filter((part): part is JobsPart => part.type === 'jobs'));
 const jobCards = computed(() =>
@@ -42,10 +52,10 @@ const retryable = computed(() => !fromUser.value && props.message.taskId && !str
         v-for="part in tools"
         :key="part.callId"
         class="flex items-center gap-2 text-[12.5px] leading-5"
-        :class="part.state === 'failed' ? 'text-(--danger)' : 'text-(--text-2)'"
+        :class="STEP_COLOR[part.state]"
       >
         <UIcon
-          :name="TOOL_ICON[part.state]"
+          :name="STEP_ICON[part.state]"
           class="size-3 shrink-0"
           :class="{ 'tp-spin': part.state === 'running', '[--icon-stroke:2.5]': part.state === 'done' }"
         />

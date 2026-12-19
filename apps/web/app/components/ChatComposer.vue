@@ -1,15 +1,32 @@
 <script setup lang="ts">
 /** The message box: attach files (CHAT-3), see or pick the agent, then send or stop (CHAT-2). */
-defineProps<{ status: 'ready' | 'submitted' | 'streaming'; disabled?: boolean; placeholder?: string }>();
+const props = defineProps<{
+  status: 'ready' | 'submitted' | 'streaming';
+  disabled?: boolean;
+  placeholder?: string;
+  /** Focus the box as soon as it can be typed in. */
+  focusOnOpen?: boolean;
+}>();
 const emit = defineEmits<{ submit: []; stop: [] }>();
 const prompt = defineModel<string>({ required: true });
 const files = defineModel<File[]>('files', { required: true });
 const { sendWith } = usePreferences();
+const chatPrompt = useTemplateRef('chatPrompt');
+// Autofocus only runs on mount, and a new chat mounts the box disabled until its agent is known.
+watch(
+  () => props.disabled,
+  async (disabled) => {
+    if (disabled || !props.focusOnOpen) return;
+    await nextTick();
+    chatPrompt.value?.textareaRef?.focus();
+  },
+);
 // The box is styled through class: ChatPrompt hands its ui object to the textarea inside it too.
 </script>
 
 <template>
   <UChatPrompt
+    ref="chatPrompt"
     v-model="prompt"
     v-model:files="files"
     :name="CHAT_BOX_NAME"

@@ -93,6 +93,7 @@ watch(choices, () => {
             :status="sending ? 'submitted' : 'ready'"
             :disabled="!agentId"
             placeholder="Ask, or attach files"
+            focus-on-open
             @submit="send"
           >
             <template #agent>

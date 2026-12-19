@@ -1,28 +1,25 @@
 <script setup lang="ts">
-import type { JobsPart, Message, ToolActivity } from '@tippi/protocol';
+import type { JobsPart, Message } from '@tippi/protocol';
+import { replyBlocks } from '~/composables/replyBlocks';
 
 /**
- * One message in a chat: the user's as a bubble, the agent's as tool steps then its reply (CHAT-2).
+ * One message in a chat: the user's as a bubble, the agent's as its text and steps in the order
+ * they happened (CHAT-2).
  * A scheduled run's post starts with its run line; job cards and lists come after the text.
  */
 const props = defineProps<{ message: Message; workspaceId?: string }>();
 defineEmits<{ retry: [] }>();
 
-const STEP_ICON = {
-  running: 'i-tabler-loader-2',
-  done: 'i-tabler-check',
-  failed: 'i-tabler-x',
-  stopped: 'i-tabler-cancel',
-} as const;
-const STEP_COLOR = { running: 'text-(--text-2)', done: 'text-(--text-2)', failed: 'text-(--danger)', stopped: 'text-(--text-3)' };
 const { jobs } = useScheduledJobs();
 const fromUser = computed(() => props.message.author === 'user');
 const streaming = computed(() => props.message.status === 'streaming');
-const tools = computed(() =>
-  props.message.parts
-    .filter((part): part is ToolActivity => part.type === 'tool')
-    .map((part) => ({ ...part, state: stepState(part, props.message.status) })),
-);
+const blocks = computed(() => replyBlocks(props.message.content, props.message.steps));
+// Between steps, nothing streams while the agent works out what to do next.
+const waiting = computed(() => {
+  if (!streaming.value) return false;
+  const last = blocks.value.at(-1);
+  return !last || (last.kind === 'tools' && last.steps.every((step) => step.state !== 'running'));
+});
 const run = computed(() => props.message.parts.find((part) => part.type === 'run'));
 const lists = computed(() => props.message.parts.filter((part): part is JobsPart => part.type === 'jobs'));
 const jobCards = computed(() =>
@@ -47,23 +44,8 @@ const retryable = computed(() => !fromUser.value && props.message.taskId && !str
 
   <div v-else class="group flex flex-col gap-3 text-[13px] leading-5 text-(--text)">
     <RunHeader v-if="run" :part="run" :message="message" />
-    <ul v-if="tools.length" class="flex flex-col gap-0.5" aria-label="Steps">
-      <li
-        v-for="part in tools"
-        :key="part.callId"
-        class="flex items-center gap-2 text-[12.5px] leading-5"
-        :class="STEP_COLOR[part.state]"
-      >
-        <UIcon
-          :name="STEP_ICON[part.state]"
-          class="size-3 shrink-0"
-          :class="{ 'tp-spin': part.state === 'running', '[--icon-stroke:2.5]': part.state === 'done' }"
-        />
-        <span class="min-w-0 truncate">{{ part.label }}</span>
-      </li>
-    </ul>
-    <ChatMarkdown v-if="message.content" :value="message.content" :streaming="streaming" />
-    <UChatShimmer v-else-if="streaming && tools.length === 0" text="Thinking…" class="text-[12.5px]" />
+    <ReplyBlocks :blocks="blocks" :steps="message.steps" :streaming="streaming" />
+    <UChatShimmer v-if="waiting" text="Thinking…" class="text-[12.5px]" />
     <MessageAttachments v-if="workspaceId" :workspace-id="workspaceId" :attachments="message.attachments" />
     <JobsTable v-for="(part, index) in lists" :key="index" :agent-id="part.agentId" :finished="part.finished" />
     <template v-for="{ part, job } in jobCards" :key="job.id">

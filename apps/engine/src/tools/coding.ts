@@ -59,10 +59,15 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
         `coding_agent: ${NAMES[kind]}`,
       );
       const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
+      const show = context.progress ?? (() => {});
+      // What it says between its steps is shown under the call, each stretch on its own.
+      let said: { id: string; text: string } | undefined;
+      let stretches = 0;
       const result = await runAcpPrompt({
         kind,
         modelId: 'default',
         cwd,
+        root,
         sandbox: deps.sandbox.forCli(workspaceId),
         ownTools: true,
         prompt: [
@@ -79,9 +84,15 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
         mcpServers: [],
         codex: deps.codex,
         signal: context.signal,
-        onText: () => undefined,
-        onActivity: (activity) =>
-          context.progress?.({ ...activity, label: `${NAMES[kind]}: ${activity.label}` }),
+        onText: (delta) => {
+          said ??= { id: `text-${++stretches}`, text: '' };
+          said.text += said.text ? delta : delta.trimStart();
+          show({ type: 'text', ...said });
+        },
+        onStep: (step) => {
+          said = undefined;
+          show(step);
+        },
       });
       return {
         agent: NAMES[kind],

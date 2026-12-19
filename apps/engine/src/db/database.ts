@@ -18,6 +18,7 @@ import * as agentModelChains from './migrations/0014-agent-model-chains.js';
 import * as scheduledJobs from './migrations/0015-scheduled-jobs.js';
 import * as scheduledJobUndo from './migrations/0016-scheduled-job-undo-and-run-now.js';
 import * as chatReadState from './migrations/0017-chat-read-state.js';
+import * as replySteps from './migrations/0018-reply-steps.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -51,6 +52,7 @@ export const migrations: Record<string, Migration> = {
   '0015-scheduled-jobs': scheduledJobs,
   '0016-scheduled-job-undo-and-run-now': scheduledJobUndo,
   '0017-chat-read-state': chatReadState,
+  '0018-reply-steps': replySteps,
 };
 
 const INT8_OID = 20;

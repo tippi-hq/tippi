@@ -1,4 +1,4 @@
-import type { JournalEntry, ToolActivity } from '@tippi/protocol';
+import type { JournalEntry } from '@tippi/protocol';
 import {
   APICallError,
   isStepCount,
@@ -22,8 +22,10 @@ import {
   StepEntry,
 } from '../tasks/stage-context.js';
 import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
+import { SHELL_GROUP } from '../tools/shell.js';
 import type { EngineTool } from '../tools/tool.js';
 import { ModelFailure } from './model-failure.js';
+import { head, nestedUnder, type OnStep, oneLine, resultText } from './steps.js';
 
 export interface TurnUsage {
   inputTokens: number;
@@ -41,7 +43,8 @@ export interface AgentLoopOptions {
   onDelta(text: string): void;
   /** Each turn's text once known, replayed turns included. */
   onTurn(turnNumber: number, text: string): void;
-  onActivity(activity: ToolActivity): void;
+  /** Its thoughts and tool calls; a tool's own steps go under its call. */
+  onStep: OnStep;
   /** Decides what happens to tools with an external effect. */
   release: ReleaseFn;
   /** Called once per model call, including calls whose turn is later lost to a crash. */
@@ -86,18 +89,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
     return model;
   };
 
-  // Turns streamed in this run are set apart, so their text doesn't run together.
-  let streamedText = false;
   for (let turnNumber = 0; turnNumber < options.maxTurns; turnNumber++) {
-    let turnStreamed = false;
-    const onDelta = (delta: string) => {
-      if (!turnStreamed && streamedText) options.onDelta('\n\n');
-      turnStreamed = true;
-      streamedText = true;
-      options.onDelta(delta);
-    };
     const turn = await context.step(`turn:${turnNumber}`, Turn, () =>
-      callModel(options, lazyModel, toolSet, messages, onDelta),
+      callModel(options, lazyModel, toolSet, messages, `thought:${turnNumber}`),
     );
     options.onTurn(turnNumber, turn.text);
     messages.push(...turn.responseMessages);
@@ -107,13 +101,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
     let waiting: ApprovalWait | undefined;
     for (const call of turn.toolCalls) {
       const engineTool = byName.get(call.toolName);
-      const activity = {
+      const step = {
         type: 'tool' as const,
-        callId: call.toolCallId,
+        id: call.toolCallId,
         tool: call.toolName,
-        label: toolLabel(engineTool, call.toolName, call.input),
+        kind: engineTool?.group === SHELL_GROUP ? ('execute' as const) : ('other' as const),
+        label: oneLine(toolLabel(engineTool, call.toolName, call.input)),
+        input: head(JSON.stringify(call.input, null, 2)),
       };
-      options.onActivity({ ...activity, state: 'running' });
+      options.onStep({ ...step, state: 'running' });
       let output: ToolOutput;
       try {
         output = await context.step(`tool:${turnNumber}:${call.toolCallId}`, ToolOutput, () =>
@@ -121,7 +117,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
             engineTool,
             call.toolName,
             call.input,
-            toolContextOf(context, options.onActivity, options.release),
+            toolContextOf(context, nestedUnder(call.toolCallId, options.onStep), options.release),
           ),
         );
       } catch (error) {
@@ -130,7 +126,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
         waiting ??= error;
         continue;
       }
-      options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
+      options.onStep({
+        ...step,
+        state: output.ok ? 'done' : 'failed',
+        output: resultText(output),
+      });
       results.content.push(toolResult(call, output));
     }
     if (waiting) throw waiting;
@@ -191,10 +191,10 @@ async function callModel(
   model: () => Promise<ResolvedModel>,
   tools: ToolSet,
   messages: ModelMessage[],
-  onDelta: (text: string) => void,
+  thoughtId: string,
 ): Promise<Turn> {
   try {
-    return await streamTurn(options, await model(), tools, messages, onDelta);
+    return await streamTurn(options, await model(), tools, messages, thoughtId);
   } catch (error) {
     const failure = classify(error);
     if (failure.kind === 'aborted') throw toTaskError(failure, error);
@@ -207,7 +207,7 @@ async function streamTurn(
   model: ResolvedModel,
   tools: ToolSet,
   messages: ModelMessage[],
-  onDelta: (text: string) => void,
+  thoughtId: string,
 ): Promise<Turn> {
   const agent = new ToolLoopAgent({
     model: model.model,
@@ -217,9 +217,16 @@ async function streamTurn(
     maxRetries: 2,
   });
   const result = await agent.stream({ messages, abortSignal: options.context.signal });
+  // A model that shows its reasoning streams it as one thought per turn.
+  const thought = { type: 'thought' as const, id: thoughtId, text: '', startedAt: Date.now() };
   for await (const part of result.fullStream) {
-    if (part.type === 'text-delta') onDelta(part.text);
-    else if (part.type === 'error') throw part.error;
+    if (part.type === 'text-delta') options.onDelta(part.text);
+    else if (part.type === 'reasoning-delta' && part.text) {
+      thought.text += part.text;
+      options.onStep(thought);
+    } else if (part.type === 'reasoning-end' && thought.text) {
+      options.onStep({ ...thought, endedAt: Date.now() });
+    } else if (part.type === 'error') throw part.error;
   }
   const [responseMessages, text, toolCalls, finishReason, usage] = await Promise.all([
     result.responseMessages,

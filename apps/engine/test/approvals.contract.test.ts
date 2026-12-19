@@ -591,25 +591,31 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
 
     it('moves what the agent does after the decision below the card', async () => {
       const { message, reply, replies } = await cliReplies();
-      const call = { type: 'tool' as const, callId: 'c1', tool: 'send_note', label: 'Send a note' };
+      const call = {
+        type: 'tool' as const,
+        id: 'c1',
+        tool: 'send_note',
+        kind: 'other' as const,
+        label: 'Send a note',
+      };
       replies.delta('Sending it.');
-      replies.activity({ ...call, state: 'running' });
+      replies.step({ ...call, state: 'running' });
       await replies.hold();
       // While the user decides, the reply above the card is done, so the chat can take a message.
       expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({ status: 'complete' });
       await replies.next();
-      replies.activity({ ...call, state: 'done' });
+      replies.step({ ...call, state: 'done' });
       replies.delta('Sent.');
       await replies.save({});
       // The held call shows as its card, not as a step still running above it.
       expect(await chat.getMessage(TENANT, reply.id)).toMatchObject({
         content: 'Sending it.',
-        parts: [],
+        steps: [],
         status: 'complete',
       });
       expect(await chat.getMessage(TENANT, replies.id)).toMatchObject({
         content: 'Sent.',
-        parts: [{ ...call, state: 'done' }],
+        steps: [{ ...call, at: 0, state: 'done' }],
         replyTo: message.id,
       });
     });

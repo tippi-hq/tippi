@@ -166,10 +166,18 @@ export class ChatService {
       await this.deps.chat.updateMessage(tx, tenantId, replyId, {
         content: '',
         parts: [],
+        steps: [],
         status: 'streaming',
         taskId: task.id,
       });
-      return { ...existing, content: '', parts: [], status: 'streaming', taskId: task.id };
+      return {
+        ...existing,
+        content: '',
+        parts: [],
+        steps: [],
+        status: 'streaming',
+        taskId: task.id,
+      };
     }
     return this.deps.chat.insertMessage(tx, {
       id: replyId,
@@ -322,7 +330,7 @@ export async function writeReply(
       ...options,
       onDelta: (delta) => replies.delta(delta),
       onTurn: (number, turnText) => replies.turn(number, turnText),
-      onActivity: (activity) => replies.activity(activity),
+      onStep: (step) => replies.step(step),
       onHold: () => replies.hold(),
       onDecided: () => replies.next(),
     });
@@ -333,7 +341,11 @@ export async function writeReply(
       throw error;
     }
     // In chat, a question for the user is the reply: their next message answers it.
-    if (!(error instanceof EscalationError)) throw error;
+    if (!(error instanceof EscalationError)) {
+      // Stopped or broken mid-run: the reply keeps what it showed. Its task says how it ended.
+      await replies.save({});
+      throw error;
+    }
     content = error.message;
     ending = error.failure ? 'failure' : 'question';
   }

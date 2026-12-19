@@ -5,7 +5,7 @@ import {
   type RecentChat,
   type RecentChatsLine,
   type ServerEvent,
-  type ToolActivity,
+  type ToolStep,
 } from '@tippi/protocol';
 import type { Db } from '../db/database.js';
 import type { EngineEvents } from '../events.js';
@@ -24,7 +24,7 @@ const CHANGES: ReadonlySet<ServerEvent['type']> = new Set([
   'task',
   'session',
   'approval',
-  'message.activity',
+  'message.step',
 ]);
 
 /** Waiting on the user first, then working, then unread, then the rest; newest first in each. */
@@ -68,8 +68,10 @@ export class RecentChats {
     this.#target = { tenantId, deliver };
     const unsubscribe = this.deps.events.subscribe(({ tenantId: eventTenant, event }) => {
       if (eventTenant !== tenantId || !CHANGES.has(event.type)) return;
-      if (event.type === 'message.activity') {
-        this.#track(event.sessionId, event.messageId, event.activity);
+      if (event.type === 'message.step') {
+        // Only tool calls name what a chat is doing.
+        if (event.step.type !== 'tool') return;
+        this.#track(event.sessionId, event.messageId, event.step);
       }
       this.refresh();
     });
@@ -230,10 +232,9 @@ export class RecentChats {
     return null;
   }
 
-  #track(sessionId: string, messageId: string, activity: ToolActivity): void {
-    const key = `${messageId}:${activity.callId}`;
-    if (activity.state === 'running')
-      this.#calls.set(key, { sessionId, messageId, label: activity.label });
+  #track(sessionId: string, messageId: string, step: ToolStep): void {
+    const key = `${messageId}:${step.id}`;
+    if (step.state === 'running') this.#calls.set(key, { sessionId, messageId, label: step.label });
     else this.#calls.delete(key);
   }
 }

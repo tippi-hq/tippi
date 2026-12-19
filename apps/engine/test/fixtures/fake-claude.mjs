@@ -43,6 +43,13 @@ if (dir) {
   writeFileSync(join(dir, session), '');
 }
 print({ type: 'system', subtype: 'init' });
+print({
+  type: 'stream_event',
+  event: {
+    type: 'content_block_delta',
+    delta: { type: 'thinking_delta', thinking: 'Weighing it' },
+  },
+});
 for (const text of ['Hello', ' from Claude']) {
   print({
     type: 'stream_event',
@@ -79,11 +86,16 @@ if (asked('Fail halfway')) {
   print({ type: 'result', is_error: true, result: 'Connection lost' });
   process.exit(1);
 }
+const todos = [{ content: 'Look it up', status: 'in_progress', activeForm: 'Looking it up' }];
 print({
   type: 'assistant',
-  message: { content: [{ type: 'tool_use', id: 't1', name: 'lookup', input: {} }] },
+  message: { content: [{ type: 'tool_use', id: 'p1', name: 'TodoWrite', input: { todos } }] },
 });
-print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1' }] } });
+print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'p1' }] } });
+const lookup = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls notes' } };
+print({ type: 'assistant', message: { content: [lookup] } });
+const listing = { type: 'tool_result', tool_use_id: 't1', content: 'a.txt\nb.txt' };
+print({ type: 'user', message: { content: [listing] } });
 print({
   type: 'stream_event',
   event: {
@@ -96,11 +108,8 @@ print({
 });
 // A prompt asking for a late report gets the earlier call announced and finished again mid-sentence.
 if (asked('Report late')) {
-  print({
-    type: 'assistant',
-    message: { content: [{ type: 'tool_use', id: 't1', name: 'lookup', input: {} }] },
-  });
-  print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1' }] } });
+  print({ type: 'assistant', message: { content: [lookup] } });
+  print({ type: 'user', message: { content: [listing] } });
   print({
     type: 'stream_event',
     event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' and done.' } },

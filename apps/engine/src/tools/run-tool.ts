@@ -1,5 +1,5 @@
-import type { ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
+import type { OnStep } from '../agents/steps.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import { ApprovalWait, EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { EngineTool, ToolContext } from './tool.js';
@@ -41,7 +41,7 @@ export async function runTool(
 /** What a tool may know about the task running it. */
 export function toolContextOf(
   context: StageContext,
-  progress?: (activity: ToolActivity) => void,
+  progress?: OnStep,
   release?: ReleaseFn,
 ): ToolContext {
   const { task } = context;

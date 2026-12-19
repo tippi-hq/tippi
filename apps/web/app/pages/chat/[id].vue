@@ -8,6 +8,8 @@ import {
   type ServerEvent,
 } from '@tippi/protocol';
 
+type LiveEvent = Extract<ServerEvent, { type: 'message.delta' | 'message.step' }>;
+
 const route = useRoute();
 const sessionId = computed(() => String(route.params.id));
 const tippi = useTippi();
@@ -63,19 +65,21 @@ function openPane(tab: string) {
   paneOpen.value = true;
 }
 
-const withLiveSteps = (message: Message) =>
-  keepLiveSteps(
-    message,
-    messages.value.find((each) => each.id === message.id),
-  );
+/** Live events that came while the chat was read, one list per read: applied again to what it read. */
+const arrivedWhileLoading = new Set<LiveEvent[]>();
 
 async function load() {
-  const [stored, storedApprovals] = await Promise.all([
-    tippi.sessions.messages(sessionId.value),
-    tippi.approvals.list(sessionId.value),
-  ]);
-  messages.value = stored.map(withLiveSteps);
-  approvals.value = storedApprovals;
+  const arrived: LiveEvent[] = [];
+  arrivedWhileLoading.add(arrived);
+  try {
+    [messages.value, approvals.value] = await Promise.all([
+      tippi.sessions.messages(sessionId.value),
+      tippi.approvals.list(sessionId.value),
+    ]);
+    for (const event of arrived) applyLive(event);
+  } finally {
+    arrivedWhileLoading.delete(arrived);
+  }
   await scheduledJobs.loadFor(messages.value, true);
   if (!session.value) await refreshSessions();
   if (session.value && agent.value?.id !== session.value.agentId) {
@@ -88,7 +92,7 @@ function upsertIn<T extends { id: string }>(list: T[], item: T) {
   if (index === -1) list.push(item);
   else list[index] = item;
 }
-const upsert = (message: Message) => upsertIn(messages.value, withLiveSteps(message));
+const upsert = (message: Message) => upsertIn(messages.value, message);
 
 function onEvent(event: ServerEvent) {
   if (
@@ -113,17 +117,24 @@ function onEvent(event: ServerEvent) {
     if (event.message.author === 'agent' && event.message.attachments.length) openPane('artifacts');
     return;
   }
-  if (event.type !== 'message.delta' && event.type !== 'message.activity') return;
+  if (event.type !== 'message.delta' && event.type !== 'message.step') return;
   if (event.sessionId !== sessionId.value) return;
+  for (const arrived of arrivedWhileLoading) arrived.push(event);
+  applyLive(event);
+}
+
+/** Text or a step added to a reply being written; one already in what was read is skipped. */
+function applyLive(event: LiveEvent) {
   const target = messages.value.find((message) => message.id === event.messageId);
-  if (target?.status !== 'streaming') return;
+  if (target?.status !== 'streaming' || event.seq <= (target.seq ?? 0)) return;
+  target.seq = event.seq;
   if (event.type === 'message.delta') {
     target.content += event.delta;
     return;
   }
-  const index = target.parts.findIndex((part) => part.type === 'tool' && part.callId === event.activity.callId);
-  if (index === -1) target.parts.push(event.activity);
-  else target.parts[index] = event.activity;
+  const index = target.steps.findIndex((step) => step.id === event.step.id);
+  if (index === -1) target.steps.push(event.step);
+  else target.steps[index] = event.step;
 }
 
 async function act(action: () => Promise<unknown>) {

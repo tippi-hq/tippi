@@ -1,9 +1,4 @@
-import {
-  type Agent,
-  LocalSourceKind,
-  SubscriptionSourceKind,
-  type ToolActivity,
-} from '@tippi/protocol';
+import { type Agent, LocalSourceKind, SubscriptionSourceKind } from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
 import { type CliResume, cliReply } from '../chat/cli-reply.js';
@@ -24,6 +19,7 @@ import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
 import { ModelFailure } from './model-failure.js';
+import type { OnStep } from './steps.js';
 
 const MAX_TURNS = 20;
 const NO_MODEL =
@@ -50,7 +46,8 @@ export interface RunAgentOptions {
   onDelta?(delta: string): void;
   /** Each agent-loop turn's text, replayed ones included. */
   onTurn?(turnNumber: number, text: string): void;
-  onActivity?(activity: ToolActivity): void;
+  /** Its thoughts, plan and tool calls as they happen. */
+  onStep?: OnStep;
   /** A CLI agent starts waiting inside its run for the user's decision. */
   onHold?(): Promise<void>;
   /** A CLI agent waited inside its run for the user's decision, and carries on now. */
@@ -77,7 +74,7 @@ export async function runAgent(
   const news = await teamNews(deps.db, task.tenantId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});
-  const onActivity = options.onActivity ?? (() => {});
+  const onStep = options.onStep ?? (() => {});
   const onHold = options.onHold ?? (async () => {});
   const onDecided = options.onDecided ?? (async () => {});
   // The approvals a CLI agent's calls are held on: the task waits for the user until none is left.
@@ -136,7 +133,7 @@ export async function runAgent(
           resume: options.cliResume,
           tools,
           onDelta,
-          onActivity,
+          onStep,
           release: releaseGate(deps, context, agent.id, {
             kind: 'hold',
             onHold: async (approvalId) => {
@@ -168,7 +165,7 @@ export async function runAgent(
       maxTurns: MAX_TURNS,
       onDelta,
       onTurn: options.onTurn ?? (() => {}),
-      onActivity,
+      onStep,
       // The loop parks the task at a gated call and replays its journal once the user decides.
       release: releaseGate(deps, context, agent.id, { kind: 'park' }),
       onUsage: recordUsage,

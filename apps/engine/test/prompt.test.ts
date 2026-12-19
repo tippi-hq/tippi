@@ -31,6 +31,7 @@ function userMessage(attachments: Message['attachments']): Message {
     replyTo: null,
     content: 'What is in these files?',
     parts: [],
+    steps: [],
     attachments,
     status: 'complete',
     createdAt: 2,

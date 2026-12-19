@@ -4,8 +4,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
-import type { ToolActivity } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { StepUpdate } from '../src/agents/steps.js';
 import { CliAgentError, runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import {
   CODEX_RELEASE,
@@ -151,12 +151,13 @@ describe('Codex CLI install', () => {
     const offline = (async () => {
       throw new TypeError('fetch failed');
     }) as typeof fetch;
-    const activities: ToolActivity[] = [];
+    const steps: StepUpdate[] = [];
 
     const reply = runAcpPrompt({
       kind: 'codex',
       modelId: 'default',
       cwd: tmpdir(),
+      root: tmpdir(),
       prompt: [{ type: 'text', text: 'Fix the build' }],
       sandbox: unsandboxed,
       ownTools: true,
@@ -164,12 +165,12 @@ describe('Codex CLI install', () => {
       codex: new CodexInstall(dir, release, offline),
       signal: new AbortController().signal,
       onText: () => undefined,
-      onActivity: (activity) => activities.push(activity),
+      onStep: (step) => steps.push(step),
     });
 
     await expect(reply).rejects.toThrow(CliAgentError);
     await expect(reply).rejects.toThrow('check your internet connection');
-    expect(activities.map((each) => [each.label, each.state])).toEqual([
+    expect(steps.map((each) => each.type === 'tool' && [each.label, each.state])).toEqual([
       ['Downloading Codex', 'failed'],
     ]);
   });

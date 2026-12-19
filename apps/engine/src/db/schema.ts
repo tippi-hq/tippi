@@ -88,8 +88,10 @@ export interface MessageRow {
   /** For agent replies: the user message being answered. */
   reply_to: string | null;
   content: string;
-  /** JSON: tool activity shown alongside the text. */
+  /** JSON: job cards and run headers; tool steps in replies written before `steps`. */
   parts: string;
+  /** JSON: the reply's steps, in order with its text. */
+  steps: string;
   /** JSON: attached files, by workspace path. */
   attachments: string;
   status: string;

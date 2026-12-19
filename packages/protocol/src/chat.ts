@@ -15,19 +15,57 @@ export const Session = z.object({
 });
 export type Session = z.infer<typeof Session>;
 
-/** Tool activity shown in the chat (CHAT-2): what the agent is doing right now. */
-export const ToolActivity = z.object({
+const StepBase = {
+  /** Unique in its message. */
+  id: z.string(),
+  /** Where in the reply's text it happened: the text's length then. */
+  at: z.number().int().nonnegative(),
+  /** The step it belongs to, such as the coding agent call whose run it is part of. */
+  parentId: z.string().optional(),
+};
+
+/** A tool call, as one line that opens to what went in and what came out, both shortened. */
+export const ToolStep = z.object({
   type: z.literal('tool'),
-  callId: z.string(),
+  ...StepBase,
   tool: z.string(),
+  /** What it does, for its icon and a run of steps' summary. */
+  kind: z.enum(['read', 'edit', 'search', 'execute', 'fetch', 'other']),
   /** One line a person can read, e.g. "Searching the web for …". */
   label: z.string(),
   state: z.enum(['running', 'done', 'failed']),
+  input: z.string().optional(),
+  output: z.string().optional(),
 });
-export type ToolActivity = z.infer<typeof ToolActivity>;
+export type ToolStep = z.infer<typeof ToolStep>;
 
-/** What a message shows besides its text: tool steps, and scheduled jobs and their runs. */
-export const MessagePart = z.discriminatedUnion('type', [ToolActivity, JobPart, JobsPart, RunPart]);
+/** What the agent thought between its words and tools. */
+export const ThoughtStep = z.object({
+  type: z.literal('thought'),
+  ...StepBase,
+  text: z.string(),
+  startedAt: Timestamp,
+  endedAt: Timestamp.optional(),
+});
+
+/** The agent's checklist, updated in place as it works. */
+export const PlanStep = z.object({
+  type: z.literal('plan'),
+  ...StepBase,
+  entries: z.array(
+    z.object({ content: z.string(), status: z.enum(['pending', 'in_progress', 'completed']) }),
+  ),
+});
+
+/** What a coding agent wrote during a job handed to it: shown under the call, not the reply. */
+export const TextStep = z.object({ type: z.literal('text'), ...StepBase, text: z.string() });
+
+/** How a reply was worked out, shown in order with its text (CHAT-2). */
+export const ReplyStep = z.discriminatedUnion('type', [ToolStep, ThoughtStep, PlanStep, TextStep]);
+export type ReplyStep = z.infer<typeof ReplyStep>;
+
+/** What a message shows besides its text and steps: scheduled jobs and their runs. */
+export const MessagePart = z.discriminatedUnion('type', [JobPart, JobsPart, RunPart]);
 export type MessagePart = z.infer<typeof MessagePart>;
 
 export const Attachment = z.object({
@@ -49,6 +87,9 @@ export const Message = z.object({
   replyTo: Id.nullable(),
   content: z.string(),
   parts: z.array(MessagePart),
+  steps: z.array(ReplyStep),
+  /** While it is written: the last live event this copy includes. Later events add to it. */
+  seq: z.number().int().optional(),
   attachments: z.array(Attachment),
   status: MessageStatus,
   createdAt: Timestamp,

@@ -4,15 +4,18 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { ToolActivity } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { nestedUnder, type StepUpdate } from '../src/agents/steps.js';
 import { permissionFor, runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import { launchSpec } from '../src/cli-agents/cli-agents.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { GRANT_SERVER_NAME, ToolGrants } from '../src/cli-agents/tool-grants.js';
+import { systemClock } from '../src/clock.js';
+import { newId } from '../src/ids.js';
+import { codingTool } from '../src/tools/coding.js';
 import { defineTool } from '../src/tools/tool.js';
-import { unsandboxed } from './sandbox-harness.js';
+import { sandboxDeps, unsandboxed } from './sandbox-harness.js';
 
 describe('Claude Code over ACP', () => {
   let originalPath: string | undefined;
@@ -29,13 +32,14 @@ describe('Claude Code over ACP', () => {
     process.env.PATH = originalPath;
   });
 
-  it('streams the reply, reports tool activity and usage, with its own prompts and sandbox off', async () => {
+  it('streams the reply, its thoughts, plan and steps, and usage, with its own prompts and sandbox off', async () => {
     const deltas: string[] = [];
-    const activities: ToolActivity[] = [];
+    const steps: StepUpdate[] = [];
     const result = await runAcpPrompt({
       kind: 'claude-code',
       modelId: 'haiku',
       cwd: tmpdir(),
+      root: tmpdir(),
       prompt: [
         { type: 'text', text: 'Say hello' },
         { type: 'image', data: 'iVBORw0K', mimeType: 'image/png' },
@@ -46,15 +50,35 @@ describe('Claude Code over ACP', () => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       signal: new AbortController().signal,
       onText: (delta) => deltas.push(delta),
-      onActivity: (activity) => activities.push(activity),
+      onStep: (step) => steps.push(structuredClone(step)),
     });
     // Text after a tool call starts its own paragraph instead of running on.
     expect(result.text).toBe('Hello from Claude\n\nRead (text: 9, images: 1)');
     expect(deltas.join('')).toBe(result.text);
     expect(result.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
-    expect(activities.map((activity) => [activity.label, activity.state])).toEqual([
-      ['lookup', 'running'],
-      ['lookup', 'done'],
+    expect(steps).toEqual([
+      expect.objectContaining({ type: 'thought', id: 'thought-1', text: 'Weighing it' }),
+      expect.objectContaining({ type: 'thought', id: 'thought-1', endedAt: expect.any(Number) }),
+      { type: 'plan', id: 'plan', entries: [{ content: 'Look it up', status: 'in_progress' }] },
+      {
+        type: 'tool',
+        id: 't1',
+        tool: 'Bash',
+        kind: 'execute',
+        label: 'ls notes',
+        state: 'running',
+        input: 'ls notes',
+      },
+      {
+        type: 'tool',
+        id: 't1',
+        tool: 'Bash',
+        kind: 'execute',
+        label: 'ls notes',
+        state: 'done',
+        input: 'ls notes',
+        output: 'a.txt\nb.txt',
+      },
     ]);
   });
 
@@ -63,6 +87,7 @@ describe('Claude Code over ACP', () => {
       kind: 'claude-code',
       modelId: 'haiku',
       cwd: tmpdir(),
+      root: tmpdir(),
       prompt: [{ type: 'text', text: 'Report late\n\nReply to the user’s last message.' }],
       sandbox: unsandboxed,
       ownTools: true,
@@ -70,9 +95,62 @@ describe('Claude Code over ACP', () => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       signal: new AbortController().signal,
       onText: () => {},
-      onActivity: () => {},
+      onStep: () => {},
     });
     expect(result.text).toMatch(/^Hello from Claude\n\nRead \(text: \d+, images: 0\) and done\.$/);
+  });
+
+  it('stops Claude Code mid-run when the run is stopped', async () => {
+    const stop = new AbortController();
+    const steps: StepUpdate[] = [];
+    const started = Date.now();
+    const run = runAcpPrompt({
+      kind: 'claude-code',
+      modelId: 'haiku',
+      cwd: tmpdir(),
+      root: tmpdir(),
+      prompt: [{ type: 'text', text: 'Take a while\n\nReply to the user’s last message.' }],
+      sandbox: unsandboxed,
+      ownTools: true,
+      mcpServers: [],
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      signal: stop.signal,
+      onText: () => stop.abort(),
+      onStep: (step) => steps.push(step),
+    });
+    await expect(run).resolves.toMatchObject({ stopReason: 'cancelled' });
+    // It would have run its tools after a pause.
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(steps.filter((step) => step.type === 'tool')).toEqual([]);
+  });
+
+  it('shows the coding agent’s run, its words included, under the coding_agent call', async () => {
+    const tool = codingTool({
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      ...sandboxDeps(systemClock),
+      subscriptions: async () => ['claude-code'],
+    });
+    const steps = new Map<string, StepUpdate>();
+    await tool.run(
+      { job: 'Say hello' },
+      {
+        tenantId: 'tenant',
+        agentId: null,
+        taskId: newId(),
+        workspaceId: newId(),
+        sessionId: null,
+        signal: new AbortController().signal,
+        progress: nestedUnder('call-1', (step) => steps.set(step.id, structuredClone(step))),
+      },
+    );
+    const under = { parentId: 'call-1' };
+    expect([...steps.values()]).toEqual([
+      expect.objectContaining({ ...under, type: 'thought', id: 'call-1/thought-1' }),
+      { ...under, type: 'text', id: 'call-1/text-1', text: 'Hello from Claude' },
+      expect.objectContaining({ ...under, type: 'plan', id: 'call-1/plan' }),
+      expect.objectContaining({ ...under, type: 'tool', id: 'call-1/t1', state: 'done' }),
+      { ...under, type: 'text', id: 'call-1/text-2', text: expect.stringMatching(/^Read \(/) },
+    ]);
   });
 });
 

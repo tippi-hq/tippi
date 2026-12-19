@@ -123,10 +123,19 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
     harness.events.emit({
       tenantId: TENANT,
       event: {
-        type: 'message.activity',
+        type: 'message.step',
+        seq: 1,
         messageId,
         sessionId,
-        activity: { type: 'tool', callId: label, tool: 'web', label, state: 'running' },
+        step: {
+          type: 'tool',
+          at: 0,
+          kind: 'other',
+          id: label,
+          tool: 'web',
+          label,
+          state: 'running',
+        },
       },
     });
 
@@ -276,10 +285,19 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
       harness.events.emit({
         tenantId: TENANT,
         event: {
-          type: 'message.activity',
+          type: 'message.step',
+          seq: 1,
           messageId: replyId,
           sessionId: id,
-          activity: { type: 'tool', callId: 'c1', tool: 'web', label, state: 'running' },
+          step: {
+            type: 'tool',
+            at: 0,
+            kind: 'other',
+            id: 'c1',
+            tool: 'web',
+            label,
+            state: 'running',
+          },
         },
       });
     }
@@ -293,10 +311,19 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
     harness.events.emit({
       tenantId: TENANT,
       event: {
-        type: 'message.activity',
+        type: 'message.step',
+        seq: 1,
         messageId: 'R2',
         sessionId: id,
-        activity: { type: 'tool', callId: 'c2', tool: 'web', label: 'Late', state: 'running' },
+        step: {
+          type: 'tool',
+          at: 0,
+          kind: 'other',
+          id: 'c2',
+          tool: 'web',
+          label: 'Late',
+          state: 'running',
+        },
       },
     });
     expect(await recent.list(TENANT)).toEqual([
@@ -352,12 +379,15 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
         harness.events.emit({
           tenantId: TENANT,
           event: {
-            type: 'message.activity',
+            type: 'message.step',
+            seq: 1,
             messageId: 'R1',
             sessionId: id,
-            activity: {
+            step: {
               type: 'tool',
-              callId: 'c1',
+              at: 0,
+              kind: 'other',
+              id: 'c1',
               tool: 'web',
               label: 'Searching the web',
               state: 'running',
@@ -389,10 +419,11 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
       harness.events.emit({
         tenantId: TENANT,
         event: {
-          type: 'message.activity',
+          type: 'message.step',
+          seq: 1,
           messageId: 'R1',
           sessionId: working,
-          activity: { type: 'tool', callId: label, tool: 'web', label, state },
+          step: { type: 'tool', at: 0, kind: 'other', id: label, tool: 'web', label, state },
         },
       });
     activity('Searching the web', 'running');

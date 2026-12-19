@@ -1,5 +1,6 @@
-import type { Attachment, JournalEntry, Message, ToolActivity } from '@tippi/protocol';
+import type { Attachment, JournalEntry, Message, ReplyStep } from '@tippi/protocol';
 import { z } from 'zod';
+import type { StepUpdate } from '../agents/steps.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
@@ -30,12 +31,18 @@ export function replyMessageIds(journal: readonly JournalEntry[], replyId: strin
   }
 }
 
+/** How long a step's small changes, such as a thought's next words, wait to go out together. */
+const BATCH_MS = 150;
+
 /**
  * A reply is posted as one message per stretch of work between approvals, so what the agent
  * wrote before an approval card stays above it and what it does once the user decides comes
  * below. The agent loop parks at an approval and starts the next stretch on waking, after the turn
  * it parked at (recorded in the journal). A CLI agent waits inside its run and moves on with
- * `next()`. Earlier turns replay on waking; their text and tools belong to earlier messages.
+ * `next()`. Earlier turns replay on waking; their text and steps belong to earlier messages.
+ *
+ * While a stretch is written, its text and steps live here: apps that open the chat read them as
+ * they stand, then follow the live events, each numbered so a late one never undoes a newer read.
  */
 export class ReplyMessages {
   #index: number;
@@ -43,10 +50,20 @@ export class ReplyMessages {
   /** The loop's first turn in this stretch; a CLI agent reports no turns. */
   readonly #firstTurn: number;
   #turn = 0;
+  /** Each committed turn's text, by number. */
   #turns = new Map<number, string>();
-  #streamed = '';
+  /** Turns whose text is in `#content` already, streamed or replayed. */
+  #shown = new Set<number>();
+  /** The text as the apps have it, in the order it came. Steps are placed by offsets into it. */
+  #content = '';
+  /** Whether text has streamed since the last turn ended. */
+  #streaming = false;
   #final = '';
-  #activities = new Map<string, ToolActivity>();
+  #steps = new Map<string, ReplyStep>();
+  #seq = 0;
+  /** Step changes waiting to go out together. */
+  #batch = new Map<string, ReplyStep>();
+  #batchTimer: NodeJS.Timeout | undefined;
   /** Whether a CLI agent's run moved on to a later message: its final text then isn't this one's. */
   #split = false;
   /** A CLI agent's stretch ended at a held call, and the next isn't open yet. */
@@ -83,6 +100,7 @@ export class ReplyMessages {
     }
     const replies = new ReplyMessages(deps, context, message, replyId, index, firstTurn);
     replies.#id = await replies.#messageFor(index);
+    replies.#goLive();
     return replies;
   }
 
@@ -93,23 +111,41 @@ export class ReplyMessages {
 
   /** How many tool calls this stretch showed. */
   get toolCalls(): number {
-    return this.#activities.size;
+    return [...this.#steps.values()].filter((step) => step.type === 'tool').length;
   }
 
+  /** A loop turn was committed. One replayed from the journal shows its text now. */
   turn(number: number, text: string): void {
     this.#turn = number;
-    if (number >= this.#firstTurn && text) this.#turns.set(number, text);
+    const streamed = this.#streaming;
+    this.#streaming = false;
+    if (number < this.#firstTurn || !text) return;
+    this.#turns.set(number, text);
+    if (!streamed && !this.#shown.has(number)) this.#append(this.#content ? `\n\n${text}` : text);
+    this.#shown.add(number);
   }
 
   delta(text: string): void {
-    this.#streamed += text;
-    this.#publish({ type: 'message.delta', messageId: this.#id, delta: text });
+    // A new turn's text, or a CLI agent's first, starts its own paragraph.
+    const separate = !this.#streaming && this.#content && !/^\s/.test(text);
+    this.#streaming = true;
+    this.#append(separate ? `\n\n${text}` : text);
   }
 
-  activity(activity: ToolActivity): void {
+  /** A step started or changed. It stays where in the text it first came. */
+  step(update: StepUpdate): void {
     if (this.#turn < this.#firstTurn) return;
-    this.#activities.set(activity.callId, activity);
-    this.#publish({ type: 'message.activity', messageId: this.#id, activity });
+    const before = this.#steps.get(update.id);
+    // Built from a step of one type and its own place: still that type.
+    const step = { ...update, at: before?.at ?? this.#content.length } as ReplyStep;
+    this.#steps.set(step.id, step);
+    if (!before || startedOrEnded(before, step)) {
+      this.#batch.delete(step.id);
+      this.#emit({ type: 'message.step', messageId: this.#id, step });
+      return;
+    }
+    this.#batch.set(step.id, step);
+    this.#batchTimer ??= setTimeout(() => this.#sendBatch(), BATCH_MS).unref();
   }
 
   /** The run's final text: the reply when nothing streamed, as when it replayed from the journal. */
@@ -145,10 +181,13 @@ export class ReplyMessages {
       this.#held = false;
       this.#split = true;
       this.#turns.clear();
-      this.#streamed = '';
-      this.#activities.clear();
+      this.#shown.clear();
+      this.#content = '';
+      this.#streaming = false;
+      this.#steps.clear();
       this.#index++;
       this.#id = await this.#messageFor(this.#index);
+      this.#goLive();
     });
   }
 
@@ -171,52 +210,76 @@ export class ReplyMessages {
     return this.#changing;
   }
 
-  /** Write this stretch's text and tools to its message; `content` replaces the text. */
+  /** Write this stretch's text and steps to its message; `content` replaces the text. */
   async save(change: {
     content?: string;
     attachments?: Attachment[];
     status?: 'complete';
   }): Promise<void> {
     const { tenantId } = this.context.task;
-    await transaction(this.deps.db, async (tx) => {
-      // Parts the reply did not make, such as a scheduled run's header line, stay.
-      const kept = (await this.deps.chat.getMessage(tenantId, this.#id, tx))?.parts.filter(
-        (part) => part.type !== 'tool',
-      );
-      await this.deps.chat.updateMessage(tx, tenantId, this.#id, {
+    clearTimeout(this.#batchTimer);
+    this.#batchTimer = undefined;
+    this.#batch.clear();
+    // From here the stored message is the one to read.
+    this.deps.chat.live.delete(this.#id);
+    await transaction(this.deps.db, (tx) =>
+      this.deps.chat.updateMessage(tx, tenantId, this.#id, {
         content: change.content ?? this.#text(),
-        parts: [...(kept ?? []), ...this.#activities.values()],
+        steps: [...this.#steps.values()],
         ...(change.attachments && { attachments: change.attachments }),
         ...(change.status && { status: change.status }),
-      });
-    });
+      }),
+    );
   }
 
   /** End this stretch. The calls still running are the ones waiting: their cards show them. */
   async #close(): Promise<void> {
-    for (const [callId, activity] of this.#activities) {
-      if (activity.state === 'running') this.#activities.delete(callId);
+    for (const [id, step] of this.#steps) {
+      if (step.type === 'tool' && step.state === 'running') this.#steps.delete(id);
     }
     await this.save({ status: 'complete' });
   }
 
   /** Each loop turn's text, or what a CLI agent streamed. */
   #text(): string {
-    if (this.#turns.size === 0) return this.#streamed || (this.#split ? '' : this.#final);
+    if (this.#turns.size === 0) return this.#content || (this.#split ? '' : this.#final);
     return [...this.#turns.entries()]
       .sort(([a], [b]) => a - b)
       .map(([, text]) => text)
       .join('\n\n');
   }
 
-  #publish(
+  #append(text: string): void {
+    this.#content += text;
+    this.#emit({ type: 'message.delta', messageId: this.#id, delta: text });
+  }
+
+  #sendBatch(): void {
+    this.#batchTimer = undefined;
+    for (const step of this.#batch.values()) {
+      this.#emit({ type: 'message.step', messageId: this.#id, step });
+    }
+    this.#batch.clear();
+  }
+
+  /** Apps opening the chat now read this stretch as it stands. */
+  #goLive(): void {
+    this.deps.chat.live.set(this.#id, () => ({
+      content: this.#content,
+      steps: [...this.#steps.values()],
+      seq: this.#seq,
+    }));
+  }
+
+  #emit(
     event:
       | { type: 'message.delta'; messageId: string; delta: string }
-      | { type: 'message.activity'; messageId: string; activity: ToolActivity },
+      | { type: 'message.step'; messageId: string; step: ReplyStep },
   ): void {
+    this.#seq = this.deps.chat.live.next();
     this.deps.events.emit({
       tenantId: this.context.task.tenantId,
-      event: { ...event, sessionId: this.message.sessionId },
+      event: { ...event, sessionId: this.message.sessionId, seq: this.#seq },
     });
   }
 
@@ -244,4 +307,12 @@ export class ReplyMessages {
     });
     return id;
   }
+}
+
+/** A tool call that finished or a thought that ended: worth showing at once. */
+function startedOrEnded(before: ReplyStep, after: ReplyStep): boolean {
+  if (before.type === 'tool' && after.type === 'tool') return before.state !== after.state;
+  if (before.type === 'thought' && after.type === 'thought')
+    return before.endedAt !== after.endedAt;
+  return false;
 }

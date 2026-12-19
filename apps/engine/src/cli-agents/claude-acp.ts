@@ -41,7 +41,9 @@ const Line = z.union([
     type: z.literal('stream_event'),
     event: z.object({
       type: z.string(),
-      delta: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+      delta: z
+        .object({ type: z.string(), text: z.string().optional(), thinking: z.string().optional() })
+        .optional(),
     }),
   }),
   z.object({
@@ -63,11 +65,27 @@ const Line = z.union([
       .optional(),
   }),
 ]);
-const ToolUse = z.object({ type: z.literal('tool_use'), id: z.string(), name: z.string() });
+const ToolUse = z.object({
+  type: z.literal('tool_use'),
+  id: z.string(),
+  name: z.string(),
+  input: z.record(z.string(), z.unknown()).catch({}),
+});
 const ToolResult = z.object({
   type: z.literal('tool_result'),
   tool_use_id: z.string(),
   is_error: z.boolean().optional(),
+  content: z
+    .union([z.string(), z.array(z.looseObject({ type: z.string(), text: z.string().optional() }))])
+    .optional(),
+});
+const Todos = z.object({
+  todos: z.array(
+    z.object({
+      content: z.string(),
+      status: z.enum(['pending', 'in_progress', 'completed']),
+    }),
+  ),
 });
 
 function mcpConfig(servers: McpServer[]): string {
@@ -167,34 +185,63 @@ const app = agent({ name: 'tippi-claude-code' })
     child.stdin.end(userMessage(params.prompt));
     let usage = { inputTokens: 0, outputTokens: 0 };
     let failure: string | undefined;
+    // A to-do list is the plan, not a call. An edit shows its change, not its result.
+    const plans = new Set<string>();
+    const edits = new Set<string>();
     for await (const raw of createInterface({ input: child.stdout })) {
       const parsed = Line.safeParse(safeJson(raw));
       if (!parsed.success) continue;
       const line = parsed.data;
       if (line.type === 'stream_event') {
-        const text = line.event.delta?.type === 'text_delta' ? line.event.delta.text : undefined;
-        if (text)
-          await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+        const { delta } = line.event;
+        if (delta?.type === 'text_delta' && delta.text) {
+          await update({
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: delta.text },
+          });
+        }
+        if (delta?.type === 'thinking_delta' && delta.thinking) {
+          await update({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: delta.thinking },
+          });
+        }
       } else if (line.type === 'assistant') {
         for (const block of line.message.content) {
           const use = ToolUse.safeParse(block);
           if (!use.success) continue;
+          const todos = use.data.name === 'TodoWrite' ? Todos.safeParse(use.data.input) : undefined;
+          if (todos?.success) {
+            plans.add(use.data.id);
+            const entries = todos.data.todos.map((todo) => ({
+              ...todo,
+              priority: 'medium' as const,
+            }));
+            await update({ sessionUpdate: 'plan', entries });
+            continue;
+          }
+          const call = toolCall(use.data.name, use.data.input);
+          if (call.content) edits.add(use.data.id);
           await update({
             sessionUpdate: 'tool_call',
             toolCallId: use.data.id,
-            title: use.data.name,
-            kind: 'other',
+            name: use.data.name,
             status: 'in_progress',
+            rawInput: use.data.input,
+            ...call,
           });
         }
       } else if (line.type === 'user' && Array.isArray(line.message.content)) {
         for (const block of line.message.content) {
           const result = ToolResult.safeParse(block);
-          if (!result.success) continue;
+          if (!result.success || plans.has(result.data.tool_use_id)) continue;
+          const shown = !edits.has(result.data.tool_use_id) || result.data.is_error;
+          const text = shown ? resultText(result.data.content) : '';
           await update({
             sessionUpdate: 'tool_call_update',
             toolCallId: result.data.tool_use_id,
             status: result.data.is_error ? 'failed' : 'completed',
+            ...(text && { content: [{ type: 'content', content: { type: 'text', text } }] }),
           });
         }
       } else if (line.type === 'result') {
@@ -211,6 +258,65 @@ const app = agent({ name: 'tippi-claude-code' })
     if (failure) throw RequestError.internalError(undefined, failure);
     return { stopReason: 'end_turn', _meta: { usage } };
   });
+
+type ToolCallFields = Pick<
+  Extract<SessionUpdate, { sessionUpdate: 'tool_call' }>,
+  'title' | 'kind' | 'locations' | 'content'
+>;
+
+/** A Claude Code tool call as a person reads it: what it does to which file, command or page. */
+function toolCall(name: string, input: Record<string, unknown>): ToolCallFields {
+  const text = (key: string) => (typeof input[key] === 'string' ? input[key] : '');
+  const path = text('file_path') || text('notebook_path') || text('path');
+  const locations = path ? [{ path }] : undefined;
+  switch (name) {
+    case 'Bash':
+      return { title: text('command') || 'Run a command', kind: 'execute' };
+    case 'Read':
+      return { title: `Read ${path}`, kind: 'read', locations };
+    case 'Write':
+      return {
+        title: `Write ${path}`,
+        kind: 'edit',
+        locations,
+        content: [{ type: 'diff', path, newText: text('content') }],
+      };
+    case 'Edit':
+      return {
+        title: `Edit ${path}`,
+        kind: 'edit',
+        locations,
+        content: [{ type: 'diff', path, oldText: text('old_string'), newText: text('new_string') }],
+      };
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return { title: `Edit ${path}`, kind: 'edit', locations };
+    case 'Grep':
+      return {
+        title: `Search for ${text('pattern')}${path ? ` in ${path}` : ''}`,
+        kind: 'search',
+      };
+    case 'Glob':
+      return { title: `Find ${text('pattern')}`, kind: 'search' };
+    case 'WebFetch':
+      return { title: `Fetch ${text('url')}`, kind: 'fetch' };
+    case 'WebSearch':
+      return { title: `Search the web for ${text('query')}`, kind: 'fetch' };
+    case 'Task':
+    case 'Agent':
+      return { title: text('description') || 'Run a subagent', kind: 'other' };
+    default:
+      return { title: name, kind: 'other' };
+  }
+}
+
+/** A tool result's text; images and other blocks are left out. */
+function resultText(content: z.infer<typeof ToolResult>['content']): string {
+  if (typeof content === 'string') return content;
+  return (content ?? [])
+    .flatMap((block) => (block.type === 'text' && block.text ? [block.text] : []))
+    .join('\n');
+}
 
 /** The prompt as one stream-json user message: text, and images as base64. */
 function userMessage(blocks: ContentBlock[]): string {

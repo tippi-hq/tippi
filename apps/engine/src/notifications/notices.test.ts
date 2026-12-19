@@ -181,7 +181,13 @@ describe('stepsFor', () => {
     }
     expect(notified(stepsFor({ type: 'task', task: task({ state: 'discarded' }) }))).toEqual([]);
     expect(
-      stepsFor({ type: 'message.delta', messageId: REPLY, sessionId: SESSION, delta: 'hi' }),
+      stepsFor({
+        type: 'message.delta',
+        messageId: REPLY,
+        sessionId: SESSION,
+        seq: 1,
+        delta: 'hi',
+      }),
     ).toEqual([]);
   });
 });

@@ -139,6 +139,7 @@ async function ask(
       kind: subscription.data,
       modelId: target.modelId,
       cwd,
+      root: cwd,
       sandbox: deps.sandbox.forCli(agent.workspaceId),
       // Reading a date needs no tools.
       ownTools: false,
@@ -147,7 +148,7 @@ async function ask(
       codex: deps.codex,
       signal: AbortSignal.timeout(60_000),
       onText: () => {},
-      onActivity: () => {},
+      onStep: () => {},
     });
     ({ text, usage } = result);
   } else {

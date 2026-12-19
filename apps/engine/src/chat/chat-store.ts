@@ -3,6 +3,7 @@ import {
   type Message,
   MessagePart,
   MessageStatus,
+  ReplyStep,
   type Session,
   TaskState,
 } from '@tippi/protocol';
@@ -15,8 +16,18 @@ import type { MessageRow, SessionRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import { LiveReplies } from './live-replies.js';
 
-const Parts = z.array(MessagePart);
+/** A tool step as replies stored it in `parts` before steps had their own column. */
+const OldToolPart = z.object({
+  type: z.literal('tool'),
+  callId: z.string(),
+  tool: z.string(),
+  label: z.string(),
+  state: z.enum(['running', 'done', 'failed']),
+});
+const Parts = z.array(z.union([MessagePart, OldToolPart]));
+const Steps = z.array(ReplyStep);
 const Attachments = z.array(Attachment);
 
 /** A new chat's title until its first message names it. */
@@ -86,6 +97,16 @@ function statusOf(row: MessageWithTask): Message['status'] {
 }
 
 function messageFromRow(row: MessageWithTask): Message {
+  const parts: MessagePart[] = [];
+  // Replies from before showed their steps above the text.
+  const oldSteps: ReplyStep[] = [];
+  for (const part of parseJson(Parts, row.parts, 'messages.parts')) {
+    if (part.type !== 'tool') parts.push(part);
+    else {
+      const { callId, ...step } = part;
+      oldSteps.push({ ...step, id: callId, at: 0, kind: 'other' });
+    }
+  }
   return {
     id: row.id,
     sessionId: row.session_id,
@@ -94,7 +115,8 @@ function messageFromRow(row: MessageWithTask): Message {
     taskId: row.task_id,
     replyTo: row.reply_to,
     content: row.content,
-    parts: parseJson(Parts, row.parts, 'messages.parts'),
+    parts,
+    steps: [...oldSteps, ...parseJson(Steps, row.steps, 'messages.steps')],
     attachments: parseJson(Attachments, row.attachments, 'messages.attachments'),
     status: statusOf(row),
     createdAt: Number(row.created_at),
@@ -104,6 +126,8 @@ function messageFromRow(row: MessageWithTask): Message {
 
 /** Chat sessions and their messages. */
 export class ChatStore {
+  readonly live = new LiveReplies();
+
   constructor(
     private readonly db: Db,
     private readonly clock: Clock,
@@ -164,6 +188,7 @@ export class ChatStore {
       reply_to: message.replyTo,
       content: message.content,
       parts: JSON.stringify(message.parts ?? []),
+      steps: '[]',
       attachments: JSON.stringify(message.attachments),
       status: message.status,
       created_at: now,
@@ -190,7 +215,9 @@ export class ChatStore {
     tx: Tx,
     tenantId: string,
     id: string,
-    change: Partial<Pick<Message, 'content' | 'parts' | 'status' | 'taskId' | 'attachments'>>,
+    change: Partial<
+      Pick<Message, 'content' | 'parts' | 'steps' | 'status' | 'taskId' | 'attachments'>
+    >,
   ): Promise<void> {
     const now = this.clock.now();
     // Only a reply that stops streaming is news: a stage replayed after a wait or a crash sets
@@ -206,6 +233,7 @@ export class ChatStore {
       .set({
         content: change.content,
         parts: change.parts && JSON.stringify(change.parts),
+        steps: change.steps && JSON.stringify(change.steps),
         attachments: change.attachments && JSON.stringify(change.attachments),
         status: change.status,
         task_id: change.taskId,
@@ -246,6 +274,7 @@ export class ChatStore {
     return row ? messageFromRow(row) : undefined;
   }
 
+  /** A chat's messages as the apps show them: a reply being written as it stands now. */
   async listMessages(tenantId: string, sessionId: string): Promise<Message[]> {
     const rows = await this.#selectMessages()
       .where('messages.tenant_id', '=', tenantId)
@@ -253,7 +282,7 @@ export class ChatStore {
       .orderBy('messages.created_at')
       .orderBy('messages.id')
       .execute();
-    return rows.map(messageFromRow);
+    return rows.map((row) => this.live.current(messageFromRow(row)));
   }
 
   /** The messages before `messageId`, oldest first, for the model's context. */
@@ -318,6 +347,11 @@ export class ChatStore {
   }
 
   #publish(tx: Tx, tenantId: string, message: Message): void {
-    tx.afterCommit(() => this.events.emit({ tenantId, event: { type: 'message', message } }));
+    tx.afterCommit(() =>
+      this.events.emit({
+        tenantId,
+        event: { type: 'message', message: this.live.current(message) },
+      }),
+    );
   }
 }

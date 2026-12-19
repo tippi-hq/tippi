@@ -8,10 +8,11 @@ import type {
   RequestPermissionRequest,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import type { ToolActivity } from '@tippi/protocol';
 import { z } from 'zod';
+import type { OnStep } from '../agents/steps.js';
 import { killGroup } from '../sandbox/process-groups.js';
 import type { Launch } from '../sandbox/sandbox.js';
+import { AcpSteps } from './acp-steps.js';
 import { type CliAgentKind, launchSpec } from './cli-agents.js';
 import type { CodexInstall, DownloadProgress } from './codex-install.js';
 import { GRANT_SERVER_NAME } from './tool-grants.js';
@@ -33,6 +34,8 @@ export interface AcpRunOptions {
   modelId: string;
   /** Host folder the agent works in, inside its workspace. */
   cwd: string;
+  /** The workspace folder: steps show paths relative to `cwd`, or else to it. */
+  root: string;
   /** Every CLI runs in its workspace's sandbox (WS-7). */
   sandbox: CliSandbox;
   /**
@@ -49,7 +52,8 @@ export interface AcpRunOptions {
   codex: CodexInstall;
   signal: AbortSignal;
   onText(delta: string): void;
-  onActivity(activity: ToolActivity): void;
+  /** Its thoughts, plan and tool calls, and the Codex download it waits for. */
+  onStep: OnStep;
 }
 
 export interface AcpRunResult {
@@ -126,7 +130,7 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
   // Text after a tool call starts a new paragraph, as in the engine's own loop, so it doesn't run on.
   let toolSinceText = false;
   let sessionId: string | undefined;
-  const activities = new Map<string, ToolActivity>();
+  const steps = new AcpSteps([options.cwd, options.root], options.onStep);
   const app = client({ name: 'tippi' })
     .onRequest('session/request_permission', ({ params }) => ({
       outcome: permissionFor(params, options.ownTools),
@@ -134,19 +138,14 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
     // Handled as it arrives, so every update is in before the prompt's response.
     .onNotification('session/update', ({ params }) => {
       if (params.sessionId !== sessionId) return;
+      // Only a new call: a late update or repeat for an earlier one may land mid-sentence.
+      if (steps.update(params.update)) toolSinceText = true;
       const delta = textOf(params.update);
       if (delta) {
         const piece = toolSinceText && text ? `\n\n${delta}` : delta;
         toolSinceText = false;
         text += piece;
         options.onText(piece);
-      }
-      const activity = activityOf(params.update, activities);
-      if (activity) {
-        // Only a new call: a late update or repeat for an earlier one may land mid-sentence.
-        if (!activities.has(activity.callId)) toolSinceText = true;
-        activities.set(activity.callId, activity);
-        options.onActivity(activity);
       }
     });
   try {
@@ -191,6 +190,7 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
       cause: error,
     });
   } finally {
+    steps.endThought();
     child.kill('SIGTERM');
   }
 }
@@ -220,11 +220,12 @@ async function openSession(
 /** The Codex binary, with a download shown as a step of the task while it runs. */
 async function codexPath(options: AcpRunOptions): Promise<string> {
   let shown = -1;
-  const show = (state: ToolActivity['state'], percent?: number) =>
-    options.onActivity({
+  const show = (state: 'running' | 'done' | 'failed', percent?: number) =>
+    options.onStep({
       type: 'tool',
-      callId: 'codex-download',
+      id: 'codex-download',
       tool: 'download',
+      kind: 'fetch',
       label: percent === undefined ? 'Downloading Codex' : `Downloading Codex… ${percent}%`,
       state,
     });
@@ -247,7 +248,7 @@ async function codexPath(options: AcpRunOptions): Promise<string> {
 }
 
 /** A title naming one of the engine's tools: its server's name, then a separator. */
-const GRANT_TITLE = new RegExp(`^(mcp__)?${GRANT_SERVER_NAME}(__|[/.:_ ])`);
+export const GRANT_TITLE = new RegExp(`^(mcp__)?${GRANT_SERVER_NAME}(__|[/.:_ ])`);
 
 /**
  * With its own tools on, anything: the sandbox bounds what they reach. Otherwise only the engine's
@@ -281,25 +282,6 @@ export function permissionFor(request: RequestPermissionRequest, ownTools: boole
 function textOf(update: SessionUpdate): string {
   if (update.sessionUpdate !== 'agent_message_chunk') return '';
   return update.content.type === 'text' ? update.content.text : '';
-}
-
-/** Tool updates arrive in pieces: later ones may carry only the status. */
-function activityOf(
-  update: SessionUpdate,
-  known: ReadonlyMap<string, ToolActivity>,
-): ToolActivity | undefined {
-  if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') {
-    return undefined;
-  }
-  const previous = known.get(update.toolCallId);
-  const status = update.status ?? 'in_progress';
-  return {
-    type: 'tool',
-    callId: update.toolCallId,
-    tool: update.kind ?? previous?.tool ?? 'tool',
-    label: update.title ?? previous?.label ?? 'Working',
-    state: status === 'completed' ? 'done' : status === 'failed' ? 'failed' : 'running',
-  };
 }
 
 function messageOf(error: unknown): string {

@@ -1,5 +1,5 @@
-import type { ToolActivity } from '@tippi/protocol';
 import type { z } from 'zod';
+import type { OnStep } from '../agents/steps.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import type { StageContext } from '../tasks/stage-context.js';
 
@@ -10,8 +10,8 @@ export interface ToolContext {
   workspaceId: string | null;
   sessionId: string | null;
   signal: AbortSignal;
-  /** Shows a long tool's own steps in the chat (e.g. a coding agent's tool calls). */
-  progress?(activity: ToolActivity): void;
+  /** Shows a long tool's own steps in the chat, under its call (e.g. a coding agent's run). */
+  progress?: OnStep;
   /** The release gate for tools with an external effect; without one they don't run. */
   release?: ReleaseFn;
   /** Start a child task once per key, e.g. a request to another agent. */

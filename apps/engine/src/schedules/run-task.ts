@@ -59,6 +59,7 @@ async function runPrompt(
     replyTo: null,
     content: `Scheduled run of the job "${job.name}" (job ${job.id}), due ${localDateTime(due, deps.jobs.zoneOf(job))} on ${job.timeZone ? `the ${job.timeZone} clock` : "the Mac's clock"}. Do this now:\n${job.instruction}`,
     parts: [],
+    steps: [],
     attachments: [],
     status: 'complete',
     createdAt: now,

@@ -7,6 +7,7 @@ import { ApprovalWait, type StageContext } from '../tasks/stage-context.js';
 import type { StoredTask } from '../tasks/task-store.js';
 import { defineTool } from '../tools/tool.js';
 import { type AgentLoopOptions, runAgentLoop } from './agent-loop.js';
+import type { StepUpdate } from './steps.js';
 
 /** Stream parts the mock emits, derived so the test needs no provider-spec dependency. */
 type StreamPart =
@@ -89,7 +90,7 @@ function loopOptions(
     maxTurns: 5,
     onDelta: () => {},
     onTurn: () => {},
-    onActivity: () => {},
+    onStep: () => {},
     release: () => Promise.reject(new Error('unused')),
     onUsage: async () => {},
   };
@@ -165,20 +166,38 @@ describe('agent loop', () => {
     expect(results).toContain('"sum":5');
   });
 
-  it("sets apart text from separate turns, and reports each turn's text", async () => {
-    const thinkThenAdd: StreamPart[] = [...textTurn('Let me add.').slice(0, 3), ...toolCallTurn];
+  it("reports each turn's text, its reasoning as a thought, and its tool calls with input and output", async () => {
+    const reasoning: StreamPart[] = [
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', delta: 'Two plus three.' },
+      { type: 'reasoning-end', id: 'r' },
+    ];
+    const thinkThenAdd: StreamPart[] = [
+      ...reasoning,
+      ...textTurn('Let me add.').slice(0, 3),
+      ...toolCallTurn,
+    ];
     const { model } = scriptedModel([thinkThenAdd, textTurn('It is 5.')]);
     const deltas: string[] = [];
     const turns: [number, string][] = [];
+    const steps: StepUpdate[] = [];
     await runAgentLoop({
       ...loopOptions(new Map(), model, { count: 0 }),
       onDelta: (delta) => deltas.push(delta),
       onTurn: (number, text) => turns.push([number, text]),
+      onStep: (step) => steps.push(structuredClone(step)),
     });
-    expect(deltas.join('')).toBe('Let me add.\n\nIt is 5.');
+    expect(deltas).toEqual(['Let me add.', 'It is 5.']);
     expect(turns).toEqual([
       [0, 'Let me add.'],
       [1, 'It is 5.'],
+    ]);
+    const add = { type: 'tool', id: 'call-1', tool: 'add', kind: 'other', label: 'Adding 2 and 3' };
+    expect(steps).toEqual([
+      expect.objectContaining({ type: 'thought', id: 'thought:0', text: 'Two plus three.' }),
+      expect.objectContaining({ type: 'thought', endedAt: expect.any(Number) }),
+      { ...add, state: 'running', input: '{\n  "a": 2,\n  "b": 3\n}' },
+      { ...add, state: 'done', input: '{\n  "a": 2,\n  "b": 3\n}', output: '{\n  "sum": 5\n}' },
     ]);
   });
 });

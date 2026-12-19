@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import type { ToolActivity } from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import { ModelFailure } from '../agents/model-failure.js';
-import { CliAgentError } from '../cli-agents/acp-run.js';
+import { head, nestedUnder, type OnStep, oneLine, resultText } from '../agents/steps.js';
+import { CliAgentError, GRANT_TITLE } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
-import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
+import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import { type Sandbox, SandboxError } from '../sandbox/sandbox.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
@@ -35,7 +35,7 @@ export interface CliReplyOptions {
   resume?(): Promise<CliResume | undefined>;
   tools: readonly EngineTool[];
   onDelta(text: string): void;
-  onActivity(activity: ToolActivity): void;
+  onStep: OnStep;
   release: ReleaseFn;
   onUsage(usage: { inputTokens: number; outputTokens: number }): Promise<void>;
 }
@@ -77,10 +77,8 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
     const { workspaceId } = task;
     if (!workspaceId) throw new Error('Task without a workspace');
     // Tasks outside a chat, such as a teammate's request, work at the workspace root.
-    const cwd = join(
-      options.sandbox.root(workspaceId),
-      task.sessionId ? sessionPath(task.sessionId) : '',
-    );
+    const root = options.sandbox.root(workspaceId);
+    const cwd = join(root, task.sessionId ? sessionPath(task.sessionId) : '');
     await mkdir(cwd, { recursive: true });
     // Only an agent allowed to run commands gets the CLI's own tools; the engine's tools it
     // lends snapshot before they change anything.
@@ -90,15 +88,30 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
       tools: options.tools,
       // Tool calls come back over HTTP: bound to this step, an approved action runs as part of
       // it and does not wait for an update's safe point that this very step is holding up.
-      run: AsyncLocalStorage.bind(async (tool, input, { signal, ...call }) => {
-        const activity = { type: 'tool' as const, ...call };
-        options.onActivity({ ...activity, state: 'running' });
-        const toolContext = toolContextOf(context, options.onActivity, options.release);
+      run: AsyncLocalStorage.bind(async (tool, input, { signal, callId, label }) => {
+        const step = {
+          type: 'tool' as const,
+          id: callId,
+          tool: tool.name,
+          kind: tool.group === SHELL_GROUP ? ('execute' as const) : ('other' as const),
+          label: oneLine(label),
+          input: head(JSON.stringify(input, null, 2)),
+        };
+        options.onStep({ ...step, state: 'running' });
+        const toolContext = toolContextOf(
+          context,
+          nestedUnder(callId, options.onStep),
+          options.release,
+        );
         const output = await runTool(tool, tool.name, input, {
           ...toolContext,
           signal: AbortSignal.any([toolContext.signal, signal]),
         });
-        options.onActivity({ ...activity, state: output.ok ? 'done' : 'failed' });
+        options.onStep({
+          ...step,
+          state: output.ok ? 'done' : 'failed',
+          output: resultText(output),
+        });
         return output;
       }),
     });
@@ -108,6 +121,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         kind: options.kind,
         modelId: options.modelId,
         cwd,
+        root,
         sandbox: options.sandbox.forCli(workspaceId),
         ownTools,
         prompt: transcript(options.instructions, options.messages),
@@ -128,9 +142,9 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
           options.onDelta(delta);
         },
         // Calls to our own tools are reported by the grant, with readable labels.
-        onActivity: (activity) => {
+        onStep: (step) => {
           produced = true;
-          if (!activity.label.includes(GRANT_SERVER_NAME)) options.onActivity(activity);
+          if (step.type !== 'tool' || !GRANT_TITLE.test(step.label)) options.onStep(step);
         },
       });
     try {

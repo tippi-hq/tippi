@@ -15,6 +15,7 @@ import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { CLI_RESUMED, cliReply } from '../src/chat/cli-reply.js';
+import { ReplyMessages } from '../src/chat/reply-messages.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
@@ -50,7 +51,7 @@ const usage = {
   outputTokens: { total: 200, text: 200, reasoning: undefined },
 };
 
-/** Replies with `text`, or, while `hang` is set, streams nothing until aborted. */
+/** Replies with `text`, or, while `hang` is set, thinks, starts writing, and waits to be aborted. */
 function chatModel() {
   const state = { text: 'Hello from the agent.', hang: false };
   const model = new MockLanguageModelV4({
@@ -59,6 +60,10 @@ function chatModel() {
         return {
           stream: new ReadableStream({
             start(controller) {
+              controller.enqueue({ type: 'reasoning-start', id: 'r' });
+              controller.enqueue({ type: 'reasoning-delta', id: 'r', delta: 'Weighing it' });
+              controller.enqueue({ type: 'text-start', id: 't' });
+              controller.enqueue({ type: 'text-delta', id: 't', delta: 'Halfway' });
               options.abortSignal?.addEventListener('abort', () =>
                 controller.error(options.abortSignal?.reason),
               );
@@ -324,9 +329,20 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       content: 'Write a novel',
       attachments: [],
     });
-    await expect.poll(() => mock.model.doStreamCalls.length, { timeout: 5000 }).toBe(1);
+    await expect
+      .poll(async () => (await chat.listMessages(TENANT, session.id)).at(-1)?.content, {
+        timeout: 5000,
+      })
+      .toBe('Halfway');
     await service.stop(TENANT, sent.reply.id);
-    await reply(sent.reply.id, 'stopped');
+    // What it showed so far stays, after a reload too.
+    await expect
+      .poll(async () => (await chat.listMessages(TENANT, session.id)).at(-1), { timeout: 5000 })
+      .toMatchObject({
+        status: 'stopped',
+        content: 'Halfway',
+        steps: [expect.objectContaining({ type: 'thought', text: 'Weighing it' })],
+      });
 
     mock.state.hang = false;
     const retried = await service.retry(TENANT, sent.reply.id);
@@ -373,6 +389,102 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
     expect(await agents.usage(TENANT, agent.id)).toMatchObject({ tasks: 1, inputTokens: 1000 });
+  });
+
+  it('places each step where it came in the text, for a chat opened mid-reply too', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const sent = await service.send(TENANT, session.id, {
+      content: 'Add 2 and 3',
+      attachments: [],
+    });
+    const task = await harness.tasks.get(
+      TENANT,
+      (await reply(sent.reply.id, 'complete')).taskId ?? '',
+    );
+    if (!task) throw new Error('no task');
+    const writing = await transaction(harness.db, (tx) =>
+      chat.insertMessage(tx, {
+        tenantId: TENANT,
+        sessionId: session.id,
+        author: 'agent',
+        agentId: task.agentId,
+        taskId: task.id,
+        replyTo: sent.message.id,
+        content: '',
+        attachments: [],
+        status: 'streaming',
+      }),
+    );
+    const context = createStageContext(
+      { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+      task,
+      'work',
+      3,
+      [],
+      new AbortController().signal,
+      { add: () => {} },
+    );
+    const deps = { db: harness.db, events: harness.events, chat };
+    const replies = await ReplyMessages.open(deps, context, sent.message, writing.id);
+    const add = {
+      type: 'tool' as const,
+      id: 'c1',
+      tool: 'add',
+      kind: 'other' as const,
+      label: 'Adding',
+    };
+    // A turn replayed from the journal shows its text; a later one starts its own paragraph.
+    replies.turn(0, 'Let me add.');
+    replies.step({ ...add, state: 'running' });
+    replies.delta('It is 5.');
+    const opened = async () =>
+      (await chat.listMessages(TENANT, session.id)).find((message) => message.id === writing.id);
+    expect(await opened()).toMatchObject({
+      content: 'Let me add.\n\nIt is 5.',
+      steps: [{ ...add, at: 11, state: 'running' }],
+      seq: expect.any(Number),
+    });
+    replies.turn(1, 'It is 5.');
+    replies.step({ ...add, state: 'done', output: '5' });
+    await replies.save({});
+    expect(await opened()).toMatchObject({
+      content: 'Let me add.\n\nIt is 5.',
+      steps: [{ ...add, at: 11, state: 'done', output: '5' }],
+    });
+    const live = events.flatMap((event) =>
+      (event.type === 'message.delta' || event.type === 'message.step') &&
+      event.messageId === writing.id
+        ? [event.seq]
+        : [],
+    );
+    expect(live).toHaveLength(4);
+    expect(live).toEqual(live.toSorted((a, b) => a - b));
+  });
+
+  it('shows the steps of replies stored before, above their text', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const [greeting] = await chat.listMessages(TENANT, session.id);
+    if (!greeting) throw new Error('no greeting');
+    const old = { type: 'tool', callId: 'c1', tool: 'web', label: 'Searching', state: 'done' };
+    await harness.db.kysely
+      .updateTable('messages')
+      .set({ parts: JSON.stringify([old]) })
+      .where('id', '=', greeting.id)
+      .execute();
+    expect(await chat.getMessage(TENANT, greeting.id)).toMatchObject({
+      parts: [],
+      steps: [
+        {
+          type: 'tool',
+          id: 'c1',
+          at: 0,
+          tool: 'web',
+          kind: 'other',
+          label: 'Searching',
+          state: 'done',
+        },
+      ],
+    });
   });
 
   describe('with Claude Code', () => {
@@ -432,6 +544,35 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       await reply(sent.reply.id, status);
       return (await calls()).at(-1);
     };
+
+    it('shows its thoughts, plan and steps in order with its text, to a chat opened mid-reply too', async () => {
+      const { session } = await agents.hire(TENANT, {
+        roleId: 'content-writer',
+        models: [CLAUDE_CODE],
+      });
+      const sent = await service.send(TENANT, session.id, {
+        content: 'Take a while',
+        attachments: [],
+      });
+      const thought = expect.objectContaining({ type: 'thought', at: 0, text: 'Weighing it' });
+      // Opened while Claude Code works: what it did so far, from which live events carry on.
+      await expect
+        .poll(async () => (await chat.listMessages(TENANT, session.id)).at(-1), { timeout: 5000 })
+        .toMatchObject({ status: 'streaming', content: 'Hello from Claude', steps: [thought] });
+      const done = await reply(sent.reply.id, 'complete');
+      const at = 'Hello from Claude'.length;
+      expect(done.content).toMatch(/^Hello from Claude\n\nRead /);
+      expect(done.steps).toEqual([
+        thought,
+        {
+          type: 'plan',
+          id: 'plan',
+          at,
+          entries: [{ content: 'Look it up', status: 'in_progress' }],
+        },
+        expect.objectContaining({ type: 'tool', at, label: 'ls notes', output: 'a.txt\nb.txt' }),
+      ]);
+    });
 
     it('carries on in its own session, sent only what is new', async () => {
       await converse('Create the launch ticket', 'Now assign it to me');
@@ -550,7 +691,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         }),
         tools: [],
         onDelta: () => {},
-        onActivity: () => {},
+        onStep: () => {},
         release: async () => {
           throw new Error('No tools in this test');
         },
@@ -593,7 +734,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         messages: [{ role: 'user', content: 'Fix the build' }],
         tools: [shell],
         onDelta: () => {},
-        onActivity: () => {},
+        onStep: () => {},
         release: async () => {
           throw new Error('No tools in this test');
         },
@@ -633,7 +774,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         messages: [{ role: 'user', content: 'Fix the build' }],
         tools: [],
         onDelta: () => {},
-        onActivity: () => {},
+        onStep: () => {},
         release: async () => {
           throw new Error('No tools in this test');
         },

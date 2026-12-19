@@ -81,7 +81,6 @@ async function save() {
     if (editing.value) await tippi.memories.update(editing.value.id, change);
     else await tippi.memories.add(change);
     editorOpen.value = false;
-    toast.add({ title: 'Memory saved', color: 'success' });
     await load();
   } catch (error) {
     toast.add({ title: 'Could not save', description: errorMessage(error), color: 'error' });
@@ -100,7 +99,6 @@ async function remove(memory: Memory) {
   try {
     await tippi.memories.delete(memory.id);
     deleting.value = undefined;
-    toast.add({ title: 'Memory deleted', color: 'success' });
     await load();
   } catch (error) {
     toast.add({ title: 'Could not delete', description: errorMessage(error), color: 'error' });
@@ -114,7 +112,6 @@ async function clearAll() {
       for (const memory of page) await tippi.memories.delete(memory.id);
     }
     clearing.value = false;
-    toast.add({ title: 'Memory cleared', color: 'success' });
   } catch (error) {
     toast.add({ title: 'Could not clear all memory', description: errorMessage(error), color: 'error' });
   } finally {

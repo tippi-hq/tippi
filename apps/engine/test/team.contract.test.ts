@@ -166,7 +166,7 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
     if (!request) throw new Error('no request');
     const scope = JSON.parse(request.scope);
     // The receiver's own access is memory and files, plus connectors; the asker has web and files.
-    expect(scope).toEqual({ tools: ['files'], connectors: [] });
+    expect(scope).toEqual({ tools: ['files'], connectors: [], mode: 'manual' });
   });
 
   it('brings a refusal, or a question only the user can answer, back to the chat', async () => {

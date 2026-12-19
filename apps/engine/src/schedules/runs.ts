@@ -1,3 +1,4 @@
+import type { PermissionMode } from '@tippi/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import type { ChatStore } from '../chat/chat-store.js';
@@ -6,6 +7,7 @@ import type { Db } from '../db/database.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import { log } from '../log.js';
+import { modeFor } from '../permissions/modes.js';
 import type { Job } from '../queue/job.js';
 import type { Queue } from '../queue/queue.js';
 import type { JobContext } from '../queue/worker.js';
@@ -253,7 +255,11 @@ export class Runs {
       doneWhen: 'The result is posted in the chat',
       trigger: { kind: 'schedule', ref: job.id },
       owner: 'user',
-      scope: { tools: scope.tools, connectors: scope.connectors },
+      scope: {
+        tools: scope.tools,
+        connectors: scope.connectors,
+        mode: await runMode(tx, job, agent.permissionMode),
+      },
       budget: {},
       agentId: agent.id,
       workspaceId: job.workspaceId,
@@ -339,4 +345,25 @@ export class Runs {
     const finished = job.rule.kind === 'once' && job.status === 'active' && job.nextRunAt === null;
     return { lastRun, ...(finished && { status: 'finished' as const }) };
   }
+}
+
+/**
+ * A run's mode: its chat's or its agent's, never laxer than its cap. A job done by an agent other
+ * than its chat's runs in the stricter of the two, as delegated work does: the doer's own mode,
+ * not the chat's, whoever asked for it.
+ */
+async function runMode(
+  tx: Tx,
+  job: StoredJob,
+  agentMode: PermissionMode | null,
+): Promise<PermissionMode> {
+  if (job.scopeCap?.mode === 'manual') return 'manual';
+  const chat = await tx.db
+    .selectFrom('sessions')
+    .select('agent_id')
+    .where('tenant_id', '=', job.tenantId)
+    .where('id', '=', job.sessionId)
+    .executeTakeFirst();
+  const handed = chat?.agent_id !== job.agentId;
+  return modeFor(tx.db, job.tenantId, { sessionId: handed ? null : job.sessionId, agentMode });
 }

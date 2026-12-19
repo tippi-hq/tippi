@@ -13,6 +13,7 @@ import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { transaction } from '../src/db/transaction.js';
+import { setPermissionSettings } from '../src/permissions/modes.js';
 import { jobFromRow } from '../src/queue/job.js';
 import { FIRE_JOB, fireKey, JobStore } from '../src/schedules/job-store.js';
 import { powerNow } from '../src/schedules/power.js';
@@ -189,8 +190,10 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     rule: ScheduleRule,
     extra: {
       ifMissed?: 'run' | 'skip';
-      scopeCap?: { tools: string[]; connectors: string[] };
+      scopeCap?: { tools: string[]; connectors: string[]; mode?: 'auto' | 'manual' };
       timeZone?: string;
+      createdBy?: string;
+      sessionId?: string;
     } = {},
   ) =>
     transaction(harness.db, (tx) =>
@@ -198,8 +201,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         tenantId: TENANT,
         workspaceId: agent.agent.workspaceId,
         agentId: agent.agent.id,
-        sessionId: agent.session.id,
-        createdBy: null,
+        sessionId: extra.sessionId ?? agent.session.id,
+        createdBy: extra.createdBy ?? null,
         sourceKey: null,
         name: 'Weekly GitHub summary',
         instruction: 'Summarise last week on GitHub.',
@@ -244,7 +247,10 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
   /** What a tool sees when `agent` calls it from a chat task with `scope`. */
   const toolContext = async (
     agent: Awaited<ReturnType<typeof hire>>,
-    scope = { tools: ['web'], connectors: [] as string[] },
+    scope: { tools: string[]; connectors: string[]; mode?: 'auto' | 'manual' } = {
+      tools: ['web'],
+      connectors: [],
+    },
   ) => {
     const task = await transaction(harness.db, (tx) =>
       harness.tasks.create(tx, {
@@ -515,7 +521,44 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     clock.advance(HOUR);
     await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
     const [task] = await runTasks();
-    expect(JSON.parse(task?.scope ?? '{}')).toEqual({ tools: ['web'], connectors: [] });
+    expect(JSON.parse(task?.scope ?? '{}')).toEqual({
+      tools: ['web'],
+      connectors: [],
+      mode: 'manual',
+    });
+  });
+
+  it('runs a job capped by Manual work in Manual, even when the app runs in Auto', async () => {
+    await setPermissionSettings(harness.db, clock, TENANT, { mode: 'auto' });
+    const max = await hire();
+    const scopeCap = { tools: ['web'], connectors: [] };
+    await createJob(max, { kind: 'once', at: clock.now() + HOUR }, { scopeCap });
+    await createJob(
+      max,
+      { kind: 'once', at: clock.now() + HOUR },
+      { scopeCap: { ...scopeCap, mode: 'manual' } },
+    );
+    clock.advance(HOUR);
+    await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(2);
+    const modes = (await runTasks()).map((task) => JSON.parse(task.scope).mode);
+    expect(modes.sort()).toEqual(['auto', 'manual']);
+  });
+
+  it('runs a job handed to a teammate in the stricter of the two modes, not the chat’s', async () => {
+    const max = await hire();
+    const ada = await agents.hire(TENANT, { roleId: 'software-engineer' });
+    await agents.update(TENANT, ada.agent.id, { permissionMode: 'manual' });
+    await chat.setPermissionMode(TENANT, max.session.id, 'auto');
+    await createJob(
+      ada,
+      { kind: 'once', at: clock.now() + HOUR },
+      // Asked for by the user, so recorded with no creator: still a hand-off.
+      { sessionId: max.session.id },
+    );
+    clock.advance(HOUR);
+    await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
+    const [task] = await runTasks();
+    expect(JSON.parse(task?.scope ?? '{}').mode).toBe('manual');
   });
 
   it('keeps the queued run in step with pause, resume, delete and undo', async () => {
@@ -650,7 +693,19 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     await scheduler.edit(TENANT, job.id, { name: 'Monday GitHub summary' }, by);
     expect((await jobs.get(TENANT, job.id))?.scopeCap).toBeNull();
     await scheduler.edit(TENANT, job.id, { instruction: 'Summarise GitHub and Linear.' }, by);
-    expect((await jobs.get(TENANT, job.id))?.scopeCap).toEqual(by.scope);
+    expect((await jobs.get(TENANT, job.id))?.scopeCap).toEqual({ ...by.scope, mode: 'manual' });
+  });
+
+  it('keeps a job edited from Manual work in Manual, whatever edits it later', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const scope = { tools: ['web'], connectors: [] };
+    const as = (mode: 'auto' | 'manual') => ({ agentId: max.agent.id, scope: { ...scope, mode } });
+    await scheduler.edit(TENANT, job.id, { instruction: 'Summarise GitHub.' }, as('auto'));
+    expect((await jobs.get(TENANT, job.id))?.scopeCap?.mode).toBe('auto');
+    await scheduler.edit(TENANT, job.id, { instruction: 'Summarise Linear.' }, as('manual'));
+    await scheduler.edit(TENANT, job.id, { instruction: 'Summarise both.' }, as('auto'));
+    expect((await jobs.get(TENANT, job.id))?.scopeCap?.mode).toBe('manual');
   });
 
   it('keeps the Mac awake for a run at work, not one waiting on the user', async () => {
@@ -693,5 +748,53 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const list = await jobs.list(TENANT);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ agentId: ada.agent.id, createdBy: max.agent.id });
+  });
+
+  it('keeps a job handed to a teammate in the mode it was set up in', async () => {
+    const max = await hire();
+    const ada = await agents.hire(TENANT, { roleId: 'software-engineer' });
+    await agents.update(TENANT, ada.agent.id, { permissionMode: 'auto' });
+    const schedule = tool('schedule_job');
+    const { context } = await toolContext(max, { tools: ['web'], connectors: [], mode: 'manual' });
+    const job = (agentId?: string) =>
+      schedule.input.parse({
+        name: agentId ? 'Fact-check the investor update' : 'Check the news',
+        instruction: 'Check the numbers.',
+        when: { kind: 'once', at: localDateTime(clock.now() + HOUR, ZONE) },
+        agentId,
+        requestedByUser: false,
+      });
+    await schedule.run(job(ada.agent.id), context);
+    await schedule.run(job(), context);
+    const caps = Object.fromEntries(
+      await Promise.all(
+        (await jobs.list(TENANT)).map(async ({ id, agentId }) => [
+          agentId,
+          (await jobs.get(TENANT, id))?.scopeCap?.mode,
+        ]),
+      ),
+    );
+    // Its own job runs in the mode of its chat; the teammate's keeps Manual.
+    expect(caps).toEqual({ [ada.agent.id]: 'manual', [max.agent.id]: 'auto' });
+  });
+
+  it('keeps a job edited from another chat in the mode of the chat that edited it', async () => {
+    const max = await hire();
+    const other = await transaction(harness.db, (tx) =>
+      chat.createSession(tx, {
+        tenantId: TENANT,
+        workspaceId: max.agent.workspaceId,
+        agentId: max.agent.id,
+        title: 'Other chat',
+      }),
+    );
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' }, { sessionId: other.id });
+    const update = tool('update_job');
+    const { context } = await toolContext(max, { tools: ['web'], connectors: [], mode: 'manual' });
+    await update.run(
+      update.input.parse({ jobId: job.id, instruction: 'Summarise Linear too.', note: 'more' }),
+      context,
+    );
+    expect((await jobs.get(TENANT, job.id))?.scopeCap?.mode).toBe('manual');
   });
 });

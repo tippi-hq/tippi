@@ -54,7 +54,6 @@ async function add() {
   saving.value = true;
   try {
     await tippi.models.addSource(apiKeySource(form, modelId.value));
-    toast.add({ title: 'API key added', color: 'success' });
     open.value = false;
     emit('added');
   } catch (error) {

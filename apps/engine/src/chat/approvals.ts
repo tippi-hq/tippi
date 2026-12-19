@@ -1,4 +1,4 @@
-import { Approval, type DecideApproval } from '@tippi/protocol';
+import { Approval, type DecideApproval, type PermissionScope } from '@tippi/protocol';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
@@ -6,6 +6,7 @@ import type { ApprovalRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import { listAnswers, lockChat, recordAnswer } from '../permissions/chat-permissions.js';
 import type { WaitCheck } from '../tasks/runner.js';
 import type { TaskStore } from '../tasks/task-store.js';
 
@@ -41,7 +42,10 @@ function approvalFromRow(row: ApprovalRow): Approval {
   };
 }
 
-/** Actions waiting in a chat for the user's yes or no (SAFE-2). Deciding wakes the task. */
+/**
+ * Actions waiting in a chat for the user's yes or no (SAFE-2). An answer holds for the rest of the
+ * chat, for what the action covers. Deciding wakes the task.
+ */
 export class Approvals {
   constructor(
     private readonly db: Db,
@@ -86,7 +90,7 @@ export class Approvals {
   }
 
   /**
-   * The approval already asked for this action in this task, if any. An expired one doesn't
+   * The latest approval asked for this action in this task, if any. An expired one doesn't
    * count: nobody decided it, so after a restart or another model the action is asked again.
    */
   async forAction(
@@ -101,6 +105,7 @@ export class Approvals {
       .where('task_id', '=', taskId)
       .where('action_key', '=', actionKey)
       .where('status', '!=', 'expired')
+      .orderBy('id', 'desc')
       .executeTakeFirst();
     return row && approvalFromRow(row);
   }
@@ -118,20 +123,72 @@ export class Approvals {
       const approval = await this.get(tenantId, id, tx);
       if (!approval) throw new ApprovalError('Not found', 'not-found');
       if (approval.status !== 'pending') throw new ApprovalError('Already decided', 'conflict');
-      const status = input.decision === 'approve' ? 'approved' : 'declined';
       const now = this.clock.now();
-      await tx.db
-        .updateTable('approvals')
-        .set({ status, decided_at: now })
-        .where('id', '=', id)
-        .execute();
-      // Locked, so a task parking on this approval either sees the decision or gets the wake.
-      const task = await this.tasks.lock(tx, tenantId, approval.taskId);
-      if (task) await this.tasks.wake(tx, task);
-      const decided: Approval = { ...approval, status, decidedAt: now };
-      tx.afterCommit(() => this.#publish(tenantId, decided));
+      const { sessionId } = approval;
+      await lockChat(this.db, tx, tenantId, sessionId);
+      const status = input.decision === 'approve' ? 'approved' : 'declined';
+      await recordAnswer(tx, {
+        tenantId,
+        sessionId,
+        // A one-off question's answer isn't kept: coversOf gives nothing for it.
+        covers: coversOf(approval),
+        answer: input.decision === 'approve' ? 'allow' : 'deny',
+        now,
+      });
+      // Other questions in the chat that this answer covers are answered with it.
+      const answers = new Map(
+        (await listAnswers(tx.db, tenantId, sessionId)).map((each) => [each.key, each.answer]),
+      );
+      const settling = (await this.#list(tenantId, 'session_id', sessionId, tx)).flatMap(
+        (each): { approval: Approval; status: 'approved' | 'declined' }[] => {
+          if (each.id === approval.id) return [{ approval: each, status }];
+          if (each.status !== 'pending' || each.action.once) return [];
+          const covered = coversOf(each).map((scope) => answers.get(scope.key));
+          const refused = each.action.refusedBy.some((key) => answers.get(key) === 'deny');
+          if (refused || covered.includes('deny')) return [{ approval: each, status: 'declined' }];
+          return covered.every((answer) => answer === 'allow')
+            ? [{ approval: each, status: 'approved' }]
+            : [];
+        },
+      );
+      // One order for every decision, so two at once never wait on each other's locks.
+      settling.sort(
+        (a, b) =>
+          a.approval.taskId.localeCompare(b.approval.taskId) ||
+          a.approval.id.localeCompare(b.approval.id),
+      );
+      let decided: Approval | undefined;
+      for (const each of settling) {
+        const settled = await this.#settle(tx, tenantId, each.approval, each.status, now);
+        if (each.approval.id === approval.id) decided = settled;
+      }
+      if (!decided) throw new ApprovalError('Already decided', 'conflict');
       return decided;
     });
+  }
+
+  /** Decides `approval` if it is still pending: undefined when it was settled meanwhile. */
+  async #settle(
+    tx: Tx,
+    tenantId: string,
+    approval: Approval,
+    status: 'approved' | 'declined',
+    now: number,
+  ): Promise<Approval | undefined> {
+    const { numUpdatedRows } = await tx.db
+      .updateTable('approvals')
+      .set({ status, decided_at: now })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', approval.id)
+      .where('status', '=', 'pending')
+      .executeTakeFirstOrThrow();
+    if (numUpdatedRows === 0n) return undefined;
+    // Locked, so a task parking on this approval either sees the decision or gets the wake.
+    const task = await this.tasks.lock(tx, tenantId, approval.taskId);
+    if (task) await this.tasks.wake(tx, task);
+    const decided: Approval = { ...approval, status, decidedAt: now };
+    tx.afterCommit(() => this.#publish(tenantId, decided));
+    return decided;
   }
 
   /** The approved action was carried out. */
@@ -215,8 +272,8 @@ export class Approvals {
     });
   }
 
-  async #list(tenantId: string, column: 'task_id' | 'session_id', value: string) {
-    const rows = await this.db.kysely
+  async #list(tenantId: string, column: 'task_id' | 'session_id', value: string, tx?: Tx) {
+    const rows = await (tx?.db ?? this.db.kysely)
       .selectFrom('approvals')
       .selectAll()
       .where('tenant_id', '=', tenantId)
@@ -229,4 +286,14 @@ export class Approvals {
   #publish(tenantId: string, approval: Approval): void {
     this.events.emit({ tenantId, event: { type: 'approval', approval } });
   }
+}
+
+/**
+ * What an answer to `approval` covers: nothing for a one-off question, and its tool for one asked
+ * before chat-wide answers.
+ */
+function coversOf(approval: Approval): PermissionScope[] {
+  const { covers, tool, label, once } = approval.action;
+  if (once) return [];
+  return covers.length > 0 ? covers : [{ key: tool, label }];
 }

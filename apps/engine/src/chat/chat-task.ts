@@ -6,6 +6,7 @@ import { type RunAgentDeps, type RunAgentOptions, runAgent } from '../agents/run
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import { modeFor } from '../permissions/modes.js';
 import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
 import {
   ApprovalWait,
@@ -168,7 +169,14 @@ export class ChatService {
       doneWhen: 'A reply is posted in the chat',
       trigger: { kind: 'user' },
       owner: 'user',
-      scope: { tools: agent.access.tools, connectors: agent.access.connectors },
+      scope: {
+        tools: agent.access.tools,
+        connectors: agent.access.connectors,
+        mode: await modeFor(tx.db, tenantId, {
+          sessionId: message.sessionId,
+          agentMode: agent.permissionMode,
+        }),
+      },
       budget: {},
       agentId: agent.id,
       workspaceId: agent.workspaceId,

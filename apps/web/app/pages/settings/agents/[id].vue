@@ -6,6 +6,7 @@ import {
   LocalSourceKind,
   type ModelChoice,
   type ModelSourceKind,
+  PermissionMode,
   SubscriptionSourceKind,
   type UpdateAgent,
 } from '@tippi/protocol';
@@ -27,6 +28,7 @@ const toast = useToast();
 const { refresh: refreshAgents } = useAgents();
 const { roleOf, load: loadRoles } = useRoles();
 const { sources, options, refresh: loadModels } = useModelChoices();
+const appMode = usePermissionMode();
 
 const agent = ref<Agent>();
 const connectors = ref<Connector[]>([]);
@@ -39,6 +41,13 @@ const hired = computed(() =>
   agent.value ? new Date(agent.value.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '',
 );
 const connected = computed(() => connectors.value.filter((connector) => connector.status === 'active'));
+/** `default` stands for the app-wide mode, which the agent then follows. */
+const modeItems = computed(() => [
+  { label: `App default (${PERMISSION_MODES.find((each) => each.value === appMode.mode.value)?.label ?? 'Manual'})`, value: 'default' },
+  ...PERMISSION_MODES.map(({ label, value, description }) => ({ label, value, description })),
+]);
+const setMode = (value: string) =>
+  update({ permissionMode: value === 'default' ? null : PermissionMode.parse(value) });
 
 async function load() {
   try {
@@ -47,6 +56,7 @@ async function load() {
       tippi.connectors.list(),
       loadModels(),
       loadRoles(),
+      appMode.load(),
     ]);
     agent.value = found;
     connectors.value = list;
@@ -57,11 +67,10 @@ async function load() {
   }
 }
 
-async function update(change: UpdateAgent, done?: string) {
+async function update(change: UpdateAgent) {
   try {
     agent.value = await tippi.agents.update(agentId.value, change);
     await refreshAgents();
-    if (done) toast.add({ title: done, color: 'success' });
   } catch (error) {
     toast.add({ title: 'That didn’t save', description: errorMessage(error), color: 'error' });
   }
@@ -77,7 +86,7 @@ function saveName() {
 function saveInstructions() {
   const next = instructions.value.trim();
   if (!agent.value || next === agent.value.jobDescription.trim()) return;
-  if (next) return update({ jobDescription: next }, 'Instructions saved');
+  if (next) return update({ jobDescription: next });
   instructions.value = agent.value.jobDescription;
 }
 
@@ -139,7 +148,7 @@ function toggleAccess(list: 'connectors' | 'tools', key: string, on: boolean) {
   return update({ access: { ...access, [list]: next } });
 }
 
-const setStatus = (status: 'active' | 'paused') => update({ status }, status === 'paused' ? 'Paused' : 'Resumed');
+const setStatus = (status: 'active' | 'paused') => update({ status });
 
 async function newChat() {
   const session = await tippi.sessions.create({ agentId: agentId.value });
@@ -151,7 +160,6 @@ async function fire() {
     await tippi.agents.fire(agentId.value);
     await refreshAgents();
     letGo.value = false;
-    toast.add({ title: `${agent.value?.name ?? 'The agent'} was let go`, color: 'success' });
     await navigateTo('/settings/agents');
   } catch (error) {
     toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
@@ -329,6 +337,16 @@ onMounted(load);
           </ul>
         </div>
       </div>
+      <SettingsRow label="Permission mode" :description="`How ${agent.name} asks before acting. A chat’s own mode wins.`">
+        <USelect
+          :model-value="agent.permissionMode ?? 'default'"
+          :items="modeItems"
+          aria-label="Permission mode"
+          class="w-44"
+          :ui="{ content: 'w-72', itemDescription: 'whitespace-normal' }"
+          @update:model-value="setMode"
+        />
+      </SettingsRow>
       <SettingsRow label="Skills" :description="`Things ${agent.name} knows how to do.`" soon>
         <UButton label="Add skill" icon="i-tabler-plus" color="neutral" variant="soft" size="xs" />
       </SettingsRow>

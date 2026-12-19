@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
+import { PermissionMode, PermissionScope } from './permissions.js';
 import { JobPart, JobsPart, RunPart } from './schedules.js';
 
 export const Session = z.object({
@@ -12,8 +13,13 @@ export const Session = z.object({
   updatedAt: Timestamp,
   /** Changed since the user last opened it, in any app. */
   unread: z.boolean(),
+  /** Null: its agent's mode, else the app-wide default. A change applies from the next message. */
+  permissionMode: PermissionMode.nullable(),
 });
 export type Session = z.infer<typeof Session>;
+
+export const SetPermissionMode = z.object({ mode: PermissionMode.nullable() });
+export type SetPermissionMode = z.infer<typeof SetPermissionMode>;
 
 const StepBase = {
   /** Unique in its message. */
@@ -103,7 +109,7 @@ export const SendMessage = z.object({
 });
 export type SendMessage = z.infer<typeof SendMessage>;
 
-/** Something an agent wants to do outside tippi, waiting in the chat for the user (SAFE-2). */
+/** Something the agent asks the user before doing, waiting in the chat for an answer (SAFE-2). */
 export const Approval = z.object({
   id: Id,
   sessionId: Id,
@@ -116,6 +122,12 @@ export const Approval = z.object({
     /** One line a person can read, e.g. "Send an email to sam@example.com". */
     label: z.string(),
     input: z.record(z.string(), z.unknown()),
+    /** What the user's answer covers for the rest of the chat. Empty from before chat-wide answers. */
+    covers: z.array(PermissionScope).default([]),
+    /** Answers that refuse it besides its own: a Deny of `rm` refuses `bash -c 'rm …'`. */
+    refusedBy: z.array(z.string()).default([]),
+    /** Asked about this one call, and the answer isn't kept: how lifting a refusal is confirmed. */
+    once: z.boolean().default(false),
   }),
   /** `expired`: the agent stopped waiting before the user decided, so nothing was done. */
   status: z.enum(['pending', 'approved', 'declined', 'done', 'expired']),
@@ -124,6 +136,10 @@ export const Approval = z.object({
 });
 export type Approval = z.infer<typeof Approval>;
 
+/**
+ * `approve` allows what the action covers for the rest of the chat; `decline` refuses it for the
+ * rest of the chat. There is no one-time answer.
+ */
 export const DecideApproval = z.object({ decision: z.enum(['approve', 'decline']) });
 export type DecideApproval = z.infer<typeof DecideApproval>;
 

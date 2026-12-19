@@ -52,7 +52,6 @@ async function save() {
       await tippi.agents.update(agent.id, { access: { ...agent.access, connectors } });
     }
     await refresh();
-    toast.add({ title: 'Access updated', color: 'success' });
   } catch (error) {
     toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
   } finally {
@@ -109,7 +108,7 @@ watch(
           >
             <span class="flex-1 truncate text-(--text)" :title="tool.description">{{ tool.title }}</span>
             <span class="shrink-0 text-[11.5px]" :class="tool.changes ? 'text-(--warn)' : 'text-(--text-3)'">
-              {{ tool.changes ? 'Asks you first' : 'Allowed' }}
+              {{ tool.changes ? 'Makes changes' : 'Reads only' }}
             </span>
           </li>
         </ul>

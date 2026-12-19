@@ -40,6 +40,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
       agent: SubscriptionSourceKind.optional(),
     }),
     label: ({ agent }) => `Handing the job to ${agent ? NAMES[agent] : 'a coding agent'}`,
+    askFirst: { covers: () => [{ key: 'coding_agent', label: 'Coding agent jobs' }] },
     run: async ({ job, agent }, context) => {
       const { workspaceId } = context;
       if (!workspaceId) throw new Error('This task has no workspace');

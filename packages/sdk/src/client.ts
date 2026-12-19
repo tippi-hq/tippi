@@ -24,11 +24,13 @@ import {
   type NewMemory,
   type NewSession,
   NotificationSettings,
+  PermissionSettings,
   RoleSummary,
   ScheduledJob,
   type SendMessage,
   Session,
   type SetComposioKey,
+  type SetPermissionMode,
   Task,
   type TaskState,
   TeamSettings,
@@ -128,6 +130,9 @@ export class TippiClient {
     create: (input: NewSession) => this.#request(Session, 'POST', '/v1/sessions', input),
     /** The user opened the chat: it is read in every app. */
     markSeen: (id: string) => this.#request(NoContent, 'POST', `/v1/sessions/${id}/seen`),
+    /** The chat's own permission mode, or null for its agent's; applies from the next message. */
+    setPermissionMode: (id: string, input: SetPermissionMode) =>
+      this.#request(NoContent, 'PUT', `/v1/sessions/${id}/permission-mode`, input),
     messages: (id: string) => this.#request(z.array(Message), 'GET', `/v1/sessions/${id}/messages`),
     send: (id: string, input: SendMessage) =>
       this.#request(Sent, 'POST', `/v1/sessions/${id}/messages`, input),
@@ -230,6 +235,12 @@ export class TippiClient {
     settings: () => this.#request(TeamSettings, 'GET', '/v1/team/settings'),
     setSettings: (settings: TeamSettings) =>
       this.#request(NoContent, 'PUT', '/v1/team/settings', settings),
+  };
+
+  permissions = {
+    settings: () => this.#request(PermissionSettings, 'GET', '/v1/permissions/settings'),
+    setSettings: (settings: PermissionSettings) =>
+      this.#request(NoContent, 'PUT', '/v1/permissions/settings', settings),
   };
 
   notifications = {

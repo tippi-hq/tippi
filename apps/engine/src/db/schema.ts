@@ -20,6 +20,7 @@ export interface Database {
   usage_records: UsageRecordRow;
   artifact_versions: ArtifactVersionRow;
   approvals: ApprovalRow;
+  chat_permissions: ChatPermissionRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
   announcements: AnnouncementRow;
@@ -61,6 +62,8 @@ export interface AgentRow {
   manager: string;
   /** JSON: the primary model, then up to two backups, each a source and a model ID. */
   models: string;
+  /** `auto`, `manual`, or null for the app-wide default. */
+  permission_mode: string | null;
   status: string;
   created_at: number;
   updated_at: number;
@@ -76,6 +79,8 @@ export interface SessionRow {
   updated_at: number;
   /** The `updated_at` the user last saw: the chat is unread while it is older. */
   seen_at: number;
+  /** `auto`, `manual`, or null for its agent's mode. */
+  permission_mode: string | null;
 }
 
 export interface MessageRow {
@@ -258,11 +263,23 @@ export interface ApprovalRow {
   agent_id: string;
   /** Identifies the action within its task, so a replayed turn asks only once. */
   action_key: string;
-  /** JSON: tool, action type, label and input. */
+  /** JSON: tool, action type, label, input and what an answer covers. */
   action: string;
   status: string;
   created_at: number;
   decided_at: number | null;
+}
+
+/** An answer that holds for the rest of a chat: one tool, or one command name. */
+export interface ChatPermissionRow {
+  id: string;
+  tenant_id: string;
+  session_id: string;
+  scope_key: string;
+  label: string;
+  /** `allow` or `deny`. */
+  decision: string;
+  created_at: number;
 }
 
 export interface AnnouncementRow {

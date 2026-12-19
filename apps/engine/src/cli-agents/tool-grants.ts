@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { type ToolOutput, toolLabel } from '../tools/run-tool.js';
-import type { EngineTool } from '../tools/tool.js';
+import { type EngineTool, modelInput } from '../tools/tool.js';
 
 /** The MCP server name CLI agents see; their tool names become `mcp__tippi__<tool>`. */
 export const GRANT_SERVER_NAME = 'tippi';
@@ -126,9 +126,9 @@ export class ToolGrants {
 }
 
 function jsonSchemaOf(tool: EngineTool): { type: 'object'; [key: string]: unknown } {
-  if (tool.inputSchema) return tool.inputSchema;
-  const schema = z.toJSONSchema(tool.input, { io: 'input' });
-  return { ...schema, type: 'object' };
+  const input = modelInput(tool);
+  if ('json' in input) return input.json;
+  return { ...z.toJSONSchema(input.zod, { io: 'input' }), type: 'object' };
 }
 
 function errorResult(text: string) {

@@ -12,7 +12,6 @@ async function save() {
   try {
     await tippi.connectors.setComposioKey({ apiKey: apiKey.value });
     apiKey.value = '';
-    toast.add({ title: 'Composio key saved', color: 'success' });
     emit('saved');
   } catch (error) {
     toast.add({ title: 'Composio didn’t accept that key', description: errorMessage(error), color: 'error' });

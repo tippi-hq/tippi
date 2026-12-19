@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { OnStep } from '../agents/steps.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import { ApprovalWait, EscalationError, type StageContext } from '../tasks/stage-context.js';
-import type { EngineTool, ToolContext } from './tool.js';
+import { type EngineTool, isGated, splitFlag, type ToolContext } from './tool.js';
 
 export const ToolOutput = z.union([
   z.object({ ok: z.literal(true), value: z.unknown() }),
@@ -11,23 +11,25 @@ export const ToolOutput = z.union([
 export type ToolOutput = z.infer<typeof ToolOutput>;
 
 /**
- * Validate a model-supplied input and run the tool. Failures become data for the model, except an
- * abort, a wait for approval and an escalation: those are for the task and the user.
+ * Validate a model-supplied input and run the tool, through the release gate if it has one. Failures
+ * become data for the model, except an abort, a wait for approval and an escalation: those are
+ * for the task and the user.
  */
 export async function runTool(
   tool: EngineTool | undefined,
   name: string,
-  input: unknown,
+  modelInput: unknown,
   context: ToolContext,
 ): Promise<ToolOutput> {
   if (!tool) return { ok: false, error: `Unknown tool ${name}` };
+  const { askFirst, input } = splitFlag(tool, modelInput);
   const parsed = tool.input.safeParse(input);
   if (!parsed.success) return { ok: false, error: `Invalid input: ${parsed.error.message}` };
   try {
-    if (tool.external) {
+    if (isGated(tool)) {
       if (!context.release) return { ok: false, error: 'This tool needs a release gate' };
       const input = z.record(z.string(), z.unknown()).parse(parsed.data);
-      return await context.release(tool, input, tool.label(parsed.data), context);
+      return await context.release(tool, input, tool.label(parsed.data), context, askFirst);
     }
     const value = await tool.run(parsed.data, context);
     return { ok: true, value: value ?? null };

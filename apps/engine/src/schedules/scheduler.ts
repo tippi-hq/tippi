@@ -98,13 +98,17 @@ export class Scheduler {
           throw new ScheduledJobError('That agent is not on this team', 'invalid');
         }
       }
-      // An agent that changes what a run does or who does it caps it at its own access.
+      // An agent that changes what a run does or who does it caps it at its own access. A scope with
+      // no mode counts as Manual; a cap stored before modes existed limits nothing.
       const reworked = by !== 'user' && (moved || change.instruction !== undefined);
       const edited: StoredJob = {
         ...job,
         ...change,
         scopeCap: reworked
-          ? narrowScope(by.scope, job.scopeCap ?? by.scope)
+          ? {
+              ...narrowScope(by.scope, job.scopeCap ?? by.scope),
+              mode: by.scope.mode !== 'auto' || job.scopeCap?.mode === 'manual' ? 'manual' : 'auto',
+            }
           : by === 'user' && moved
             ? null
             : job.scopeCap,

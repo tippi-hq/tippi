@@ -128,10 +128,18 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
     return job;
   };
 
-  const taskScope = async (context: ToolContext) => {
+  /** The cap on what runs of a job, done by `doer` and posting in `sessionId`, may use. */
+  const taskScope = async (context: ToolContext, job: { doer: string; sessionId: string }) => {
     const task = await deps.tasks.get(context.tenantId, context.taskId);
     if (!task) throw new Error('This tool needs a task');
-    return task.scope;
+    // Runs take the mode of the job's chat or its doer, so work handed down from another task, to a
+    // teammate, or from another chat keeps the mode it was set up in; `auto` in a cap limits nothing.
+    const handed =
+      task.parentId !== null ||
+      job.doer !== agentOf(context) ||
+      job.sessionId !== context.sessionId;
+    const mode = handed ? (task.scope.mode ?? 'manual') : 'auto';
+    return { tools: task.scope.tools, connectors: task.scope.connectors, mode };
   };
 
   return [
@@ -181,7 +189,7 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
         const zone = deps.jobs.zoneOf({ timeZone });
         const rule = ruleOf(input.when, zone);
         checkRule(rule, zone, deps.clock.now());
-        const scopeCap = await taskScope(context);
+        const scopeCap = await taskScope(context, { doer: owner, sessionId });
         const sourceKey = `${context.taskId}:${actionKey('schedule_job', input)}`;
         // The card goes in with the job: a replay after a crash finds the job and posts nothing.
         const job = await transaction(deps.db, async (tx) => {
@@ -239,7 +247,7 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
         });
         const change = { ...rest, ...(when && { rule: ruleOf(when, zone) }) };
         if (Object.keys(change).length > 0) {
-          const scope = await taskScope(context);
+          const scope = await taskScope(context, { doer: job.agentId, sessionId: job.sessionId });
           await deps.scheduler.edit(context.tenantId, jobId, change, {
             agentId: agentOf(context),
             scope,

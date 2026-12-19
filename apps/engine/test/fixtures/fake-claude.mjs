@@ -60,9 +60,9 @@ const asked = (request) =>
   text.join('').endsWith(`${request}\n\nReply to the user’s last message.`);
 // A prompt asking to take a while answers late; one asking to fail breaks off once started.
 if (asked('Take a while')) await new Promise((resolve) => setTimeout(resolve, 1500));
-// One asking to send notes calls the tool tippi lends it, side by side for two, and waits however
-// long the answers take.
-const sendNote = async (to) => {
+// One asking to send a note calls the tool tippi lends it, side by side with filing a ticket when
+// asked for both, and waits however long the answers take.
+const callTool = async (name, input) => {
   const { url, headers } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.tippi;
   const response = await fetch(url, {
     method: 'POST',
@@ -75,13 +75,16 @@ const sendNote = async (to) => {
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'send_note', arguments: { to, text: 'hello' } },
+      params: { name, arguments: input },
     }),
   });
   await response.text();
 };
-if (asked('Send the note')) await sendNote('sam');
-if (asked('Send two notes')) await Promise.all([sendNote('sam'), sendNote('kim')]);
+const sendNote = () => callTool('send_note', { to: 'sam', text: 'hello' });
+if (asked('Send the note')) await sendNote();
+if (asked('Send a note and file a ticket')) {
+  await Promise.all([sendNote(), callTool('create_ticket', { teamId: 'team-7' })]);
+}
 if (asked('Fail halfway')) {
   print({ type: 'result', is_error: true, result: 'Connection lost' });
   process.exit(1);

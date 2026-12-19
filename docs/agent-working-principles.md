@@ -4,7 +4,7 @@ As of 2026-12-14 · Naveen Gupta
 
 Living doc: https://claude.ai/artifact/LeAFJfuoNAsmR8eZ9wwNdj
 
-**v1 builds a subset** (decided 2026-12-15; see the v1 scope in `prd-v1.md`). In v1, Release for anything with an external effect is always the user's approval in the chat. Approving an action releases that action: it runs then, and the agent carries on with its result. The proactive intern, the proactivity ladder, the shadow week, autonomous and speculative work, and budgets are deferred after v1.
+**v1 builds a subset** (decided 2026-12-15; see the v1 scope in `prd-v1.md`). In v1, Release is set by the chat's permission mode (SAFE-2, SAFE-5, decided 2026-12-19): in Manual, an external effect is released by the user's approval in the chat the first time each action is used there; in Auto, the agent releases its own work and asks only when it judges an action risky. Approving an action releases it, and what it covers, for the rest of the chat: it runs then, and the agent carries on with its result. The proactive intern, the proactivity ladder, the shadow week, speculative work, and budgets are deferred after v1.
 
 ## Vision
 

@@ -29,14 +29,18 @@ import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
 import { Notifier } from '../src/notifications/notifier.js';
+import { listAnswers } from '../src/permissions/chat-permissions.js';
+import { setPermissionSettings } from '../src/permissions/modes.js';
+import { permissionTools } from '../src/permissions/tools.js';
 import { readJournal } from '../src/tasks/journal.js';
-import { releaseGate } from '../src/tasks/release-gate.js';
+import { actionKey, releaseGate } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { createStageContext, EscalationError } from '../src/tasks/stage-context.js';
 import { StepGate } from '../src/tasks/step-gate.js';
 import { toTaskDto } from '../src/tasks/task-store.js';
 import { toolCatalog } from '../src/tools/catalog.js';
-import { toolContextOf } from '../src/tools/run-tool.js';
+import { ToolOutput, toolContextOf } from '../src/tools/run-tool.js';
+import { commandAnswers } from '../src/tools/shell.js';
 import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
@@ -147,6 +151,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let service: ChatService;
   let sent: { to: string; text: string }[];
   let ran: string[];
+  let commands: string[];
   let sendNote: ReturnType<typeof defineTool>;
   let model: MockLanguageModelV4;
   /** Serves the tools lent to Claude Code, as the engine's HTTP server does. */
@@ -173,6 +178,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   beforeEach(async () => {
     sent = [];
     ran = [];
+    commands = [];
     model = noteModel();
     sendNote = defineTool({
       name: 'send_note',
@@ -199,6 +205,19 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           return value;
         },
       });
+    // Work in the sandbox: it asks only when the agent flags it, and answers cover command names.
+    const runCommand = defineTool({
+      name: 'run_command',
+      group: 'web',
+      description: 'Run a command',
+      input: z.object({ command: z.string() }),
+      label: ({ command }) => `Running ${command}`,
+      askFirst: commandAnswers,
+      run: async ({ command }) => {
+        commands.push(command);
+        return { exitCode: 0 };
+      },
+    });
     const ticketTools = [
       external('find_team', z.object({ name: z.string() }), { teamId: 'team-7' }),
       external('create_ticket', z.object({ teamId: z.string() }), { id: 'TP-301' }),
@@ -234,7 +253,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       chat,
       agents,
       models: mockModels(() => model, [], [CLAUDE_CODE.sourceId]),
-      tools: toolCatalog([sendNote, ...ticketTools]),
+      tools: toolCatalog([sendNote, runCommand, ...ticketTools, ...permissionTools(harness.db)]),
       grants,
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
@@ -423,9 +442,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     await settled(reply, 'waiting');
     await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
     await settled(reply, 'done');
+    // Allowed in this chat already, so the retry doesn't ask again.
     const retried = await service.retry(TENANT, (await lastReply(session)).id);
-    await settled(retried, 'waiting');
-    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
     await settled(retried, 'done');
 
     const seen = await followUp(session, 'Thanks');
@@ -442,36 +460,47 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     expect(JSON.stringify(seen.at(-2))).toContain('Continue, or change the request?');
   });
 
-  it('carries on once every approval a turn asked for is decided', async () => {
+  it('carries on once every approval a turn asked for is decided, one answer settling all it covers', async () => {
+    const calls = [
+      { id: 'sam', tool: 'send_note', input: { to: 'sam', text: 'hello' } },
+      { id: 'ticket', tool: 'create_ticket', input: { teamId: 'team-7' } },
+      { id: 'kim', tool: 'send_note', input: { to: 'kim', text: 'hello' } },
+    ];
     model = new MockLanguageModelV4({
       doStream: async ({ prompt }) => {
         const output = lastToolOutput(prompt);
         if (output) return answer(`Saw ${output}`);
         return {
           stream: simulateReadableStream({
-            chunks: ['sam', 'kim'].map((to) => ({
+            chunks: calls.map((call) => ({
               type: 'tool-call' as const,
-              toolCallId: `call-${to}`,
-              toolName: 'send_note',
-              input: JSON.stringify({ to, text: 'hello' }),
+              toolCallId: `call-${call.id}`,
+              toolName: call.tool,
+              input: JSON.stringify(call.input),
             })),
           }),
         };
       },
     });
-    const { session, reply } = await ask('Tell Sam and Kim hello');
+    const { session, reply } = await ask('Tell Sam and Kim hello, and file a ticket');
     await settled(reply, 'waiting');
-    const [first, second] = await approvals.ofSession(TENANT, session.id);
-    if (!first || !second) throw new Error('expected two approvals');
-    await approvals.decide(TENANT, first.id, { decision: 'approve' });
+    const [sam, ticket, kim] = await approvals.ofSession(TENANT, session.id);
+    if (!sam || !ticket || !kim) throw new Error('expected three approvals');
+    // Allowing send_note in the chat answers Kim's note too; the ticket still waits.
+    await approvals.decide(TENANT, sam.id, { decision: 'approve' });
+    expect((await approvals.get(TENANT, kim.id))?.status).toBe('approved');
     await expect
       .poll(async () => reply.taskId && (await harness.tasks.get(TENANT, reply.taskId))?.waitingFor)
-      .toEqual({ kind: 'approval', approvalId: second.id });
+      .toEqual({ kind: 'approval', approvalId: ticket.id });
     expect(sent).toEqual([]);
 
-    await approvals.decide(TENANT, second.id, { decision: 'decline' });
+    await approvals.decide(TENANT, ticket.id, { decision: 'decline' });
     await settled(reply, 'done');
-    expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
+    expect(sent).toEqual([
+      { to: 'sam', text: 'hello' },
+      { to: 'kim', text: 'hello' },
+    ]);
+    expect(ran).toEqual([]);
     const replies = (await chat.listMessages(TENANT, session.id)).filter(
       (message) => message.taskId === reply.taskId,
     );
@@ -494,9 +523,273 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     );
   });
 
+  describe('permission modes', () => {
+    /** Calls `tool` once for each new user message, then answers with what it returned. */
+    const calls = (tool: string, input: Record<string, unknown>) =>
+      new MockLanguageModelV4({
+        doStream: async ({ prompt }) =>
+          prompt.at(-1)?.role === 'user'
+            ? toolCall(tool, JSON.stringify(input))
+            : answer(`Saw ${lastToolOutput(prompt)}`),
+      });
+
+    const say = async (session: Session, content: string) =>
+      (await service.send(TENANT, session.id, { content, attachments: [] })).reply;
+
+    const modeOf = async (reply: Message) =>
+      reply.taskId && (await harness.tasks.get(TENANT, reply.taskId))?.scope.mode;
+
+    it("takes the chat's mode, else its agent's, else the app's, from the next message", async () => {
+      model = new MockLanguageModelV4({ doStream: async () => answer('Hi.') });
+      const { session, reply } = await ask('Hi');
+      expect(await modeOf(reply)).toBe('manual');
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      expect(await modeOf(await say(session, 'Hi'))).toBe('auto');
+      await agents.update(TENANT, session.agentId, { permissionMode: 'manual' });
+      expect(await modeOf(await say(session, 'Hi'))).toBe('manual');
+      await chat.setPermissionMode(TENANT, session.id, 'auto');
+      expect(await modeOf(await say(session, 'Hi'))).toBe('auto');
+      expect((await chat.getSession(TENANT, session.id))?.permissionMode).toBe('auto');
+    });
+
+    it('in Auto, acts without asking unless the agent flags the call', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      model = calls('send_note', { to: 'sam', text: 'hello' });
+      const { session, reply } = await ask();
+      await settled(reply, 'done');
+      expect(sent).toEqual([{ to: 'sam', text: 'hello' }]);
+      expect(await approvals.ofSession(TENANT, session.id)).toEqual([]);
+
+      model = calls('send_note', { to: 'kim', text: 'hello', ask_first: true });
+      const flagged = await say(session, 'Tell Kim hello');
+      await settled(flagged, 'waiting');
+      expect((await pending(session)).action).toMatchObject({
+        input: { to: 'kim', text: 'hello' },
+        covers: [{ key: 'send_note', label: 'Send a note to kim' }],
+      });
+      expect(sent).toHaveLength(1);
+    });
+
+    it('in Manual, asks the first time each action is used, and not again once allowed in the chat', async () => {
+      model = calls('send_note', { to: 'sam', text: 'hello' });
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await settled(reply, 'done');
+
+      model = calls('send_note', { to: 'kim', text: 'hello', ask_first: true });
+      await settled(await say(session, 'Tell Kim hello'), 'done');
+      expect(sent.map((note) => note.to)).toEqual(['sam', 'kim']);
+
+      model = calls('create_ticket', { teamId: 'team-7' });
+      await settled(await say(session, 'File a ticket'), 'waiting');
+      expect((await pending(session)).action.tool).toBe('create_ticket');
+
+      // Another chat starts with no answers.
+      model = calls('send_note', { to: 'sam', text: 'hello' });
+      const other = await ask();
+      await settled(other.reply, 'waiting');
+    });
+
+    it('takes one answer when two arrive at once', async () => {
+      model = calls('send_note', { to: 'sam', text: 'hello' });
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      const { id } = await pending(session);
+      const results = await Promise.allSettled([
+        approvals.decide(TENANT, id, { decision: 'approve' }),
+        approvals.decide(TENANT, id, { decision: 'decline' }),
+      ]);
+      const taken = results.flatMap((result) =>
+        result.status === 'fulfilled' ? [result.value.status] : [],
+      );
+      expect(taken).toHaveLength(1);
+      await settled(reply, 'done');
+      const approved = taken[0] === 'approved';
+      expect((await approvals.get(TENANT, id))?.status).toBe(approved ? 'done' : 'declined');
+      expect(sent).toHaveLength(approved ? 1 : 0);
+      const answers = await listAnswers(harness.db.kysely, TENANT, session.id);
+      expect(answers.map((each) => each.answer)).toEqual([approved ? 'allow' : 'deny']);
+    });
+
+    it('declines a waiting command that a Deny of a name inside it refuses', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      const commandsAsked = ['rm -rf build', "bash -c 'rm -rf dist'"];
+      model = new MockLanguageModelV4({
+        doStream: async ({ prompt }) => {
+          if (lastToolOutput(prompt)) return answer('Done what I could.');
+          return {
+            stream: simulateReadableStream({
+              chunks: commandsAsked.map((command, index) => ({
+                type: 'tool-call' as const,
+                toolCallId: `call-${index}`,
+                toolName: 'run_command',
+                input: JSON.stringify({ command, ask_first: true }),
+              })),
+            }),
+          };
+        },
+      });
+      const { session, reply } = await ask('Clean up');
+      await settled(reply, 'waiting');
+      const asked = await approvals.ofSession(TENANT, session.id);
+      const byCommand = (start: string) =>
+        asked.find((each) => String(each.action.input.command).startsWith(start));
+      const plain = byCommand('rm');
+      const wrapped = byCommand('bash');
+      if (!plain || !wrapped) throw new Error('expected both commands asked about');
+      await approvals.decide(TENANT, plain.id, { decision: 'decline' });
+      expect((await approvals.get(TENANT, wrapped.id))?.status).toBe('declined');
+      await settled(reply, 'done');
+      expect(commands).toEqual([]);
+    });
+
+    it('holds a refusal for the rest of the chat, without asking again', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      model = calls('send_note', { to: 'sam', text: 'hello', ask_first: true });
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'decline' });
+      await settled(reply, 'done');
+
+      model = calls('send_note', { to: 'kim', text: 'hello' });
+      const again = await say(session, 'Tell Kim hello');
+      await settled(again, 'done');
+      expect(sent).toEqual([]);
+      expect(await approvals.ofSession(TENANT, session.id)).toHaveLength(1);
+      expect((await lastReply(session)).content).toContain('the user said no to');
+
+      // Taking back an Allow never lifts a refusal.
+      model = calls('revoke_chat_permission', { key: 'send_note' });
+      await settled(await say(session, 'Forget that'), 'done');
+      expect((await lastReply(session)).content).toContain('"revoked":false');
+    });
+
+    it('lifts a refusal only when the user confirms it, for that one question', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      model = calls('send_note', { to: 'sam', text: 'hello', ask_first: true });
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'decline' });
+      await settled(reply, 'done');
+      const refused = async () =>
+        (await listAnswers(harness.db.kysely, TENANT, session.id)).map((each) => each.answer);
+
+      // Asked even in Auto; keeping the refusal leaves it in place.
+      model = calls('lift_chat_refusal', { key: 'send_note' });
+      const kept = await say(session, 'Actually, notes are fine now');
+      await settled(kept, 'waiting');
+      const first = await pending(session);
+      expect(first.action).toMatchObject({
+        once: true,
+        covers: [],
+        // Named as the user saw it when they refused it.
+        label: 'Allow Send a note to sam again?',
+      });
+      await approvals.decide(TENANT, first.id, { decision: 'decline' });
+      await settled(kept, 'done');
+      expect(await refused()).toEqual(['deny']);
+
+      // Allowed: the refusal goes, and the answer to the question itself isn't kept.
+      const lifted = await say(session, 'Really, notes are fine now');
+      await settled(lifted, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await settled(lifted, 'done');
+      expect((await lastReply(session)).content).toContain('"lifted":true');
+      expect(await refused()).toEqual([]);
+
+      model = calls('send_note', { to: 'kim', text: 'hello' });
+      await settled(await say(session, 'Tell Kim hello'), 'done');
+      expect(sent.map((note) => note.to)).toEqual(['kim']);
+    });
+
+    it('names the exact command a lift would allow again', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      model = calls('run_command', { command: "bash -c 'rm -rf dist'", ask_first: true });
+      const { session, reply } = await ask('Clean dist');
+      await settled(reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'decline' });
+      await settled(reply, 'done');
+      const [refused] = await listAnswers(harness.db.kysely, TENANT, session.id);
+      if (!refused) throw new Error('expected the refusal');
+
+      model = calls('lift_chat_refusal', { key: refused.key });
+      await settled(await say(session, 'That is fine now'), 'waiting');
+      expect((await pending(session)).action.label).toBe(
+        "Allow the command “bash -c 'rm -rf dist'” again?",
+      );
+    });
+
+    it('holds a refused command against every way of running it', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      model = calls('run_command', { command: 'rm -rf build', ask_first: true });
+      const { session, reply } = await ask('Clean the build');
+      await settled(reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'decline' });
+      await settled(reply, 'done');
+
+      model = calls('run_command', { command: "bash -c 'rm -rf build'" });
+      await settled(await say(session, 'Clean it another way'), 'done');
+      expect((await lastReply(session)).content).toContain('the user said no to rm commands');
+
+      // A command line it can't read by name is asked about as that exact line.
+      model = calls('run_command', { command: "bash -c 'ls'", ask_first: true });
+      await settled(await say(session, 'List'), 'waiting');
+      expect((await pending(session)).action.covers).toEqual([
+        { key: expect.stringMatching(/^run_command#/), label: "the command “bash -c 'ls'”" },
+      ]);
+      expect(commands).toEqual([]);
+    });
+
+    it('asks before a command the agent flags, and an answer covers that command name', async () => {
+      await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+      model = calls('run_command', { command: 'ls' });
+      const { session, reply } = await ask('List the files');
+      await settled(reply, 'done');
+
+      model = calls('run_command', { command: 'cd app && rm -rf build', ask_first: true });
+      const risky = await say(session, 'Clean the build');
+      await settled(risky, 'waiting');
+      expect((await pending(session)).action.covers).toEqual([
+        { key: 'run_command:rm', label: 'rm commands' },
+      ]);
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await settled(risky, 'done');
+
+      model = calls('run_command', { command: 'rm -rf dist', ask_first: true });
+      await settled(await say(session, 'Clean dist'), 'done');
+      model = calls('run_command', { command: 'git push', ask_first: true });
+      await settled(await say(session, 'Push'), 'waiting');
+      expect(commands).toEqual(['ls', 'cd app && rm -rf build', 'rm -rf dist']);
+    });
+
+    it('lets the user see and take back an answer by asking the agent', async () => {
+      model = calls('send_note', { to: 'sam', text: 'hello' });
+      const { session, reply } = await ask();
+      await settled(reply, 'waiting');
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await settled(reply, 'done');
+
+      model = calls('list_chat_permissions', {});
+      await settled(await say(session, 'What may you do here?'), 'done');
+      expect((await lastReply(session)).content).toContain('"answer":"allowed"');
+      model = calls('revoke_chat_permission', { key: 'send_note' });
+      await settled(await say(session, 'Ask me before sending notes again'), 'done');
+      expect((await lastReply(session)).content).toContain('"revoked":true');
+
+      model = calls('send_note', { to: 'kim', text: 'hello' });
+      await settled(await say(session, 'Tell Kim hello'), 'waiting');
+      expect(sent).toHaveLength(1);
+    });
+  });
+
   describe("a CLI agent's held call", () => {
     /** The release gate as a CLI agent's task gets it, with how often it moved on. */
-    const holdGate = async (tool = sendNote) => {
+    const holdGate = async (
+      tool = sendNote,
+      askFirst = false,
+      mode: 'auto' | 'manual' = 'manual',
+    ) => {
       const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
       const task = await transaction(harness.db, (tx) =>
         harness.tasks.create(tx, {
@@ -506,7 +799,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           doneWhen: 'Sent',
           trigger: { kind: 'user' },
           owner: 'user',
-          scope: { tools: [], connectors: [] },
+          scope: { tools: [], connectors: [], mode },
           budget: {},
           agentId: session.agentId,
           sessionId: session.id,
@@ -536,11 +829,14 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           decided.count++;
         },
       });
-      const call = (signal = new AbortController().signal) =>
-        release(tool, { to: 'sam', text: 'hello' }, 'Send a note to sam', {
-          ...toolContextOf(context),
-          signal,
-        });
+      const call = (signal = new AbortController().signal, flagged = askFirst) =>
+        release(
+          tool,
+          { to: 'sam', text: 'hello' },
+          'Send a note to sam',
+          { ...toolContextOf(context), signal },
+          flagged,
+        );
       const waiting = () => expect.poll(() => pending(session).catch(() => undefined));
       return { session, task, context, call, decided, waited, hold, waiting };
     };
@@ -557,6 +853,107 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       await expect(call()).resolves.toEqual({ ok: true, value: { sent: true } });
       expect(sent).toHaveLength(1);
       expect(decided.count).toBe(1);
+    });
+
+    it('runs flagged sandbox work again when called again, without asking again', async () => {
+      const note = defineTool({ ...sendNote, external: undefined });
+      const { session, call, waiting } = await holdGate(note, true);
+      const held = call();
+      await waiting().toBeDefined();
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await expect(held).resolves.toEqual({ ok: true, value: { sent: true } });
+      // The same command again, as after a fix, is new work: it runs, covered by the answer.
+      await expect(call()).resolves.toEqual({ ok: true, value: { sent: true } });
+      expect(sent).toHaveLength(2);
+      expect(await approvals.ofSession(TENANT, session.id)).toHaveLength(1);
+    });
+
+    it('never runs an action twice when it ran unasked and is then asked about', async () => {
+      const { session, call, waiting } = await holdGate(sendNote, false, 'auto');
+      await expect(call()).resolves.toEqual({ ok: true, value: { sent: true } });
+      const held = call(undefined, true);
+      await waiting().toBeDefined();
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await expect(held).resolves.toEqual({ ok: true, value: { sent: true } });
+      expect(sent).toHaveLength(1);
+    });
+
+    it('replays an action an older engine carried out under its approval, without acting again', async () => {
+      const { session, task, context } = await holdGate();
+      const input = { to: 'sam', text: 'hello' };
+      const approval = await transaction(harness.db, (tx) =>
+        approvals.add(tx, {
+          tenantId: TENANT,
+          sessionId: session.id,
+          taskId: task.id,
+          agentId: session.agentId,
+          actionKey: actionKey('send_note', input),
+          action: {
+            tool: 'send_note',
+            actionType: 'note.send',
+            label: 'Send',
+            input,
+            covers: [],
+            refusedBy: [],
+            once: false,
+          },
+        }),
+      );
+      await approvals.decide(TENANT, approval.id, { decision: 'approve' });
+      // Carried out under the approval's own key, then the engine restarted.
+      await context.effect({
+        key: `approved:${approval.id}`,
+        kind: 'note.send',
+        intent: { tool: 'send_note' },
+        schema: ToolOutput,
+        perform: async (): Promise<ToolOutput> => {
+          sent.push(input);
+          return { ok: true, value: { sent: true } };
+        },
+      });
+      const restarted = createStageContext(
+        { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+        task,
+        'work',
+        2,
+        await readJournal(harness.db, TENANT, task.id),
+        new AbortController().signal,
+        { add: () => {} },
+      );
+      const release = releaseGate({ db: harness.db, approvals }, restarted, session.agentId, {
+        kind: 'park',
+      });
+      await expect(
+        release(sendNote, input, 'Send a note to sam', toolContextOf(restarted), false),
+      ).resolves.toEqual({ ok: true, value: { sent: true } });
+      expect(sent).toHaveLength(1);
+    });
+
+    it('answers a question asked before chat-wide answers for its whole tool', async () => {
+      const { session, task } = await holdGate();
+      const input = { to: 'sam', text: 'hello' };
+      const old = await transaction(harness.db, (tx) =>
+        approvals.add(tx, {
+          tenantId: TENANT,
+          sessionId: session.id,
+          taskId: task.id,
+          agentId: session.agentId,
+          actionKey: actionKey('send_note', input),
+          action: {
+            tool: 'send_note',
+            actionType: 'note.send',
+            label: 'Send',
+            input,
+            covers: [],
+            refusedBy: [],
+            once: false,
+          },
+        }),
+      );
+      await approvals.decide(TENANT, old.id, { decision: 'decline' });
+      expect(await listAnswers(harness.db.kysely, TENANT, session.id)).toMatchObject([
+        { key: 'send_note', answer: 'deny' },
+      ]);
     });
 
     /** A chat message and the reply a CLI agent's task fills, split at its decisions. */
@@ -807,7 +1204,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     });
 
     it('keeps the chat waiting until every call held side by side is decided', async () => {
-      const { session, reply, task } = await askClaude('Send two notes');
+      // Two tools, so one answer doesn't cover the other call.
+      const { session, reply, task } = await askClaude('Send a note and file a ticket');
       const undecided = async () =>
         (await approvals.ofSession(TENANT, session.id)).filter((each) => each.status === 'pending');
       await expect.poll(async () => (await undecided()).length, { timeout: 5000 }).toBe(2);
@@ -827,7 +1225,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
 
       await approvals.decide(TENANT, other.id, { decision: 'approve' });
       await settled(reply, 'done');
-      expect(sent).toHaveLength(2);
+      expect(sent).toHaveLength(1);
+      expect(ran).toEqual(['create_ticket']);
       expect((await task()).waitingFor).toBeNull();
     });
   });

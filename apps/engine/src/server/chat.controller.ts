@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -15,19 +16,25 @@ import {
   Id,
   type Message,
   NewSession,
+  PermissionSettings,
   SendMessage,
   type Session,
+  SetPermissionMode,
 } from '@tippi/protocol';
 import { z } from 'zod';
 import { UNTITLED } from '../chat/chat-store.js';
 import { transaction } from '../db/transaction.js';
 import type { Engine } from '../engine.js';
+import { permissionSettings, setPermissionSettings } from '../permissions/modes.js';
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
 
 const ListSessions = z.object({ agentId: Id.optional() });
 
-/** Sessions, messages and approvals (CHAT-1, CHAT-2, SAFE-2). Replies stream over `/v1/events`. */
+/**
+ * Sessions, messages, approvals and permission modes (CHAT-1, CHAT-2, SAFE-2). Replies stream
+ * over `/v1/events`.
+ */
 @Controller('v1')
 export class ChatController {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}
@@ -58,6 +65,19 @@ export class ChatController {
   @HttpCode(204)
   async seen(@Param('id') id: string): Promise<void> {
     const found = await this.engine.chat.markSeen(this.engine.tenantId, parseInput(Id, id));
+    if (!found) throw new NotFoundException();
+  }
+
+  /** The chat's own mode, or null for its agent's: applies from the next message. */
+  @Put('sessions/:id/permission-mode')
+  @HttpCode(204)
+  async setPermissionMode(@Param('id') id: string, @Body() body: unknown): Promise<void> {
+    const { mode } = parseInput(SetPermissionMode, body);
+    const found = await this.engine.chat.setPermissionMode(
+      this.engine.tenantId,
+      parseInput(Id, id),
+      mode,
+    );
     if (!found) throw new NotFoundException();
   }
 
@@ -110,5 +130,17 @@ export class ChatController {
       parseInput(Id, id),
       parseInput(DecideApproval, body),
     );
+  }
+
+  @Get('permissions/settings')
+  permissions(): Promise<PermissionSettings> {
+    return permissionSettings(this.engine.db.kysely, this.engine.tenantId);
+  }
+
+  @Put('permissions/settings')
+  @HttpCode(204)
+  async setPermissions(@Body() body: unknown): Promise<void> {
+    const settings = parseInput(PermissionSettings, body);
+    await setPermissionSettings(this.engine.db, this.engine.clock, this.engine.tenantId, settings);
   }
 }

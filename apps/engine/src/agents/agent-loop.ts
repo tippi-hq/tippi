@@ -23,7 +23,7 @@ import {
 } from '../tasks/stage-context.js';
 import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import { SHELL_GROUP } from '../tools/shell.js';
-import type { EngineTool } from '../tools/tool.js';
+import { type EngineTool, modelInput } from '../tools/tool.js';
 import { ModelFailure } from './model-failure.js';
 import { head, nestedUnder, type OnStep, oneLine, resultText } from './steps.js';
 
@@ -72,15 +72,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
   const { context, tools } = options;
   const byName = new Map(tools.map((engineTool) => [engineTool.name, engineTool]));
   const toolSet: ToolSet = Object.fromEntries(
-    tools.map((engineTool) => [
-      engineTool.name,
-      tool({
-        description: engineTool.description,
-        inputSchema: engineTool.inputSchema
-          ? jsonSchema<unknown>(engineTool.inputSchema as JSONSchema7)
-          : engineTool.input,
-      }),
-    ]),
+    tools.map((engineTool) => {
+      const input = modelInput(engineTool);
+      return [
+        engineTool.name,
+        tool({
+          description: engineTool.description,
+          inputSchema: 'json' in input ? jsonSchema<unknown>(input.json as JSONSchema7) : input.zod,
+        }),
+      ];
+    }),
   );
   const messages = [...options.messages];
   let model: ResolvedModel | undefined;

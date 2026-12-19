@@ -151,6 +151,9 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
         actionType: 'email.send',
         label: 'Send an email to sam@example.com',
         input: {},
+        covers: [],
+        refusedBy: [],
+        once: false,
       },
     });
     return { kind: 'approval' as const, approvalId: added.id };

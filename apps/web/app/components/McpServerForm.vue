@@ -56,7 +56,6 @@ async function add() {
     await tippi.connectors.addMcpServer(input());
     Object.assign(form, { name: '', url: '', token: '', headers: '', command: '', args: '', env: '' });
     emit('added');
-    toast.add({ title: 'MCP server added', color: 'success' });
   } catch (error) {
     toast.add({ title: 'Could not add it', description: errorMessage(error), color: 'error' });
   } finally {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
+import { PermissionMode } from './permissions.js';
 
 export const TaskState = z.enum([
   'created',
@@ -29,6 +30,8 @@ export type Trigger = z.infer<typeof Trigger>;
 export const Scope = z.object({
   tools: z.array(z.string()),
   connectors: z.array(z.string()),
+  /** How it asks before acting. Absent counts as Manual, the stricter mode. */
+  mode: PermissionMode.optional(),
 });
 export type Scope = z.infer<typeof Scope>;
 

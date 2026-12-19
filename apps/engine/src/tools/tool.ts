@@ -1,4 +1,5 @@
-import type { z } from 'zod';
+import type { PermissionScope } from '@tippi/protocol';
+import { z } from 'zod';
 import type { OnStep } from '../agents/steps.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import type { StageContext } from '../tasks/stage-context.js';
@@ -38,7 +39,85 @@ export interface EngineTool<Input = unknown> {
   label(input: Input): string;
   /** Action type for tools with an external effect; they go through the release gate. */
   external?: { actionType: string };
+  /**
+   * Lets the agent flag a call `ask_first` (external tools always may), and says what the user's
+   * answer covers for the rest of the chat. External tools cover just themselves.
+   */
+  askFirst?: {
+    covers(input: Input): PermissionScope[];
+    /** More scope keys whose refusal in the chat refuses this call too. */
+    refusedBy?(input: Input): string[];
+    /** Every call asks, whatever the mode, and the answer holds for that call only. */
+    once?: boolean;
+    /** What the card asks, when the call's label can't say it without looking something up. */
+    describe?(input: Input, context: ToolContext): Promise<string>;
+  };
   run(input: Input, context: ToolContext): Promise<unknown>;
+}
+
+const ASK_FIRST = 'ask_first';
+const AskFirst = z
+  .boolean()
+  .optional()
+  .describe(
+    'Set to true to ask the user before this runs: when it could break something, lose work, cost money, reach other people, or can’t be undone. Otherwise leave it out.',
+  );
+const Fields = z.record(z.string(), z.unknown());
+
+/** Tools whose calls pass the release gate: external ones, and ones the agent may flag. */
+export function isGated(tool: EngineTool): boolean {
+  return tool.external !== undefined || tool.askFirst !== undefined;
+}
+
+/**
+ * A remote tool with an `ask_first` input of its own keeps it, and isn't offered the flag; nor is
+ * a tool that asks every time anyway.
+ */
+function takesFlag(tool: EngineTool): boolean {
+  const own = Fields.safeParse(tool.inputSchema?.properties);
+  const ownFlag = own.success && Object.hasOwn(own.data, ASK_FIRST);
+  return isGated(tool) && !tool.askFirst?.once && !ownFlag;
+}
+
+/**
+ * What the user's answer to a call covers for the rest of the chat: never nothing. Without its own
+ * covers a tool is covered whole, under its label, which for connector and MCP tools names the
+ * action ("Gmail: Send email"), not this one call.
+ */
+export function coverage(tool: EngineTool, input: unknown): PermissionScope[] {
+  const covers = tool.askFirst?.covers(input) ?? [];
+  return covers.length > 0 ? covers : [{ key: tool.name, label: tool.label(input) }];
+}
+
+/** The input the model sees: a gated tool's carries the `ask_first` flag. */
+export function modelInput(
+  tool: EngineTool,
+): { zod: z.ZodType } | { json: { type: 'object'; [key: string]: unknown } } {
+  const flag = takesFlag(tool);
+  if (tool.inputSchema) {
+    if (!flag) return { json: tool.inputSchema };
+    const own = Fields.safeParse(tool.inputSchema.properties);
+    const properties = { ...(own.success ? own.data : {}), [ASK_FIRST]: z.toJSONSchema(AskFirst) };
+    return { json: { ...tool.inputSchema, properties } };
+  }
+  const zod =
+    flag && tool.input instanceof z.ZodObject
+      ? tool.input.extend({ [ASK_FIRST]: AskFirst })
+      : tool.input;
+  return { zod };
+}
+
+/**
+ * The `ask_first` flag off a model-supplied input, and the input without it. Anything but a
+ * missing or false flag asks: a model that sent it meant to ask.
+ */
+export function splitFlag(tool: EngineTool, input: unknown): { askFirst: boolean; input: unknown } {
+  const fields = Fields.safeParse(input);
+  if (!takesFlag(tool) || !fields.success || !(ASK_FIRST in fields.data)) {
+    return { askFirst: false, input };
+  }
+  const { [ASK_FIRST]: flag, ...rest } = fields.data;
+  return { askFirst: flag !== undefined && flag !== false, input: rest };
 }
 
 /** Erase the input type so differently-typed tools can share a list. */

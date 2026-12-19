@@ -4,6 +4,7 @@ import type { Role } from '../agents/roles.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
+import { modeFor } from '../permissions/modes.js';
 import { actionKey } from '../tasks/release-gate.js';
 import { defineTool, type EngineTool, SELF_GROUP, type ToolContext } from '../tools/tool.js';
 import { announce } from './announcements.js';
@@ -49,7 +50,15 @@ export function teamTools(deps: TeamDeps): EngineTool[] {
       input,
       goal: `${mode === 'ask' ? 'Answer' : 'Do'}: ${text.slice(0, 200)}`,
       doneWhen: 'Answered or done, declined, or a counter-proposal made',
-      scope: { tools: receiver.access.tools, connectors: receiver.access.connectors },
+      // Their own mode, narrowed to the asker's: the stricter of the two holds.
+      scope: {
+        tools: receiver.access.tools,
+        connectors: receiver.access.connectors,
+        mode: await modeFor(deps.db.kysely, context.tenantId, {
+          sessionId: null,
+          agentMode: receiver.permissionMode,
+        }),
+      },
       budget: {},
       agentId: receiver.id,
       workspaceId: receiver.workspaceId,

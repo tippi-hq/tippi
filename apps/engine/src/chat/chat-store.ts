@@ -3,6 +3,7 @@ import {
   type Message,
   MessagePart,
   MessageStatus,
+  PermissionMode,
   ReplyStep,
   type Session,
   TaskState,
@@ -73,6 +74,7 @@ function sessionFromRow(row: SessionRow): Session {
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     unread: Number(row.updated_at) > Number(row.seen_at),
+    permissionMode: PermissionMode.nullable().parse(row.permission_mode),
   };
 }
 
@@ -148,6 +150,7 @@ export class ChatStore {
       created_at: now,
       updated_at: now,
       seen_at: now,
+      permission_mode: null,
     };
     await tx.db.insertInto('sessions').values(row).execute();
     const created = sessionFromRow(row);
@@ -276,6 +279,25 @@ export class ChatStore {
       const result = await tx.db
         .updateTable('sessions')
         .set((eb) => ({ seen_at: eb.ref('updated_at') }))
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', sessionId)
+        .executeTakeFirst();
+      if (result.numUpdatedRows === 0n) return false;
+      await this.#publishSessionOf(tx, tenantId, sessionId);
+      return true;
+    });
+  }
+
+  /** The chat's own mode, or null for its agent's. False if there is no such chat. */
+  async setPermissionMode(
+    tenantId: string,
+    sessionId: string,
+    mode: PermissionMode | null,
+  ): Promise<boolean> {
+    return transaction(this.db, async (tx) => {
+      const result = await tx.db
+        .updateTable('sessions')
+        .set({ permission_mode: mode })
         .where('tenant_id', '=', tenantId)
         .where('id', '=', sessionId)
         .executeTakeFirst();

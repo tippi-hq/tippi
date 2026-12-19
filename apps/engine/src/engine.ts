@@ -19,6 +19,7 @@ import { type Embedder, localEmbedder } from './memory/embedder.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
 import { Notifier } from './notifications/notifier.js';
+import { permissionTools } from './permissions/tools.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { createWake, type Wake } from './queue/wake.js';
@@ -255,6 +256,7 @@ export class Engine {
       ...snapshotTools(snapshots, sandbox),
       ...memoryTools(memory),
       ...teamTools({ db, clock, agents, roles }),
+      ...permissionTools(db),
       ...scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks }),
       codingTool({
         codex,

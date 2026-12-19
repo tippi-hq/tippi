@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { UpdateMode } from '@tippi/protocol';
+import { DEFAULT_PERMISSION_MODE, type PermissionMode, type UpdateMode } from '@tippi/protocol';
 import type { SendKey, TextSize } from '~/composables/usePreferences';
 
 const toast = useToast();
@@ -7,6 +7,11 @@ const colorMode = useColorMode();
 const { textSize, sendWith } = usePreferences();
 const loginItem = useLoginItem();
 const updates = useUpdates();
+const permissionMode = usePermissionMode();
+const defaultMode = computed<PermissionMode>({
+  get: () => permissionMode.mode.value ?? DEFAULT_PERMISSION_MODE,
+  set: (mode) => permissionMode.set(mode),
+});
 
 const THEMES = [
   { label: 'Light', value: 'light', icon: 'i-tabler-sun' },
@@ -49,7 +54,7 @@ async function setOpenAtLogin(on: boolean) {
 }
 
 onMounted(async () => {
-  await Promise.all([loginItem.read(), updates.refresh()]);
+  await Promise.all([loginItem.read(), updates.refresh(), permissionMode.load()]);
 });
 </script>
 
@@ -88,8 +93,12 @@ onMounted(async () => {
       <SettingsRow label="Send messages with">
         <SegmentedControl v-model="sendWith" :options="SEND_KEYS" label="Send messages with" />
       </SettingsRow>
-      <SettingsRow label="Default permission mode" description="What a new chat starts with." soon>
-        <USelect model-value="ask" :items="[{ label: 'Ask before changes', value: 'ask' }]" aria-label="Permission mode" />
+      <SettingsRow
+        label="Default permission mode"
+        wrap
+        description="Manual asks the first time each app action is used in a chat. Auto works on its own and asks only before something risky. Agents and chats can change it."
+      >
+        <SegmentedControl v-model="defaultMode" :options="PERMISSION_MODES" label="Default permission mode" />
       </SettingsRow>
     </SettingsSection>
 

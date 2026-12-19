@@ -49,6 +49,7 @@ export function fileTools(files: WorkspaceFiles, snapshots: Snapshots): EngineTo
         'Write a text file in the workspace. Put finished outputs for the user in `artifacts/` (every write there is kept as a version); use `shared/` for project files.',
       input: z.object({ path: WorkspacePath, content: z.string().max(5_000_000) }),
       label: ({ path }) => `Writing ${path}`,
+      askFirst: { covers: () => [{ key: 'write_file', label: 'Writing files' }] },
       run: async ({ path, content }, context) => {
         const workspaceId = workspaceOf(context);
         const snapshot = await snapshotBefore(snapshots, workspaceId, `write_file: ${path}`);

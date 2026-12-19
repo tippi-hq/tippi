@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
 import { ModelChain, ModelChoice } from './models.js';
+import { PermissionMode } from './permissions.js';
 
 export const Access = z.object({
   connectors: z.array(z.string()),
@@ -21,6 +22,8 @@ export const Agent = z.object({
   manager: z.string(),
   /** Empty when every model it had was removed: it then asks for one. */
   models: z.array(ModelChoice).max(3),
+  /** Null: the app-wide default. A chat's own mode wins over this. */
+  permissionMode: PermissionMode.nullable(),
   status: AgentStatus,
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -42,6 +45,7 @@ export type HireAgent = z.infer<typeof HireAgent>;
 
 export const UpdateAgent = HireAgent.omit({ roleId: true }).extend({
   status: z.enum(['active', 'paused']).optional(),
+  permissionMode: PermissionMode.nullable().optional(),
 });
 export type UpdateAgent = z.infer<typeof UpdateAgent>;
 

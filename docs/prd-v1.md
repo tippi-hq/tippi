@@ -23,7 +23,7 @@ v1 is chat with agents:
 - **Chat** with streaming replies rendered as Markdown, visible tool activity, stop and retry. The sidebar lists each agent's chats.
 - **Agents**, each with its own personality and its own models: a primary and up to two backups (AGT-3). Hiring starts from a role template, which the user edits.
 - **Connectors** through Composio and MCP servers.
-- **Approvals in the chat:** an external action waits for the user's Approve or Decline in the chat that asked for it.
+- **Approvals in the chat:** an action the agent asks about waits for the user's Deny or Always in this chat, in the chat that asked for it. How often agents ask is set by the permission mode, Auto or Manual (SAFE-5).
 - **Mac notifications** when an agent needs approval, hits an error or finishes, so the user can leave tippi in the menu bar (APP-1).
 - Agents working together, workspaces and sandboxes, coding agents and memory, as specified below.
 
@@ -55,7 +55,7 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 1. **Fast start:** a first agent replies within 5 minutes of install, with no account.
 2. **Early wow:** *(deferred after v1)* within an hour of connecting data, the agent delivers a discovery report of 3–5 findings, each with the work already done.
 3. **Always working:** background work runs without the app open. Crashes and restarts never lose progress.
-4. **Safe by default:** nothing with an external effect happens without the user's approval.
+4. **Safe by default:** agents start in Manual, where nothing with an external effect happens without the user's approval. The user can let agents work on their own (Auto).
 5. **Portable:** move local → cloud → local or self-hosted without losing agents, memory, files or setups.
 6. **Any model:** API keys, subscriptions and local models.
 
@@ -130,7 +130,7 @@ Each journey lists its acceptance criteria.
 1. The user sends a message. Each message is a task, and the conversation is shared context.
 2. The reply streams, with visible tool activity (searching, reading email, running code).
 3. The user can stop, retry or redirect at any time.
-4. If an external action is needed, the agent drafts it and asks for approval.
+4. If an action needs the user's say, as the permission mode decides, the agent asks for approval in the chat.
 
 - Tool activity shows what the agent is doing.
 - Files can be attached to messages.
@@ -295,10 +295,15 @@ Each journey lists its acceptance criteria.
 - **MA-5** Conflicts go to the user, with both positions side by side.
 
 ### Approvals and safety
-- **SAFE-1** Approvals happen in the chat that asked for them: approve or decline in one tap.
-- **SAFE-2** External effects (send, pay, change records, contact people) always need the user's approval.
+- **SAFE-1** Approvals happen in the chat that asked for them, in one tap: Deny, or Always in this chat. There is no one-time approval. The answer holds for the rest of the chat, for what the action covers: one connector action or MCP tool (Gmail send doesn't cover Outlook send or Gmail delete), one command name for a command (`rm`), or the tool for file writes and coding jobs. A command line that can't be read by name (one that runs other commands inside it) is answered only for that exact line, and a Deny of a command name also holds wherever that name appears in a later or waiting command. Answers cover tippi's own tools, not a coding CLI's built-in ones, which the workspace sandbox holds instead. Questions already waiting that the answer covers are answered with it. After a Deny the agent tries another way. The user reviews answers and takes them back by asking the agent in the chat; there is no screen for it in v1. Taking back an Always just means the agent asks again. Taking back a Deny loosens what the user decided, so the chat asks them to confirm it with one more tap (Allow or Keep refusing), which holds for that one question. "Always in this project" comes with projects.
+- **SAFE-2** What asks before it runs (decided 2026-12-19, TP-263, replacing "external effects always need approval"):
+  - In both modes, any call the agent flags `ask_first`: a connector action, an MCP tool, a command, a file write or a coding job it judges could break something, lose work, cost money, reach people, or can't be undone.
+  - In Manual, also the first use in a chat of each connector action or MCP tool that changes something.
+  - Commands, file writes and web reads that aren't flagged never ask: the sandbox and undo (WS-11) bound them.
+  - With nobody watching, such as a scheduled run, the run waits and an Approval needed notification fires.
 - **SAFE-3** *(Deferred after v1.)* Budgets for time, money and compute per agent and per task, with a hard stop.
 - **SAFE-4** *(Deferred after v1.)* "Pause all agents" kill switch.
+- **SAFE-5** Permission modes, Auto and Manual. Auto: the agent works on its own and asks only when it judges an action risky. Manual: it also asks the first time each connector action or MCP tool is used in a chat. The app-wide default is chosen in onboarding and in Settings → General (Manual by default); an agent and a chat can each set their own. The most specific wins: the chat's, then the agent's, then the app's. A change applies from the next message. Work delegated to another agent runs in the stricter of the two agents' modes.
 
 ### Apps
 - **APP-1 (Mac):**

@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import {
+  DEFAULT_PERMISSION_MODE,
   type DetectedSource,
   LocalSourceKind,
   type ModelSource,
+  type PermissionMode,
   type RoleSummary,
   SOURCE_NAMES,
   SubscriptionSourceKind,
 } from '@tippi/protocol';
 
-// First run (J1): a model to think with, the first agents, then optionally apps to work in.
+// First run (J1): a model to think with, the first agents, optionally apps to work in, then how
+// agents ask before acting.
 definePageMeta({ layout: false });
 
 const tippi = useTippi();
@@ -16,7 +19,7 @@ const toast = useToast();
 const { refresh: refreshAgents } = useAgents();
 const { open: openTab } = useChatTabs();
 
-const STEPS = ['model', 'agents', 'connectors'] as const;
+const STEPS = ['model', 'agents', 'connectors', 'permissions'] as const;
 const step = ref<(typeof STEPS)[number]>('model');
 const stepNumber = computed(() => STEPS.indexOf(step.value) + 1);
 
@@ -98,8 +101,12 @@ const names = ref<Record<string, string>>({});
 const hires = computed(() => pickedHires(roles.value, pickedRoles.value, names.value));
 const hireSummary = computed(() => namesSummary(hires.value.map((hire) => hire.name)));
 
-// Step 3: connectors, then hire and open the first agent's greeting (J1 step 4).
+// Step 3: connectors.
 const hasComposioKey = ref(false);
+
+// Step 4: the app-wide permission mode, then hire and open the first agent's greeting (J1 step 4).
+const permissionMode = usePermissionMode();
+const mode = ref<PermissionMode>(DEFAULT_PERMISSION_MODE);
 const finishing = ref(false);
 
 /** The first model of the step 1 source, or nothing to let the engine choose. */
@@ -112,6 +119,8 @@ async function agentModels() {
 async function finish() {
   finishing.value = true;
   try {
+    await tippi.permissions.setSettings({ mode: mode.value });
+    permissionMode.mode.value = mode.value;
     const models = await agentModels();
     let firstChat: string | undefined;
     // Each hire leaves the picks as it lands, so a retry after a failure never hires twice.
@@ -178,7 +187,7 @@ onMounted(async () => {
 
     <main class="flex min-h-0 flex-1 overflow-y-auto px-6 pb-8">
       <div v-if="step === 'model'" key="model" class="tp-stagger m-auto flex w-110 flex-col gap-6">
-        <WelcomeHeading step="Step 1 of 3" title="Welcome to tippi" lead="Connect the model your agents will run on.">
+        <WelcomeHeading step="Step 1 of 4" title="Welcome to tippi" lead="Connect the model your agents will run on.">
           <div class="mb-1.5 flex size-10 items-center justify-center rounded-[9px] border border-(--tile-border) bg-(--tile)">
             <TippiLogo class="size-[20.8px] text-(--logo)" />
           </div>
@@ -221,7 +230,7 @@ onMounted(async () => {
 
       <div v-else-if="step === 'agents'" key="agents" class="tp-stagger m-auto flex w-220 max-w-full flex-col gap-6">
         <WelcomeHeading
-          step="Step 2 of 3"
+          step="Step 2 of 4"
           title="Hire your first agents"
           lead="Pick at least one and name it. Hire more any time."
         />
@@ -248,9 +257,9 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-else key="connectors" class="tp-stagger m-auto flex w-110 flex-col gap-6">
+      <div v-else-if="step === 'connectors'" key="connectors" class="tp-stagger m-auto flex w-110 flex-col gap-6">
         <WelcomeHeading
-          step="Step 3 of 3 · Optional"
+          step="Step 3 of 4 · Optional"
           title="Connect your apps"
           lead="Agents reach Gmail, Calendar, GitHub, Slack, Notion and the rest of the Composio catalog. Each agent still asks for its own permissions."
         />
@@ -277,7 +286,7 @@ onMounted(async () => {
           <ComposioKeyForm v-else @saved="hasComposioKey = true" />
         </div>
         <div class="flex flex-col gap-2.5">
-          <UButton label="Continue" size="md" block :loading="finishing" :disabled="!hasComposioKey" @click="finish" />
+          <UButton label="Continue" size="md" block :disabled="!hasComposioKey" @click="step = 'permissions'" />
           <div class="flex items-center justify-between">
             <UButton label="Back" icon="i-tabler-chevron-left" color="neutral" variant="ghost" @click="step = 'agents'" />
             <UButton
@@ -285,9 +294,34 @@ onMounted(async () => {
               label="Skip for now"
               color="neutral"
               variant="ghost"
-              :disabled="finishing"
-              @click="finish"
+              @click="step = 'permissions'"
             />
+          </div>
+        </div>
+      </div>
+
+      <div v-else key="permissions" class="tp-stagger m-auto flex w-110 flex-col gap-6">
+        <WelcomeHeading
+          step="Step 4 of 4"
+          title="How should agents ask?"
+          lead="Pick how much your agents do on their own. You can change it for any agent or chat later."
+        />
+        <fieldset class="flex flex-col gap-2">
+          <legend class="sr-only">Permission mode</legend>
+          <ChoiceCard
+            v-for="choice in PERMISSION_MODES"
+            :key="choice.value"
+            group="permission-mode"
+            :name="choice.label"
+            :status="choice.description"
+            :checked="mode === choice.value"
+            @pick="mode = choice.value"
+          />
+        </fieldset>
+        <div class="flex flex-col gap-2.5">
+          <UButton label="Open tippi" size="md" block :loading="finishing" @click="finish" />
+          <div class="flex items-center">
+            <UButton label="Back" icon="i-tabler-chevron-left" color="neutral" variant="ghost" @click="step = 'connectors'" />
           </div>
         </div>
       </div>

@@ -3,8 +3,10 @@ import {
   type Agent,
   type Approval,
   type Attachment,
+  DEFAULT_PERMISSION_MODE,
   FINAL_TASK_STATES,
   type Message,
+  type PermissionMode,
   type ServerEvent,
 } from '@tippi/protocol';
 
@@ -20,6 +22,7 @@ const { open: openTab } = useChatTabs();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
 const scheduledJobs = useScheduledJobs();
+const appMode = usePermissionMode();
 
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
@@ -55,6 +58,12 @@ const status = computed(() => {
   if (sending.value) return 'submitted';
   return streamingReply.value ? 'streaming' : 'ready';
 });
+/** The chat's own mode, else its agent's, else the app's; picking one sets the chat's own. */
+const mode = computed<PermissionMode>({
+  get: () =>
+    session.value?.permissionMode ?? agent.value?.permissionMode ?? appMode.mode.value ?? DEFAULT_PERMISSION_MODE,
+  set: (next) => act(() => tippi.sessions.setPermissionMode(sessionId.value, { mode: next })),
+});
 const agentLabel = computed(() => {
   const model = agent.value?.models[0]?.modelId;
   return agent.value && (model ? `${agent.value.name} · ${model}` : agent.value.name);
@@ -75,6 +84,7 @@ async function load() {
     [messages.value, approvals.value] = await Promise.all([
       tippi.sessions.messages(sessionId.value),
       tippi.approvals.list(sessionId.value),
+      appMode.load(),
     ]);
     for (const event of arrived) applyLive(event);
   } finally {
@@ -286,6 +296,7 @@ onUnmounted(() => {
                 variant="ghost"
                 class="h-6.5 min-w-0 truncate px-2"
               />
+              <PermissionModeSelect v-model="mode" />
             </template>
           </ChatComposer>
         </div>

@@ -15,7 +15,6 @@ async function save() {
   try {
     await tippi.models.addSource(apiKeySource(form));
     form.apiKey = '';
-    toast.add({ title: 'Model source added', color: 'success' });
     emit('added');
   } catch (error) {
     toast.add({ title: 'That key didn’t work', description: errorMessage(error), color: 'error' });

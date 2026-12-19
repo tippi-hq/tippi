@@ -168,6 +168,10 @@ It must pass. If it fails, fix the cause. Don't raise the budget or add exceptio
 - Don't silence a failing test, lint rule or type error to make CI pass.
 - Don't guess. If a requirement is unclear, ask, or open a question in the PR.
 
+## Code Review
+- Once you finish your work, run upto 5 rounds of code-review from respective tool - codex / claude / agy / etc and fix their suggestion
+- Once code review is finished create a PR
+
 ## Tooling defaults
 
 Change these only through a decisions doc update:

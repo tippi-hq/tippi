@@ -108,12 +108,11 @@ const tokens = (each: AgentUsage) => {
 };
 const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
 
-async function run(action: () => Promise<unknown>, done: string) {
+async function run(action: () => Promise<unknown>) {
   busy.value = true;
   try {
     await action();
     await loadModels();
-    toast.add({ title: done, color: 'success' });
   } catch (error) {
     toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
   } finally {
@@ -122,23 +121,20 @@ async function run(action: () => Promise<unknown>, done: string) {
 }
 
 const remove = (source: ModelSource) =>
-  run(() => tippi.models.removeSource(source.id), `${source.name} removed`);
+  run(() => tippi.models.removeSource(source.id));
 const sourceActions = (source: ModelSource): DropdownMenuItem[] => [
   { label: 'Remove', icon: 'i-tabler-trash', color: 'error', onSelect: () => remove(source) },
 ];
 
 async function addSubscription(kind: Subscription) {
-  await run(() => tippi.models.addSource({ kind }), `${SOURCE_NAMES[kind]} added`);
+  await run(() => tippi.models.addSource({ kind }));
   if (kind === 'codex') await followCodex();
 }
 
 function toggleLocal(kind: Local, on: boolean) {
   const source = added(kind);
   if (!on) return source && remove(source);
-  return run(
-    () => tippi.models.addSource({ kind, baseUrl: found(kind)?.baseUrl ?? undefined }),
-    `${SOURCE_NAMES[kind]} added`,
-  );
+  return run(() => tippi.models.addSource({ kind, baseUrl: found(kind)?.baseUrl ?? undefined }));
 }
 
 onMounted(async () => {

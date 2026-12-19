@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdtemp } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -7,11 +7,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { ToolActivity } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
+import { permissionFor, runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import { launchSpec } from '../src/cli-agents/cli-agents.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
-import { ToolGrants } from '../src/cli-agents/tool-grants.js';
+import { GRANT_SERVER_NAME, ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { defineTool } from '../src/tools/tool.js';
+import { unsandboxed } from './sandbox-harness.js';
 
 describe('Claude Code over ACP', () => {
   let originalPath: string | undefined;
@@ -28,7 +29,7 @@ describe('Claude Code over ACP', () => {
     process.env.PATH = originalPath;
   });
 
-  it('streams the reply, reports tool activity and usage, with built-in tools off', async () => {
+  it('streams the reply, reports tool activity and usage, with its own prompts and sandbox off', async () => {
     const deltas: string[] = [];
     const activities: ToolActivity[] = [];
     const result = await runAcpPrompt({
@@ -39,6 +40,8 @@ describe('Claude Code over ACP', () => {
         { type: 'text', text: 'Say hello' },
         { type: 'image', data: 'iVBORw0K', mimeType: 'image/png' },
       ],
+      sandbox: unsandboxed,
+      ownTools: true,
       mcpServers: [],
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       signal: new AbortController().signal,
@@ -65,7 +68,7 @@ describe('lending tools to a CLI agent', () => {
   const DAY_SECONDS = 24 * 60 * 60;
 
   it('declares our server in Codex config, so a call can wait a day for an approval', async () => {
-    const launch = await launchSpec('codex', 'default', [server], async () => '/bin/codex');
+    const launch = await launchSpec('codex', 'default', [server], async () => '/bin/codex', false);
     expect(launch.mcpServers).toEqual([]);
     expect(launch.env.CODEX_PATH).toBe('/bin/codex');
     expect(JSON.parse(launch.env.CODEX_CONFIG ?? '')).toEqual({
@@ -86,12 +89,78 @@ describe('lending tools to a CLI agent', () => {
     const originalPath = process.env.PATH;
     process.env.PATH = [bin, originalPath].join(delimiter);
     try {
-      const launch = await launchSpec('claude-code', 'haiku', [server], async () => '/bin/codex');
+      const launch = await launchSpec(
+        'claude-code',
+        'haiku',
+        [server],
+        async () => '/bin/codex',
+        false,
+      );
       expect(launch.mcpServers).toEqual([server]);
       expect(launch.env.MCP_TOOL_TIMEOUT).toBe(String(DAY_SECONDS * 1000));
     } finally {
       process.env.PATH = originalPath;
     }
+  });
+});
+
+describe('a CLI agent’s own tools', () => {
+  it('are on, without its own prompts, only for agents allowed to run commands', async () => {
+    const codex = (ownTools: boolean) =>
+      launchSpec('codex', 'default', [], async () => '/bin/codex', ownTools);
+    expect((await codex(true)).env.INITIAL_AGENT_MODE).toBe('agent-full-access');
+    expect((await codex(false)).env.INITIAL_AGENT_MODE).toBe('read-only');
+  });
+
+  it('without them, allows only the engine’s tools, never on a title the model wrote', () => {
+    const ask = (
+      toolCall: Record<string, unknown>,
+      ownTools = false,
+      meta?: Record<string, unknown>,
+    ) =>
+      permissionFor(
+        {
+          sessionId: 's1',
+          ...(meta ? { _meta: meta } : {}),
+          toolCall: { toolCallId: 't1', ...toolCall },
+          options: [
+            { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+          ],
+        },
+        ownTools,
+      );
+    const allow = { outcome: 'selected', optionId: 'yes' };
+    const reject = { outcome: 'selected', optionId: 'no' };
+    const codex = { is_mcp_tool_approval: true };
+    const ours = { kind: 'execute', rawInput: { serverName: GRANT_SERVER_NAME } };
+    expect(ask(ours, false, codex)).toEqual(allow);
+    expect(ask({ kind: 'execute', rawInput: { serverName: 'github' } }, false, codex)).toEqual(
+      reject,
+    );
+    // Without Codex's mark, a server name in the input is the model's own text.
+    expect(ask(ours)).toEqual(reject);
+    expect(ask({ kind: 'other', title: `mcp__${GRANT_SERVER_NAME}__list_files` })).toEqual(allow);
+    expect(ask({ kind: 'other', title: `${GRANT_SERVER_NAME}: list_files` })).toEqual(allow);
+    expect(ask({ kind: 'execute', title: `${GRANT_SERVER_NAME}: && rm -rf src` })).toEqual(reject);
+    const path = `Read /Users/ana/${GRANT_SERVER_NAME}/W1/notes.md`;
+    expect(ask({ kind: 'fetch', title: path })).toEqual(reject);
+    expect(ask({ kind: 'execute', title: 'rm -rf src' }, true)).toEqual(allow);
+  });
+
+  it('can read a Codex installed with npm, binary and all', async () => {
+    const prefix = await mkdtemp(join(tmpdir(), 'tippi-npm-'));
+    const pkg = join(prefix, 'lib', 'node_modules', '@openai', 'codex');
+    await mkdir(join(pkg, 'bin'), { recursive: true });
+    await writeFile(join(pkg, 'bin', 'codex.js'), '');
+    const launch = await launchSpec(
+      'codex',
+      'default',
+      [],
+      async () => join(pkg, 'bin', 'codex.js'),
+      false,
+    );
+    expect(launch.readable).toEqual([await realpath(pkg)]);
   });
 });
 

@@ -1,5 +1,7 @@
 import { WorkspacePath } from '@tippi/protocol';
 import { z } from 'zod';
+import { snapshotBefore } from '../snapshots/before.js';
+import type { Snapshots } from '../snapshots/snapshots.js';
 import type { WorkspaceFiles } from '../workspaces/files.js';
 import { sessionPath } from '../workspaces/paths.js';
 import { defineTool, type EngineTool, type ToolContext } from './tool.js';
@@ -12,7 +14,7 @@ function workspaceOf(context: ToolContext): string {
 }
 
 /** Tools for the task's workspace files (group `files`). Paths are relative to the workspace. */
-export function fileTools(files: WorkspaceFiles): EngineTool[] {
+export function fileTools(files: WorkspaceFiles, snapshots: Snapshots): EngineTool[] {
   return [
     defineTool({
       name: 'list_files',
@@ -47,14 +49,18 @@ export function fileTools(files: WorkspaceFiles): EngineTool[] {
         'Write a text file in the workspace. Put finished outputs for the user in `artifacts/` (every write there is kept as a version); use `shared/` for project files.',
       input: z.object({ path: WorkspacePath, content: z.string().max(5_000_000) }),
       label: ({ path }) => `Writing ${path}`,
-      run: async ({ path, content }, context) =>
-        files.write(
+      run: async ({ path, content }, context) => {
+        const workspaceId = workspaceOf(context);
+        const snapshot = await snapshotBefore(snapshots, workspaceId, `write_file: ${path}`);
+        const written = await files.write(
           context.tenantId,
-          workspaceOf(context),
+          workspaceId,
           path,
           Buffer.from(content),
           context.taskId,
-        ),
+        );
+        return { ...written, ...snapshot };
+      },
     }),
   ];
 }

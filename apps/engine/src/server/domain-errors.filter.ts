@@ -9,7 +9,7 @@ import { ConnectorError } from '../connectors/connectors.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
-import { SandboxError } from '../sandbox/provider.js';
+import { SandboxError } from '../sandbox/sandbox.js';
 import { ScheduleError } from '../schedules/rule.js';
 import { ScheduledJobError } from '../schedules/scheduler.js';
 import { WorkspaceFileMissingError, WorkspacePathError } from '../workspaces/files.js';

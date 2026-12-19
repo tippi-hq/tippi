@@ -11,17 +11,22 @@ import { CliAgentError } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
 import { GRANT_SERVER_NAME, type ToolGrants } from '../cli-agents/tool-grants.js';
+import { type Sandbox, SandboxError } from '../sandbox/sandbox.js';
+import { snapshotBefore } from '../snapshots/before.js';
+import type { Snapshots } from '../snapshots/snapshots.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
 import { EscalationError, recordedStep, type StageContext } from '../tasks/stage-context.js';
 import { runTool, toolContextOf } from '../tools/run-tool.js';
+import { SHELL_GROUP } from '../tools/shell.js';
 import type { EngineTool } from '../tools/tool.js';
-import { sessionPath, workspaceDir } from '../workspaces/paths.js';
+import { sessionPath } from '../workspaces/paths.js';
 
 export interface CliReplyOptions {
   context: StageContext;
   grants: ToolGrants;
   codex: CodexInstall;
-  home: string;
+  sandbox: Sandbox;
+  snapshots: Snapshots;
   kind: CliAgentKind;
   modelId: string;
   instructions: string;
@@ -56,9 +61,11 @@ export const CLI_RESUMED = 'cli:resumed';
 export const Reply = z.object({ text: z.string(), session: CliSession.optional() });
 
 /**
- * Write a chat reply with a subscription (MOD-2): the user's own CLI agent thinks, and may use
- * only this task's tools, lent over MCP. The whole reply is one journaled step: after a crash
- * the turn runs again, while tools with external effects are still done at most once.
+ * Write a chat reply with a subscription (MOD-2): the user's own CLI agent thinks, inside the
+ * workspace's sandbox, with this task's tools lent over MCP. An agent allowed to run commands
+ * also gets the CLI's own tools, after a snapshot so what the CLI changes can be undone. The whole reply is one journaled
+ * step: after a crash the turn runs again, while tools with external effects are still done at
+ * most once.
  */
 export async function cliReply(options: CliReplyOptions): Promise<string> {
   const { context } = options;
@@ -67,13 +74,18 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
   const reply = await context.step(CLI_REPLY, Reply, async () => {
     const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
     const resume = await sessionToResume(options);
-    if (!task.workspaceId) throw new Error('Task without a workspace');
+    const { workspaceId } = task;
+    if (!workspaceId) throw new Error('Task without a workspace');
     // Tasks outside a chat, such as a teammate's request, work at the workspace root.
     const cwd = join(
-      workspaceDir(options.home, task.workspaceId),
+      options.sandbox.root(workspaceId),
       task.sessionId ? sessionPath(task.sessionId) : '',
     );
     await mkdir(cwd, { recursive: true });
+    // Only an agent allowed to run commands gets the CLI's own tools; the engine's tools it
+    // lends snapshot before they change anything.
+    const ownTools = options.tools.some((tool) => tool.group === SHELL_GROUP);
+    if (ownTools) await snapshotBefore(options.snapshots, workspaceId, `${options.kind} reply`);
     const grant = options.grants.grant({
       tools: options.tools,
       // Tool calls come back over HTTP: bound to this step, an approved action runs as part of
@@ -96,6 +108,8 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         kind: options.kind,
         modelId: options.modelId,
         cwd,
+        sandbox: options.sandbox.forCli(workspaceId),
+        ownTools,
         prompt: transcript(options.instructions, options.messages),
         resume: carryOn && {
           sessionId: carryOn.session.id,
@@ -133,6 +147,10 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         session: { kind, modelId, id: result.sessionId, instructionsDigest },
       };
     } catch (error) {
+      // No sandbox to run in: the agent's next model may not need one.
+      if (error instanceof SandboxError) {
+        throw new ModelFailure(new EscalationError(error.message, { failure: true }));
+      }
       if (error instanceof CliAgentError) {
         throw new ModelFailure(
           new EscalationError(

@@ -13,6 +13,7 @@ import {
   type CodexRelease,
   type DownloadProgress,
 } from '../src/cli-agents/codex-install.js';
+import { unsandboxed } from './sandbox-harness.js';
 
 const run = promisify(execFile);
 
@@ -157,6 +158,8 @@ describe('Codex CLI install', () => {
       modelId: 'default',
       cwd: tmpdir(),
       prompt: [{ type: 'text', text: 'Fix the build' }],
+      sandbox: unsandboxed,
+      ownTools: true,
       mcpServers: [],
       codex: new CodexInstall(dir, release, offline),
       signal: new AbortController().signal,

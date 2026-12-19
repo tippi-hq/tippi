@@ -12,7 +12,8 @@ const FORMAT = 'v1';
  * key held in the OS keychain, bound to its tenant and ID so ciphertexts can't be swapped.
  */
 export class Vault {
-  #key: Buffer | undefined;
+  /** Read once, and shared by callers that ask meanwhile: each read may be a keychain prompt. */
+  #key: Promise<Buffer> | undefined;
 
   constructor(
     private readonly db: Db,
@@ -57,17 +58,24 @@ export class Vault {
   }
 
   async #masterKey(): Promise<Buffer> {
-    if (this.#key) return this.#key;
-    const stored = await this.keychain.get(this.keychainAccount);
-    if (stored) {
-      this.#key = Buffer.from(stored, 'base64url');
-    } else {
-      const fresh = randomBytes(32);
-      await this.keychain.set(this.keychainAccount, fresh.toString('base64url'));
-      this.#key = fresh;
-    }
-    if (this.#key.length !== 32) throw new Error('Master key in the keychain is malformed');
+    this.#key ??= this.#loadKey().catch((error: unknown) => {
+      this.#key = undefined;
+      throw error;
+    });
     return this.#key;
+  }
+
+  async #loadKey(): Promise<Buffer> {
+    const stored = await this.keychain.get(this.keychainAccount);
+    let key: Buffer;
+    if (stored) {
+      key = Buffer.from(stored, 'base64url');
+    } else {
+      key = randomBytes(32);
+      await this.keychain.set(this.keychainAccount, key.toString('base64url'));
+    }
+    if (key.length !== 32) throw new Error('Master key in the keychain is malformed');
+    return key;
   }
 
   async #seal(context: string, plaintext: string): Promise<string> {

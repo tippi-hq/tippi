@@ -1,34 +1,54 @@
+import { execFile } from 'node:child_process';
+import { lstatSync, realpathSync } from 'node:fs';
+import { access, constants } from 'node:fs/promises';
+import { userInfo } from 'node:os';
+import { dirname, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { SubscriptionSourceKind } from '@tippi/protocol';
-import type { CliAgentKind } from '../cli-agents/cli-agents.js';
-import type { Clock } from '../clock.js';
+import { type CliAgentKind, which } from '../cli-agents/cli-agents.js';
 import type { EngineConfig } from '../config.js';
 import type { Db } from '../db/database.js';
 import type { EngineEvents } from '../events.js';
-import type { WorkspaceFiles } from '../workspaces/files.js';
-import { DockerProvider } from './docker-provider.js';
-import { HostApiProvider } from './host-api-provider.js';
-import { SandboxManager } from './manager.js';
+import { bubblewrapCommand } from './bubblewrap.js';
+import { gitConfigFiles } from './git-config.js';
+import { CERTIFICATE_ENV, NETWORK_ENV, userPath } from './process-env.js';
+import { type BackendCheck, Sandbox } from './sandbox.js';
+import { SANDBOX_EXEC, seatbeltCommand } from './seatbelt.js';
+import { sshConfigFiles } from './ssh-config.js';
 
-const IDLE_MS = 10 * 60 * 1000;
+const run = promisify(execFile);
 
-/** The Mac shell's sandbox host when the app started us; otherwise Docker, if it's running. */
-export function createSandbox(
-  config: EngineConfig,
-  db: Db,
-  events: EngineEvents,
-  clock: Clock,
-  files: WorkspaceFiles,
-): SandboxManager {
-  const { url, token, image } = config.sandbox;
-  return new SandboxManager({
-    provider: async () => {
-      if (url && token) return new HostApiProvider(url, token);
-      return (await DockerProvider.available()) ? new DockerProvider() : undefined;
+/** The workspace sandboxes on this machine. */
+export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents): Sandbox {
+  const network = Object.fromEntries(
+    NETWORK_ENV.flatMap((name) => {
+      const value = process.env[name];
+      return value ? [[name, value]] : [];
+    }),
+  );
+  const certificates = CERTIFICATE_ENV.flatMap((name) => network[name] ?? []);
+  let included: Promise<string[]> | undefined;
+  let sshIncluded: Promise<string[]> | undefined;
+  return new Sandbox({
+    folders: {
+      home: config.userHome,
+      user: userInfo().username,
+      tippiHome: config.home,
+      workspaces: config.workspaces,
+      // The engine's code, and the Codex it downloads with the helpers Codex runs (rg).
+      // Certificate files the proxy settings name, too.
+      engineFiles: [...engineFiles(), join(config.home, 'tools'), ...certificates],
+      // Read once: the user's git and ssh configs rarely change while the app runs.
+      userFiles: () => (included ??= gitConfigFiles(config.userHome)),
+      sshFiles: () => (sshIncluded ??= sshConfigFiles(config.userHome)),
     },
-    config: { image, cpus: 4, memoryMiB: 4096, idleMs: IDLE_MS },
     events,
-    clock,
-    root: (workspaceId) => files.root(workspaceId),
+    backend: detectBackend,
+    path: () => userPath(),
+    sshAgentSocket: process.env.SSH_AUTH_SOCK,
+    lang: process.env.LANG,
+    network,
     tenantOf: async (workspaceId) =>
       (
         await db.kysely
@@ -38,6 +58,80 @@ export function createSandbox(
           .executeTakeFirst()
       )?.tenant_id,
   });
+}
+
+/** Seatbelt on a Mac; bubblewrap on Linux, if it is installed and allowed to run. */
+export async function detectBackend(): Promise<BackendCheck> {
+  if (process.platform === 'darwin') {
+    try {
+      await access(SANDBOX_EXEC, constants.X_OK);
+    } catch {
+      return { problem: 'macOS sandbox-exec is missing, so commands can’t run sandboxed.' };
+    }
+    return { backend: { name: 'seatbelt', command: seatbeltCommand } };
+  }
+  if (process.platform === 'linux') {
+    const bwrap = await which('bwrap');
+    if (!bwrap) {
+      return { problem: 'Install bubblewrap (bwrap) so commands can run sandboxed.' };
+    }
+    try {
+      // The parts of every command line that need user namespaces.
+      const probe = ['--unshare-pid', '--unshare-ipc', '--ro-bind', '/', '/', '--dev', '/dev'];
+      await run(bwrap, [...probe, '--proc', '/proc', 'true'], { timeout: 10_000 });
+    } catch (error) {
+      return {
+        problem: `bubblewrap can’t create a sandbox here (are unprivileged user namespaces allowed?): ${String(error)}`,
+      };
+    }
+    return {
+      backend: {
+        name: 'bubblewrap',
+        command: (policy, argv) => bubblewrapCommand(bwrap, policy, argv, kindOf, userRuntime()),
+      },
+    };
+  }
+  return { problem: 'Commands can run sandboxed only on macOS and Linux.' };
+}
+
+/** The user's runtime folder on Linux, if there is one. */
+function userRuntime(): string | undefined {
+  const uid = process.getuid?.();
+  return uid === undefined ? undefined : `/run/user/${uid}`;
+}
+
+function kindOf(path: string): 'dir' | 'file' | 'link' | 'other' | undefined {
+  try {
+    const info = lstatSync(path);
+    if (info.isSymbolicLink()) return 'link';
+    return info.isDirectory() ? 'dir' : info.isFile() ? 'file' : 'other';
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Code a CLI adapter runs from inside the sandbox: the Node runtime, the engine's own files and
+ * the packages it loads (`node_modules`, which pnpm keeps at the repository's root).
+ */
+function engineFiles(): string[] {
+  const files = [
+    dirname(realpathSync(process.execPath)),
+    fileURLToPath(new URL('../', import.meta.url)),
+  ];
+  for (const specifier of ['@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp']) {
+    try {
+      const file = realpathSync(fileURLToPath(import.meta.resolve(specifier)));
+      const at = file.indexOf(`${sep}node_modules${sep}`);
+      if (at >= 0) files.push(file.slice(0, at + `${sep}node_modules`.length));
+    } catch (error) {
+      // Bundled into the engine, so nothing to read on disk.
+      if (!(error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND')) {
+        throw error;
+      }
+    }
+  }
+  return [...new Set(files)];
 }
 
 /** Subscriptions the user has added, oldest first: the coding agents available to them. */

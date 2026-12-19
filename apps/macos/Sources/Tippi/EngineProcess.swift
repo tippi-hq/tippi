@@ -1,4 +1,3 @@
-import TippiSandbox
 import Foundation
 import Observation
 import OSLog
@@ -26,9 +25,6 @@ final class EngineProcess {
         else { return nil }
         return (origin, token)
     }
-    /// Where the engine reaches the sandbox host. Nil if it could not start: the engine then runs
-    /// without sandboxes.
-    var sandbox: SandboxEndpoint?
     /// Each line the engine writes after its ready line: a notification, or the menu bar's chats.
     var onLine: ((Data) -> Void)?
     /// An engine's output ended, after its last line: what it reported no longer holds.
@@ -115,12 +111,10 @@ final class EngineProcess {
         environment["TIPPI_VERSION"] = build.version
         environment["TIPPI_BUILD"] = String(build.build)
         environment["TIPPI_SHELL_BUILD"] = String(shellBuild)
+        // The engine asks this app for its master key, which only this app can read.
+        environment["TIPPI_KEYCHAIN"] = "app"
         if let feed = info["TippiUpdatesURL"] as? String, !feed.isEmpty {
             environment["TIPPI_UPDATES_URL"] = feed
-        }
-        if let sandbox {
-            environment["TIPPI_SANDBOX_URL"] = sandbox.url
-            environment["TIPPI_SANDBOX_TOKEN"] = sandbox.token
         }
         process.environment = environment
 
@@ -176,6 +170,12 @@ final class EngineProcess {
             var first = true
             for await line in lines {
                 guard let self else { return }
+                // Master-key requests can come before the ready line: opening may need the key.
+                if let request = try? JSONDecoder().decode(KeychainRequest.self, from: line),
+                    request.event == "keychain" {
+                    self.answer(request)
+                    continue
+                }
                 if first {
                     first = false
                     // A ready line from an engine that has since exited points nowhere.
@@ -192,6 +192,28 @@ final class EngineProcess {
             // newer engine has reported since.
             guard let self, self.process == nil || self.process === process else { return }
             self.onExit?()
+        }
+    }
+
+    /// Reads or stores the engine's master key, off the main thread: the keychain may ask the
+    /// user first (an ad hoc build trusts only the build that made the item).
+    private func answer(_ request: KeychainRequest) {
+        Task.detached { [weak self] in
+            let value: String?
+            let failure: String?
+            do {
+                value = try request.perform()
+                failure = nil
+            } catch {
+                value = nil
+                failure = error.localizedDescription
+            }
+            await self?.send([
+                "event": "keychain",
+                "id": request.id,
+                "value": value ?? NSNull(),
+                "error": failure ?? NSNull(),
+            ])
         }
     }
 

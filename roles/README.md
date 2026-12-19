@@ -30,5 +30,5 @@ accepts:                    # requests other agents may make (capability directo
 The job description, in plain English.
 ```
 
-Built-in tool groups: `memory`, `web`, `files`, `shell`, `browser`, `coding`.
+Built-in tool groups: `memory`, `web`, `files`, `shell`, `coding`.
 Anything with an external effect, such as sending an email, waits for the user's approval in the chat.

@@ -26,7 +26,7 @@
 
 1. **Agent engine:** one codebase. Runs locally (SQLite) or multi-tenant in the cloud (Postgres). Serves the web UI.
 2. **Cloud platform:** accounts, API gateway, sandbox fleet, storage, switchover. Self-hostable.
-3. **Sandbox runtime:** base images plus a guest agent in every sandbox.
+3. **Sandbox:** every command and coding agent runs in an OS sandbox bound to its workspace folder.
 4. **Web UI:** one Nuxt/Vue codebase. Its static build is served by the engine and bundled into iOS. No Nuxt server at runtime.
 5. **macOS app** and **iOS app:** thin Swift shells.
 6. **Relay service (our servers):** one small service for:
@@ -57,10 +57,10 @@
   - Timestamps are stored as epoch milliseconds.
   - One contract test suite runs against both backends.
 - **CLI agents:** Claude Code, Codex and Antigravity run as ACP workers for coding and specialised tasks.
-  - **How they run** (decided 2026-12-15). Each CLI runs on the host as the user's own install, with the user's own sign-in, so no credentials ever enter a sandbox (WS-9). The engine drives it over ACP: our small adapter for Claude Code (`claude -p` with its built-in tools turned off), the bundled `codex-acp`, and `agy acp`.
+  - **How they run** (decided 2026-12-19, TP-272, replacing 2026-12-15). Each CLI is the user's own install with the user's own sign-in. The engine drives it over ACP: our small adapter for Claude Code (`claude -p`), the bundled `codex-acp`, and `agy acp`. Every run, for coding or for a chat reply, runs in the workspace's sandbox (see Sandboxes) under that CLI's own profile, with the workspace as its working folder. The CLI's own tools are on; its own sandbox and permission prompts are off (`--permission-mode bypassPermissions` with its sandbox setting off, Codex's full-access mode, `--dangerously-skip-permissions`), because tippi's sandbox bounds the whole run.
   - **The Codex CLI isn't in the app** (decided 2026-12-17, TP-253). It's 350 MB. The engine uses the user's own `codex` if it is at least the version `codex-acp` is built for. Otherwise it downloads that version's darwin-arm64 npm tarball once into `<home>/tools/codex` and checks it against the sha512 in `pnpm-lock.yaml`, with a test keeping the two in step. The download starts when the user adds Codex, shows its progress in Settings › Models, and shows as a step when a task has to wait for it. When offline, it fails with a clear error and a Retry button.
-  - **Tools.** The CLI gets the task's engine tools, lent for one prompt over an MCP endpoint (`/mcp`) with a one-off grant token. For coding, those are the sandbox shell and the workspace file tools, so commands and edits happen in the workspace sandbox (WS-7). Tool permission requests for the CLI's own tools are refused.
-  - **Limit.** Codex and Antigravity can still run some of their own read-only commands on the host under their own sandboxing. Claude Code can't, because its built-in tools are off.
+  - **Tools.** A chat reply through a CLI gets the task's engine tools, lent for one prompt over an MCP endpoint (`/mcp`) with a one-off grant token. Its own tools are on only if the agent may run commands (the `shell` group); otherwise its own tools are off or refused, as before. A coding job (`coding_agent`) uses only the CLI's own tools. With its own tools on, permission requests are allowed: the sandbox is the boundary.
+  - **Its sign-in.** Each CLI's run can reach its own sign-in and state folder (`~/.claude`, `~/.codex`, `~/.gemini`) and no other CLI's. Claude Code and Antigravity keep their sign-in in the login Keychain, which every command can read (see Sandboxes).
   - **Subscriptions as models (MOD-2).** An agent whose model is a subscription writes its chat replies through that CLI in the same way.
   - **A chat's shared context** (decided 2026-12-17, TP-260). Each message is its own task (CHAT-1), but the agent keeps what its tools returned in earlier messages. A CLI agent resumes its own session, the one the chat's last reply used, and is sent only what the chat said since. Its tool history stays its own, and tippi chats can show in the user's CLI session lists. It gets a new session with the whole conversation as a transcript if the CLI lost the session, the model changed, another reply in the chat is still being written, a reply that carried on in the session stopped, failed or crashed before it finished, or the message is a retry. A resume is journaled before the CLI gets it, so the next reply knows. The agent loop rebuilds each earlier reply from its task's journal, with every tool call and result in full, and the conversation's messages stay capped as before.
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
@@ -83,40 +83,27 @@
 
 ## Sandboxes
 
-- One sandbox per workspace, shared by all its agents and sessions.
-- Each session works in its own folder. `shared/` and `artifacts/` sit at workspace level.
-- A sandbox starts when first needed (shell, browser, CLI agent or subprocess plugin) and pauses when idle.
-- **Pluggable providers, chosen per host by a host agent:**
+Decided 2026-12-19 (TP-272), replacing the Linux VM sandbox (Apple Containerization, the Docker provider and the guest agent, now removed).
 
-  | Provider | Where |
-  | --- | --- |
-  | Apple Containerization | Mac (through the Swift framework in the Mac shell, so users install no CLI) |
-  | Firecracker | KVM hosts |
-  | gVisor | Any Linux VPS |
-  | Docker | Development only |
-
-  Every provider uses the same root filesystem and guest agent. Self-hosters can bring any VPS.
-- **Our cloud:** Firecracker on dedicated hosting. Naveen owns the provider choice.
-- **Mac sandbox:** the Mac shell hosts the Containerization framework and exposes a small local API to the engine. This is OS integration, so it is allowed in Swift; sandbox policy stays in the engine.
-  - **Sandbox host API** (decided 2026-12-15). The shell serves it on `127.0.0.1` at a random port, with a random bearer token, and passes both to the engine as `TIPPI_SANDBOX_URL` and `TIPPI_SANDBOX_TOKEN`. The sandbox ID is the workspace ID. The workspace folder is mounted at the fixed path `/workspace`.
-
-    | Call | Does |
-    | --- | --- |
-    | `GET /v1/health` | `{ready, detail?}`: whether the kernel and init image are in place |
-    | `PUT /v1/sandboxes/{id}` `{image, workspacePath, cpus, memoryMiB}` | Starts or resumes the sandbox. Idempotent. Returns `{state}` |
-    | `GET /v1/sandboxes/{id}` | `{state}`: `running`, `paused` or `stopped`; 404 if unknown |
-    | `POST /v1/sandboxes/{id}/pause` | Pauses it. Its root filesystem persists |
-    | `DELETE /v1/sandboxes/{id}` | Stops it and deletes its root filesystem |
-    | `POST /v1/sandboxes/{id}/exec` `{argv, cwd, env}` | Runs a process. The response streams NDJSON lines `{stdout}` / `{stderr}` (base64), then `{exitCode}`. Closing the connection kills the process |
-
-    The engine's Docker provider implements the same calls for development and Linux.
-  - **Boot files** (decided 2026-12-15). On first use the shell downloads the Linux kernel from the checksum-pinned Kata Containers 3.17.0 arm64 release (the kernel Containerization's own tests boot) and the `vminit` init image matching the linked Containerization version from `ghcr.io/apple/containerization`, into `$TIPPI_HOME/sandbox` (default `~/Library/Application Support/tippi/sandbox`). Pause is a real VM pause, so a paused sandbox keeps its memory; after an app restart it is `stopped`, with its root filesystem intact.
-- **Base image:** built from a Dockerfile in this repo and published to GHCR, versioned and kept forever.
-- **Environment:** a spec plus lockfiles plus install folders in the workspace. No per-user images, only 1–3 versioned base images.
-- **Package cache:** content-addressed and shared across users in the cloud.
-- Long-running scripts are registered as services. Schedules live in the engine.
-- Risky operations share the sandbox for now.
-- No secrets inside sandboxes. Tools call out through the engine.
+- **Workspace folders** live at `~/tippi/<workspace id>`, where the user can find them, for development and release builds alike. Each session works in its own folder; `shared/` and `artifacts/` sit at workspace level. At start, the engine moves folders from the old `$TIPPI_HOME/workspaces` and deletes the old VM files in `$TIPPI_HOME/sandbox`.
+- **An OS sandbox per process, not per workspace.** The engine wraps each process it starts: Seatbelt (`sandbox-exec` with a generated profile) on a Mac, bubblewrap on Linux. Everything that process starts inherits the sandbox. There is nothing to boot, pause or resume, so commands start at once and use the tools the user already has (Node, Python, git, Homebrew). The engine's own file tools stay in the engine, with real-path checks, so a symlink can't lead them out of the workspace.
+- **What a sandboxed process can do:**
+  - Read and write its workspace folder, plus a private temp and cache folder per workspace (`$TIPPI_HOME/scratch/<id>`), where package managers keep their caches.
+  - Not read the home folder, other workspaces or tippi's data. It can read the system, and the toolchains and git and `gh` configs in the home folder.
+  - Use the user's own logins, so their command-line tools work from tippi (decided 2026-12-19, TP-272): `gh`, `gcloud`, `az`, `aws`, `kubectl`, `npm`, `cargo` and git over HTTPS. The login Keychain and the tools' login files (`~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `.netrc`, `.npmrc` and others) are readable and never writable, since some of them name a program the user's own tools later run (`credential_process`, a kubeconfig's exec plugin). Only the tokens, caches and logs that `gcloud` and `az` write back as they refresh are writable. Their settings stay read-only, including `az`'s `clouds.config`, where a rewritten endpoint would send the user's next login elsewhere. Every agent's commands get these logins, so content that tricks an agent can use them too. tippi's own secrets are never among them (see the master key below).
+  - Not read private keys (`~/.ssh`, `~/.gnupg`): the SSH agent signs instead. Inside `~/.ssh` it can read ssh's `known_hosts`, its `config` and the files that config includes (OrbStack and Colima add one; a file holding a private key is never made readable). That lets git over SSH check a server, and ssh stops at an include it can't read.
+  - Not write any repository's `.git/hooks` (new repositories get none), the `.git/config` of repositories already in the workspace, or the workspace's `.tippi/`, nor move the folders that hold them. So a command can't plant something that later runs outside the sandbox when the user runs git.
+  - Reach the network, localhost included, but no Unix sockets: those reach local daemons (Docker, the session bus) that act outside the sandbox. The one exception is `SSH_AUTH_SOCK`, so `git push` works with the user's SSH agent without the keys.
+  - Not script other apps, open apps or hand work to launchd: those Mach services are closed.
+  - Get a minimal environment, never the engine's own (which holds its token).
+- **Two profiles.** tippi's shell runs with none of the coding CLIs' sign-in folders. A CLI's run adds that CLI's own folders (see Engine, CLI agents). It can write only its state there, never its settings, hooks, plugins or MCP config, since the user's own runs of that CLI aren't sandboxed.
+- **tippi's master key is the Mac app's.** Secrets (API keys, connector tokens and values) are sealed in the database under one master key. The Mac app keeps that key in a login Keychain item it creates, which trusts only the app, and the engine asks the app for it over stdout and stdin. Commands can reach the Keychain for the user's logins, but another program asking for tippi's item, `security` included, needs the user's password and Allow. An older engine kept the key through `security`, whose items trust `security`. It moves to the app's item the first time it is used, and the old item is deleted. A different key found there is kept, with a warning in the log, since an engine without the app made it and its secrets need it: development against the same data folder, or an older engine run after a failed update. Those secrets don't open in the app's engine. An engine started without the app (development) still uses `security`. An ad hoc build is trusted only for the item it made, so after a rebuild macOS asks once.
+- **No sandbox, no command.** If the sandbox can't be applied (no `sandbox-exec`, no `bwrap`), commands and CLI runs fail with a clear error and Settings › Workspace says why. Nothing runs unsandboxed.
+- **No installs tool.** Agents install project packages locally (`npm install`, `uv venv`). System-wide installs are refused by the sandbox. There are no registered services: a background process runs until the engine stops, the workspace is restored from a snapshot, or the agent calls `stop_background_processes`. A later command can't see or signal it, since each command gets its own sandbox.
+- **Undo (snapshots, WS-11).** Before each command, file write and CLI run the engine snapshots the workspace into a hidden git store per workspace (`$TIPPI_HOME/snapshots/<id>`, its own `GIT_DIR`, so the user's repositories and history are never touched). Nested repositories are included; ignored files and `node_modules` are not. Files over 100 MB are skipped and named. Each workspace keeps up to 1 GB, oldest first, for 14 days; a daily job at local midnight (run at next start or wake if missed) prunes them and removes empty stores. The agent lists and restores snapshots with its `files` tools (`list_snapshots`, `restore_snapshot`); a restore stops the workspace's background processes and is itself snapshotted. Without git, there are no snapshots and the rest works. On a Mac, `/usr/bin/git` counts only when the developer tools are installed.
+- **Limits.** Tools that apply their own Seatbelt sandbox fail inside this one (`swift build` needs `--disable-sandbox`; Codex runs its own commands only in full access). Codex's and Antigravity's session history is writable, so a session made in tippi can show up in the user's own CLI. A repository made or moved in by a command, or more than four folders deep, keeps a writable `.git/config` (and its submodules' configs): git rewrites it while cloning, so it can't be read-only. Commands refuse to run while `.tippi`, a repository's `.git/hooks` or its `.git/config` is a symlink. Also, a `.git` file can point to a git folder elsewhere, so the user should treat repositories an agent created as they would a downloaded one. `gh`'s config is readable, and holds its token only when the token isn't in the Keychain. `docker` can't reach its daemon: Docker's socket would start containers outside the sandbox. On Linux the keyring stays out of reach (its session bus acts outside the sandbox), so logins kept there don't work. Linux (bubblewrap) has no pattern rules: only repositories already in the workspace keep read-only hooks and config, a CLI's folder is writable except a list of its settings (on macOS only its state is), and those are protected only once they exist, Claude Code's project memory is writable, folders can be moved, background processes end with their command, and abstract Unix sockets still reach local services (Docker's and D-Bus's sockets on disk are hidden).
+- **API.** The sandbox status and pause endpoints, and the sandbox state and browser frame events, left `v1` without a new version: only the engine's own web UI used them, and it ships with the engine.
+- **Cloud sandboxes** are decided with the cloud platform. Naveen owns the provider choice.
 
 ## Cloud
 
@@ -129,7 +116,7 @@
   - The engine sets tenant context, never the model.
   - Queries are tenant-scoped, with Postgres row-level security as a backstop.
   - Credentials are encrypted with per-tenant keys.
-  - Untrusted code (shell, browser, CLI agents, third-party subprocess plugins) runs only in sandboxes. Locally, two things the user sets up themselves run on the host as the user: CLI agents (see Engine) and MCP servers added by command (see Connectors).
+  - Untrusted code (shell, CLI agents, third-party subprocess plugins) runs only in sandboxes. Locally, MCP servers the user adds by command run on the host as the user (see Connectors).
   - Sandboxes never hold database credentials.
 - **Hosted vs self-hosted:** same code. Only these are ours:
   - billing
@@ -147,7 +134,6 @@
 - **macOS:** requires **macOS 26 or later on Apple silicon** (decided 2026-12-14; older versions may come later). Thin Swift shell with WKWebView. Native parts:
   - menu bar (APP-1, decided 2026-12-17). The engine picks, orders and describes the chats it lists, and writes them as a `chats` JSON line on the same stdout channel as notifications whenever the list changes. The shell only draws them. Its Stop calls `POST /v1/sessions/:id/stop` with the per-launch token. Read state lives in the engine (`sessions.seen_at`), not in the page.
   - background engine service
-  - Apple Containerization
   - computer use
   - notifications (APP-1a, decided 2026-12-16; un-deferred). The engine maps its events to notices and applies the user's settings. It writes each notice as a JSON line on stdout after its ready line, for the shell that started it, so no new endpoint exists. The shell posts and withdraws them with UserNotifications. IDs come from existing rows (`approval:<id>`, `task:<id>`), so no notifications table exists. Time-sensitive needs a Developer ID provisioning profile, which release builds embed when one is provided. Ad hoc local builds post ordinary notifications.
   - waking for scheduled jobs (decided 2026-12-17). The engine writes a `power` line with the next wake time and whether a run is going. The shell holds a power assertion while a run is going. Waking a sleeping Mac at a set time needs root, so a small launch daemon (`TippiWake`, registered with `SMAppService.daemon`) schedules the wake. The user allows it from the first job card. It answers only the tippi app signed by its own team, over XPC. Ad hoc local builds have no team, so they skip the helper and run missed jobs when the Mac next wakes.
@@ -167,7 +153,7 @@
 
 - Users start locally, without a paid account. The relay registers each install anonymously.
 - Moving to the cloud is a one-time switchover. **Cloud → local is also supported**, and so is moving to a self-hosted server.
-- **What moves:** database rows, memory, workspace files, environment spec and lockfiles, the services list, and connector links.
+- **What moves:** database rows, memory, workspace files (with their lockfiles) and connector links.
 - The destination rebuilds environments from lockfiles. Only flagged files that can't be reproduced are copied.
 - **Flow:**
   1. Preflight check.
@@ -179,12 +165,10 @@
 
   The source copy stays read-only as a rollback.
 - **Rules from day one:**
-  - Base images are versioned and kept forever.
-  - Sandbox paths are fixed.
+  - Paths are relative to the workspace folder.
   - IDs are global (ULIDs).
   - Agents name models by source and model ID, never by credentials.
   - The journal format is versioned.
-  - Installs are tracked.
 
 ## Connectors
 
@@ -232,6 +216,5 @@
 ## Open
 
 - **Relay abuse limits:** free-tier rate limits on the Composio proxy, and who pays for heavy local users' Composio usage.
-- **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
 - **Switchover unit:** account, agent or workspace.
 - **Task records:** on hold. Conflicts with the principles doc.

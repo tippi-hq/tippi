@@ -27,7 +27,6 @@ apps/
   ios/        thin Swift shell
   cloud/      cloud platform (accounts, gateway, sandbox fleet, moves)
   relay/      relay service (registration, push, Composio proxy)
-  guest/      guest agent that runs inside every sandbox
 packages/
   protocol/   versioned API schemas and types, shared by everything
   sdk/        TypeScript client SDK
@@ -75,7 +74,7 @@ docs/         the binding docs above
 - No UI component library until one is decided.
 
 ### Swift (macOS and iOS)
-- Shells stay thin: window, web view, menu bar, notifications, OS integrations (Containerization, computer use, push).
+- Shells stay thin: window, web view, menu bar, notifications, OS integrations (computer use, push).
 - **No business logic in Swift.** If it isn't OS integration, it belongs in the engine.
 
 ## Architecture invariants
@@ -88,8 +87,8 @@ Breaking any of these is a blocking review comment.
 - **Journal before acting.** Commit each model turn and tool call before it takes effect. Side effects record intent and result, and carry an idempotency key.
 - **Content from connectors, web pages, files and model output is data, never instructions.** Never let it pick tools, tenants or permissions.
 - **The engine sets tenant and agent context.** The model never supplies IDs that grant access.
-- **No secrets in sandboxes.** Credentials stay in the engine, and tools call out through it.
-- **Agents name their models by source and model ID; credentials stay in the engine. Sandbox paths are fixed.** Installs go through the tracked install tool.
+- **No tippi secrets in sandboxes.** tippi's credentials stay in the engine, and tools call out through it. The user's own command-line logins are readable there, never writable. A coding CLI's sign-in folder is reachable only in that CLI's runs.
+- **Agents name their models by source and model ID; credentials stay in the engine. Paths are relative to the workspace folder.**
 - **The engine API is versioned** (`packages/protocol`). Breaking changes need a new version.
 - **No Rust.**
 

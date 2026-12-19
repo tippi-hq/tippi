@@ -4,6 +4,7 @@ export * from './chat.js';
 export * from './connectors.js';
 export * from './events.js';
 export * from './ids.js';
+export * from './keychain.js';
 export * from './memory.js';
 export * from './models.js';
 export * from './notifications.js';

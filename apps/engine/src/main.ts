@@ -11,6 +11,8 @@ import { loadConfig } from './config.js';
 import { Engine } from './engine.js';
 import { log } from './log.js';
 import { startPower } from './schedules/power.js';
+import { AppKeychain, movingFrom } from './secrets/app-keychain.js';
+import { macosKeychain } from './secrets/keychain.js';
 import { createServer } from './server/server.js';
 
 const PARENT_CHECK_MS = 2000;
@@ -43,7 +45,17 @@ async function freePort(host: string): Promise<number> {
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const engine = await Engine.open(config);
+  // Master-key requests go out at once, even before the ready line: opening the engine may
+  // need the key, and the app answers them whenever they come.
+  const appKeychain =
+    config.keychain === 'app'
+      ? new AppKeychain((line) => process.stdout.write(`${JSON.stringify(line)}\n`))
+      : undefined;
+  const fromShell = config.parentPid || appKeychain ? listenToShell(appKeychain) : undefined;
+  const engine = await Engine.open(config, {
+    keychain: appKeychain && movingFrom(macosKeychain(), appKeychain),
+  });
+  fromShell?.(engine);
   const port = config.port || (await freePort(config.host));
   const app = await createServer(engine, port);
   // Notifications and the menu bar's chats go to the Mac app, which started the engine and reads
@@ -60,7 +72,6 @@ async function main(): Promise<void> {
     engine.notifier.start(engine.tenantId, toShell);
     engine.recentChats.start(engine.tenantId, toShell);
     startPower(engine, engine.tenantId, toShell);
-    listenToShell(engine);
     await engine.updater.start(toShell);
   }
   await engine.start();
@@ -107,8 +118,13 @@ async function main(): Promise<void> {
   }
 }
 
-/** The Mac app writes JSON lines on stdin: Sparkle's progress and the menu bar's Install. */
-function listenToShell(engine: Engine): void {
+/**
+ * The Mac app writes JSON lines on stdin: keychain answers, which may come while the engine is
+ * still opening, then Sparkle's progress and the menu bar's Install. Returns where to send the
+ * rest once the engine is open.
+ */
+function listenToShell(keychain: AppKeychain | undefined): (engine: Engine) => void {
+  let engine: Engine | undefined;
   createInterface({ input: process.stdin }).on('line', (text) => {
     let line: ShellLine;
     try {
@@ -117,10 +133,21 @@ function listenToShell(engine: Engine): void {
       log.error('shell.bad_line', error);
       return;
     }
+    if (line.event === 'keychain') {
+      keychain?.answer(line);
+      return;
+    }
+    if (!engine) {
+      log.warn('shell.line_before_open', { event: line.event });
+      return;
+    }
     engine.updater
       .fromShell(line)
       .catch((error: unknown) => log.error('updates.shell_line_failed', error));
   });
+  return (opened) => {
+    engine = opened;
+  };
 }
 
 main().catch((error: unknown) => {

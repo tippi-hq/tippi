@@ -37,6 +37,7 @@ import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
@@ -208,7 +209,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       tools: toolCatalog([sendNote, ...ticketTools]),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
-      home: tmpdir(),
+      ...sandboxDeps(systemClock),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals,
       jobs: { get: async () => undefined },

@@ -4,7 +4,6 @@ import { Id } from './ids.js';
 import { ScheduledJob } from './schedules.js';
 import { Task } from './task.js';
 import { UpdateStatus } from './updates.js';
-import { SandboxState } from './workspace.js';
 
 /** Server → app events on the `/v1/events` WebSocket. Tokens stream here, never through the queue. */
 export const ServerEvent = z.discriminatedUnion('type', [
@@ -32,16 +31,6 @@ export const ServerEvent = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('approval'), approval: Approval }),
   z.object({ type: z.literal('scheduled-job'), job: ScheduledJob }),
-  z.object({ type: z.literal('sandbox.state'), workspaceId: Id, state: SandboxState }),
-  /** The sandbox browser's page after an action, for the live browser view (WS-4). */
-  z.object({
-    type: z.literal('browser.frame'),
-    workspaceId: Id,
-    url: z.string(),
-    title: z.string(),
-    /** Base64 JPEG. */
-    screenshot: z.string().optional(),
-  }),
   z.object({ type: z.literal('updates'), status: UpdateStatus }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;

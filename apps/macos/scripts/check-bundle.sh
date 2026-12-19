@@ -30,14 +30,19 @@ check "bundled Codex CLI"     -path '*/node_modules/@openai/codex*'
 check "test/example dirs"     -type d \( -name test -o -name tests -o -name __tests__ -o -name examples \) -path '*/node_modules/*'
 check "docs and READMEs"      -path '*/node_modules/*' \( -iname 'readme*' -o -iname 'changelog*' -o -type d -name docs \)
 
-# 3. Duplicate large files in the same folder (e.g. a symlinked dylib copied
+# 3. The engine says it is ES modules: without that, Node reads package.json files above it,
+#    which the sandbox refuses, and coding agents can't start.
+grep -q '"type": "module"' "$APP/Contents/Resources/engine/app/package.json" 2>/dev/null ||
+  bad "engine/app/package.json must declare \"type\": \"module\""
+
+# 4. Duplicate large files in the same folder (e.g. a symlinked dylib copied
 #    twice). Same size is enough: separately signed copies differ only in
 #    their code signature, so their hashes don't match.
 dups=$(find "$APP" -type f -size +5M -exec wc -c {} + | grep -v ' total$' |
   awk '{ path=$2; dir=path; sub(/\/[^\/]*$/, "", dir); key=dir" "$1; if (key in seen) print seen[key]" == "path; else seen[key]=path }')
 [ -z "$dups" ] || { bad "duplicate large files (copied symlinks?)"; echo "$dups" | sed 's/^/    /'; }
 
-# 4. Biggest items, for the log
+# 5. Biggest items, for the log
 echo "Largest files:"
 find "$APP" -type f -size +10M -exec du -m {} + 2>/dev/null | sort -rn | head -10 | sed 's/^/    /'
 

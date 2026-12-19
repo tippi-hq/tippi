@@ -1,0 +1,296 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { gitFinder } from '../src/snapshots/find-git.js';
+import { RETENTION_MS, Snapshots } from '../src/snapshots/snapshots.js';
+
+const git = (() => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' });
+    return 'git';
+  } catch {
+    return undefined;
+  }
+})();
+
+describe.skipIf(!git)('snapshots (WS-11)', () => {
+  let dir: string;
+  let root: string;
+  let now: number;
+  let snapshots: Snapshots;
+  const read = (path: string) => readFileSync(join(root, path), 'utf8');
+  const write = (path: string, content: string) => {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), content);
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'tippi-snapshots-'));
+    root = join(dir, 'workspace');
+    now = 1_000_000;
+    snapshots = new Snapshots({
+      store: join(dir, 'snapshots'),
+      root: () => root,
+      clock: { now: () => now },
+      git: async () => git,
+    });
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('puts changed and deleted files back, and removes files made since', async () => {
+    write('notes.md', 'first');
+    write('src/app.js', 'v1');
+    const taken = await snapshots.take('w1', 'run_command: edit');
+    if (!taken) throw new Error('no snapshot');
+    write('notes.md', 'second');
+    rmSync(join(root, 'src/app.js'));
+    write('new.txt', 'made later');
+
+    const result = await snapshots.restore('w1', taken.id);
+
+    expect(read('notes.md')).toBe('first');
+    expect(read('src/app.js')).toBe('v1');
+    expect(existsSync(join(root, 'new.txt'))).toBe(false);
+    expect(result).toMatchObject({ restored: 2, removed: 1 });
+  });
+
+  it('can undo a restore with the snapshot taken before it', async () => {
+    write('a.txt', 'one');
+    const first = await snapshots.take('w1', 'before');
+    write('a.txt', 'two');
+    const { before } = await snapshots.restore('w1', first?.id ?? '');
+    expect(read('a.txt')).toBe('one');
+
+    await snapshots.restore('w1', before ?? '');
+
+    expect(read('a.txt')).toBe('two');
+  });
+
+  it('restores only the paths asked for', async () => {
+    write('keep/a.txt', 'a1');
+    write('other.txt', 'o1');
+    const taken = await snapshots.take('w1', 'before');
+    write('keep/a.txt', 'a2');
+    write('other.txt', 'o2');
+
+    await snapshots.restore('w1', taken?.id ?? '', ['keep']);
+
+    expect(read('keep/a.txt')).toBe('a1');
+    expect(read('other.txt')).toBe('o2');
+  });
+
+  it('keeps the files of a repository cloned into the workspace, under its own ignores', async () => {
+    write('repo/src/main.ts', 'main v1');
+    write('repo/.gitignore', 'out.log\n');
+    write('repo/out.log', 'ignored');
+    execFileSync('git', ['init', '-q'], { cwd: join(root, 'repo') });
+    const taken = await snapshots.take('w1', 'before');
+    write('repo/src/main.ts', 'main v2');
+    write('repo/out.log', 'still ignored');
+
+    await snapshots.restore('w1', taken?.id ?? '');
+
+    expect(read('repo/src/main.ts')).toBe('main v1');
+    expect(read('repo/out.log')).toBe('still ignored');
+    expect(existsSync(join(root, 'repo/.git/HEAD'))).toBe(true);
+  });
+
+  it('leaves out installed packages and files over 100 MB, and says which', async () => {
+    write('node_modules/pkg/index.js', 'v1');
+    write('big.bin', '');
+    truncateSync(join(root, 'big.bin'), 100 * 1024 * 1024 + 1);
+    const taken = await snapshots.take('w1', 'before');
+    write('node_modules/pkg/index.js', 'v2');
+
+    await snapshots.restore('w1', taken?.id ?? '');
+
+    expect(taken?.skipped).toEqual(['big.bin']);
+    expect(read('node_modules/pkg/index.js')).toBe('v2');
+    expect(existsSync(join(root, 'big.bin'))).toBe(true);
+  });
+
+  it('finishes setting up a store cut short, and gets past a lock a crash left', async () => {
+    write('node_modules/pkg/index.js', 'v1');
+    write('a.txt', 'one');
+    const store = join(dir, 'snapshots', 'w1');
+    // Killed after `git init`: no excludes or attributes yet, and an index lock left behind.
+    execFileSync('git', ['init', '--bare', '--quiet', store]);
+    rmSync(join(store, 'info'), { recursive: true, force: true });
+    writeFileSync(join(store, 'snapshot-index.lock'), '');
+
+    const taken = await snapshots.take('w1', 'after the crash');
+    write('a.txt', 'two');
+    write('node_modules/pkg/index.js', 'v2');
+    await snapshots.restore('w1', taken?.id ?? '');
+
+    expect(read('a.txt')).toBe('one');
+    expect(read('node_modules/pkg/index.js')).toBe('v2');
+  });
+
+  it('over the cap, drops the oldest snapshots, never the newest or the one asked for', async () => {
+    const small = new Snapshots({
+      store: join(dir, 'capped'),
+      root: () => root,
+      clock: { now: () => now },
+      git: async () => git,
+      maxStoreBytes: 150_000,
+    });
+    const ids: string[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      write('data.bin', randomBytes(60_000).toString('hex'));
+      ids.push((await small.take('w1', `take ${index}`, ids[0]))?.id ?? '');
+    }
+    const left = (await small.list('w1')).map((snapshot) => snapshot.id);
+    expect(left).toContain(ids[0]);
+    expect(left).toContain(ids[3]);
+    expect(left.length).toBeLessThan(4);
+    // Their space is freed by the nightly cleanup, not before a command.
+    await small.prune('w1');
+    expect(await small.size('w1')).toBeLessThanOrEqual(150_000);
+  });
+
+  it('removes a file renamed since, and keeps one too big for the snapshot', async () => {
+    write('src/old.ts', 'code');
+    write('big.bin', '');
+    truncateSync(join(root, 'big.bin'), 100 * 1024 * 1024 + 1);
+    const taken = await snapshots.take('w1', 'before');
+    execFileSync('mv', [join(root, 'src/old.ts'), join(root, 'src/new.ts')]);
+
+    await snapshots.restore('w1', taken?.id ?? '');
+
+    expect(read('src/old.ts')).toBe('code');
+    expect(existsSync(join(root, 'src/new.ts'))).toBe(false);
+    expect(existsSync(join(root, 'big.bin'))).toBe(true);
+  });
+
+  it('never touches tippi’s own files, whatever the workspace’s .gitignore says', async () => {
+    write('a.txt', 'one');
+    const taken = await snapshots.take('w1', 'before');
+    write('.gitignore', '!/.tippi/\n!node_modules/\n');
+    write('.tippi/versions/v2', 'a later artifact version');
+    write('node_modules/pkg/index.js', 'installed');
+
+    await snapshots.restore('w1', taken?.id ?? '');
+
+    expect(read('.tippi/versions/v2')).toBe('a later artifact version');
+    expect(read('node_modules/pkg/index.js')).toBe('installed');
+  });
+
+  it('adds no snapshot when nothing changed', async () => {
+    write('a.txt', 'same');
+    const first = await snapshots.take('w1', 'one');
+    const second = await snapshots.take('w1', 'two');
+
+    expect(second?.id).toBe(first?.id);
+    expect(await snapshots.list('w1')).toHaveLength(1);
+  });
+
+  it('never writes outside the workspace through a symlink made after the snapshot', async () => {
+    write('dir/secret.txt', 'snapshot');
+    const taken = await snapshots.take('w1', 'before');
+    const outside = join(dir, 'outside');
+    mkdirSync(outside);
+    rmSync(join(root, 'dir'), { recursive: true });
+    symlinkSync(outside, join(root, 'dir'));
+
+    await snapshots.restore('w1', taken?.id ?? '').catch(() => undefined);
+
+    expect(existsSync(join(outside, 'secret.txt'))).toBe(false);
+  });
+
+  it('keeps a file the snapshot left out, even once it would no longer be', async () => {
+    write('.gitignore', '.env\n');
+    write('.env', 'SECRET=1');
+    now = Date.now() + 1;
+    const taken = await snapshots.take('w1', 'before');
+    write('.gitignore', '');
+    await snapshots.restore('w1', taken?.id ?? '');
+    expect(read('.env')).toBe('SECRET=1');
+  });
+
+  it('puts files back byte for byte, whatever the workspace’s .gitattributes says', async () => {
+    write('.gitattributes', '*.sh text eol=lf\n* ident\n');
+    write('build.sh', 'echo one\r\n# $Id$\r\n');
+    const taken = await snapshots.take('w1', 'before');
+    write('build.sh', 'changed');
+    await snapshots.restore('w1', taken?.id ?? '');
+    expect(read('build.sh')).toBe('echo one\r\n# $Id$\r\n');
+  });
+
+  it('counts storage across workspaces, past stray files in the store folder', async () => {
+    write('a.txt', 'one');
+    await snapshots.take('w1', 'before');
+    writeFileSync(join(dir, 'snapshots', '.DS_Store'), 'Finder was here');
+    expect(await snapshots.totalSize()).toBeGreaterThan(0);
+  });
+
+  it('deletes snapshots after 14 days and then the whole store', async () => {
+    write('a.txt', 'one');
+    await snapshots.take('w1', 'old');
+    now += RETENTION_MS - 1;
+    write('a.txt', 'two');
+    await snapshots.take('w1', 'newer');
+
+    now += 2;
+    await snapshots.pruneAll();
+    expect((await snapshots.list('w1')).map((each) => each.label)).toEqual(['newer']);
+
+    now += RETENTION_MS;
+    await snapshots.pruneAll();
+    expect(existsSync(join(dir, 'snapshots', 'w1'))).toBe(false);
+    expect(read('a.txt')).toBe('two');
+  });
+
+  it('still cleans up the snapshots of a workspace folder the user deleted', async () => {
+    write('a.txt', 'one');
+    await snapshots.take('w1', 'before');
+    rmSync(root, { recursive: true, force: true });
+    now += RETENTION_MS + 1;
+
+    await snapshots.prune('w1');
+
+    expect(existsSync(join(dir, 'snapshots', 'w1'))).toBe(false);
+  });
+
+  it('takes none without git', async () => {
+    const without = new Snapshots({
+      store: join(dir, 'snapshots'),
+      root: () => root,
+      clock: { now: () => now },
+      git: async () => undefined,
+    });
+    write('a.txt', 'x');
+
+    expect(await without.take('w1', 'x')).toBeUndefined();
+    expect(await without.list('w1')).toEqual([]);
+  });
+});
+
+describe('finding git for snapshots', () => {
+  it('looks again after a PATH without git, and keeps git once found', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'tippi-git-'));
+    const git = join(folder, 'git');
+    writeFileSync(git, '#!/bin/sh\n', { mode: 0o755 });
+    // The login shell was slow at first, so the PATH was a stand-in without the user's git.
+    const paths = ['/nowhere', folder, '/nowhere'];
+    let asked = 0;
+    const find = gitFinder(async () => paths[asked++] ?? '/nowhere');
+    expect(await find()).toBeUndefined();
+    expect(await find()).toBe(git);
+    expect(await find()).toBe(git);
+    expect(asked).toBe(2);
+    rmSync(folder, { recursive: true });
+  });
+});

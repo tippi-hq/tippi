@@ -15,9 +15,8 @@ import { choiceFrom, choiceValue } from '~/composables/useModelChoices';
 const TOOLS = [
   { id: 'memory', label: 'Memory', help: 'Saves and recalls what it learns.' },
   { id: 'web', label: 'Web', help: 'Reads web pages.' },
-  { id: 'files', label: 'Files', help: 'Reads and writes the chat’s files.' },
-  { id: 'shell', label: 'Shell', help: 'Runs commands in the sandbox.' },
-  { id: 'browser', label: 'Browser', help: 'Uses a real browser in the sandbox.' },
+  { id: 'files', label: 'Files', help: 'Reads and writes the chat’s files, and undoes changes.' },
+  { id: 'shell', label: 'Shell', help: 'Runs commands sandboxed to the workspace folder.' },
   { id: 'coding', label: 'Coding', help: 'Hands coding jobs to a coding agent.' },
 ];
 

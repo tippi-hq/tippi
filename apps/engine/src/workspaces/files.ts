@@ -1,6 +1,18 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { constants } from 'node:fs';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { type ArtifactVersion, type WorkspaceEntry, WorkspacePath } from '@tippi/protocol';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -24,26 +36,27 @@ export class WorkspaceFileMissingError extends Error {
 }
 
 const ARTIFACTS = 'artifacts/';
-/** Engine bookkeeping inside the workspace: environment spec, artifact versions, logs. */
+/** Engine bookkeeping inside the workspace: artifact versions. Read-only in the sandbox. */
 const INTERNAL = '.tippi';
 const VERSIONS = `${INTERNAL}/versions`;
 
 /**
- * Workspace files on the host (WS-2, WS-8). The sandbox sees the same folder at `/workspace`.
- * Writes under `artifacts/` keep every version, so outputs have a history.
+ * Workspace files (WS-2, WS-8), in the same folder sandboxed commands work in. Writes under
+ * `artifacts/` keep every version, so outputs have a history.
  */
 export class WorkspaceFiles {
   constructor(
     private readonly db: Db,
     private readonly clock: Clock,
-    private readonly home: string,
+    /** The folder workspace folders live in (`~/tippi`). */
+    private readonly workspaces: string,
   ) {}
 
   root(workspaceId: string): string {
-    return workspaceDir(this.home, workspaceId);
+    return workspaceDir(this.workspaces, workspaceId);
   }
 
-  /** Absolute host path for a workspace path. Throws for anything that escapes the workspace. */
+  /** Absolute path for a workspace path. Throws for anything that escapes the workspace. */
   resolve(workspaceId: string, path: string, options: { internal?: boolean } = {}): string {
     const parsed = WorkspacePath.safeParse(path);
     if (!parsed.success) throw new WorkspacePathError(path);
@@ -56,9 +69,53 @@ export class WorkspaceFiles {
     return full;
   }
 
+  /**
+   * `resolve`, and the file it really names is in the workspace too: its real path. Sandboxed
+   * commands can make symlinks, and the engine's own reads and writes must not follow one out of
+   * the workspace.
+   */
+  async #real(workspaceId: string, path: string, options: { internal?: boolean } = {}) {
+    const full = this.resolve(workspaceId, path, options);
+    const root = this.root(workspaceId);
+    await mkdir(root, { recursive: true });
+    const realRoot = await realpath(root);
+    for (let at = full; ; at = dirname(at)) {
+      let real: string;
+      try {
+        real = await realpath(at);
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+        // A symlink to nowhere: writing through it would create its target, wherever that is.
+        if (
+          await lstat(at).then(
+            () => true,
+            () => false,
+          )
+        )
+          throw new WorkspacePathError(path);
+        continue;
+      }
+      if (real !== realRoot && !real.startsWith(realRoot + sep)) {
+        throw new WorkspacePathError(path);
+      }
+      // The real path from here on, so nothing renamed into a symlink later is followed.
+      const result = join(real, relative(at, full));
+      const inside = relative(realRoot, result).split(sep);
+      if (!options.internal && inside[0] === INTERNAL) throw new WorkspacePathError(path);
+      return result;
+    }
+  }
+
+  /** A folder in the workspace, made if missing: where a command starts. */
+  async folder(workspaceId: string, path: string): Promise<string> {
+    const full = await this.#real(workspaceId, path);
+    await mkdir(full, { recursive: true });
+    return full;
+  }
+
   async list(workspaceId: string, path = ''): Promise<WorkspaceEntry[]> {
-    const dir = this.resolve(workspaceId, path);
-    await mkdir(this.root(workspaceId), { recursive: true });
+    const dir = await this.#real(workspaceId, path);
+    const root = await realpath(this.root(workspaceId));
     let names: string[];
     try {
       names = await readdir(dir);
@@ -72,7 +129,7 @@ export class WorkspaceFiles {
         .map(async (name) => {
           const info = await stat(join(dir, name));
           return {
-            path: relative(this.root(workspaceId), join(dir, name)).split(sep).join('/'),
+            path: relative(root, join(dir, name)).split(sep).join('/'),
             name,
             kind: info.isDirectory() ? ('dir' as const) : ('file' as const),
             size: info.isDirectory() ? 0 : info.size,
@@ -87,7 +144,7 @@ export class WorkspaceFiles {
 
   async read(workspaceId: string, path: string): Promise<Buffer> {
     try {
-      return await readFile(this.resolve(workspaceId, path));
+      return await readNoFollow(await this.#real(workspaceId, path));
     } catch (error) {
       if (isMissing(error)) throw new WorkspaceFileMissingError(path);
       throw error;
@@ -102,17 +159,21 @@ export class WorkspaceFiles {
     content: Buffer,
     taskId: string | null = null,
   ): Promise<{ path: string; size: number; version: number | null }> {
-    const full = this.resolve(workspaceId, path);
+    const full = await this.#real(workspaceId, path);
     await mkdir(dirname(full), { recursive: true });
-    await writeFile(full, content);
+    await replaceFile(full, content, path);
     if (!path.startsWith(ARTIFACTS)) return { path, size: content.length, version: null };
     const version = await this.#recordVersion(tenantId, workspaceId, path, content, taskId);
     return { path, size: content.length, version };
   }
 
+  /** Delete a file or folder. A symlink is removed itself, never what it points to. */
   async remove(workspaceId: string, path: string): Promise<void> {
     if (path === '') throw new WorkspacePathError(path);
-    await rm(this.resolve(workspaceId, path), { recursive: true, force: true });
+    this.resolve(workspaceId, path);
+    const parent = posix.dirname(path);
+    const folder = await this.#real(workspaceId, parent === '.' ? '' : parent);
+    await rm(join(folder, posix.basename(path)), { recursive: true, force: true });
   }
 
   async versions(tenantId: string, workspaceId: string, path: string): Promise<ArtifactVersion[]> {
@@ -148,7 +209,7 @@ export class WorkspaceFiles {
       .where('id', '=', versionId)
       .executeTakeFirst();
     if (!row) throw new WorkspaceFileMissingError(versionId);
-    return readFile(this.resolve(workspaceId, `${VERSIONS}/${row.id}`, { internal: true }));
+    return readNoFollow(await this.#real(workspaceId, `${VERSIONS}/${row.id}`, { internal: true }));
   }
 
   async #recordVersion(
@@ -160,9 +221,9 @@ export class WorkspaceFiles {
   ): Promise<number> {
     const sha256 = createHash('sha256').update(content).digest('hex');
     const id = newId();
-    const copy = this.resolve(workspaceId, `${VERSIONS}/${id}`, { internal: true });
+    const copy = await this.#real(workspaceId, `${VERSIONS}/${id}`, { internal: true });
     await mkdir(dirname(copy), { recursive: true });
-    await copyFile(this.resolve(workspaceId, path), copy);
+    await writeFile(copy, content, { flag: 'wx' });
     return transaction(this.db, async (tx) => {
       const latest = await tx.db
         .selectFrom('artifact_versions')
@@ -212,6 +273,43 @@ function versionFromRow(row: {
     taskId: row.task_id,
     createdAt: Number(row.created_at),
   };
+}
+
+/**
+ * Background processes keep running in the workspace, so a checked path's last part can turn
+ * into a symlink before the engine opens it: reads refuse one.
+ */
+async function readNoFollow(full: string): Promise<Buffer> {
+  const file = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Writes go to a new file in the checked folder, renamed into place: a rename replaces a symlink
+ * (or a hard link) instead of writing through it. The file keeps its permissions.
+ */
+async function replaceFile(full: string, content: Buffer, path: string): Promise<void> {
+  const folder = dirname(full);
+  // Not named after the file: a long name plus a suffix could pass the 255-byte limit.
+  const temp = join(folder, `.tippi-${newId()}.tmp`);
+  await writeFile(temp, content, { flag: 'wx' });
+  try {
+    const existing = await lstat(full).catch((error: unknown) => {
+      if (isMissing(error)) return undefined;
+      throw error;
+    });
+    if (existing?.isFile()) await chmod(temp, existing.mode & 0o7777);
+    // The folder may have been swapped for a symlink since it was checked.
+    if ((await realpath(folder)) !== folder) throw new WorkspacePathError(path);
+    await rename(temp, full);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 }
 
 function isMissing(error: unknown): boolean {

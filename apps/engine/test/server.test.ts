@@ -32,7 +32,7 @@ describe('engine API v1', () => {
       integrity: '',
     };
     const neverAnswers = (() => new Promise<Response>(() => undefined)) as typeof fetch;
-    engine = await Engine.open(loadConfig({ TIPPI_HOME: home }), {
+    engine = await Engine.open(loadConfig({ TIPPI_HOME: home, HOME: home }), {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
       codex: new CodexInstall(join(home, 'codex'), codexRelease, neverAnswers),
@@ -228,6 +228,31 @@ describe('engine API v1', () => {
     expect(again.json()).toMatchObject({ state: 'downloading' });
   });
 
+  it('shows where workspaces live, the sandbox and snapshot storage, and runs terminal commands sandboxed', async () => {
+    const settings = await inject('GET', '/v1/workspace-settings');
+    expect(settings.statusCode).toBe(200);
+    expect(settings.json()).toMatchObject({
+      folder: join(engine.config.userHome, 'tippi'),
+      snapshots: { bytes: 0 },
+    });
+    if (process.platform !== 'darwin') return;
+    expect(settings.json().sandbox).toEqual({ available: true, name: 'seatbelt', problem: null });
+
+    const hired = await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' });
+    const { workspaceId } = hired.json().agent;
+    const ran = await inject('POST', `/v1/workspaces/${workspaceId}/sandbox/run`, auth, {
+      command: `echo hi > made.txt && cat made.txt && ! ls "${engine.config.home}"`,
+    });
+    expect(ran.json()).toMatchObject({ exitCode: 0, output: expect.stringContaining('hi') });
+    // The user's own command can be undone too.
+    if (await engine.snapshots.available()) {
+      const [latest] = await engine.snapshots.list(workspaceId);
+      expect(latest?.label).toBe(
+        `terminal: echo hi > made.txt && cat made.txt && ! ls "${engine.config.home}"`,
+      );
+    }
+  });
+
   it('streams events over the socket only with the token', async () => {
     const url = `ws://${host}/v1/events`;
     const refused = new WebSocket(url);
@@ -257,10 +282,10 @@ describe('engine time zone', () => {
   it('reads times in the Mac’s zone, whatever TZ it was started with', async () => {
     const started = process.env.TZ;
     process.env.TZ = 'Pacific/Kiritimati';
-    const engine = await Engine.open(
-      loadConfig({ TIPPI_HOME: mkdtempSync(join(tmpdir(), 'tippi-zone-')) }),
-      { keychain: memoryKeychain(), embedder: fakeEmbedder().embedder },
-    );
+    const engine = await Engine.open(loadConfig(testHome('tippi-zone-')), {
+      keychain: memoryKeychain(),
+      embedder: fakeEmbedder().embedder,
+    });
     try {
       await engine.start();
       expect(process.env.TZ).toBe(systemTimeZone());
@@ -275,10 +300,10 @@ describe('engine time zone', () => {
 describe('engine shutdown', () => {
   it('closes while the UI is still connected to the event stream', async () => {
     const port = 4998;
-    const engine = await Engine.open(
-      loadConfig({ TIPPI_HOME: mkdtempSync(join(tmpdir(), 'tippi-shutdown-')) }),
-      { keychain: memoryKeychain(), embedder: fakeEmbedder().embedder },
-    );
+    const engine = await Engine.open(loadConfig(testHome('tippi-shutdown-')), {
+      keychain: memoryKeychain(),
+      embedder: fakeEmbedder().embedder,
+    });
     const app = await createServer(engine, port);
     await app.listen(port, '127.0.0.1');
     const socket = new WebSocket(`ws://127.0.0.1:${port}/v1/events`, {
@@ -295,3 +320,9 @@ describe('engine shutdown', () => {
     expect(closed).toBe('closed');
   });
 });
+
+/** Engine and workspace folders in a fresh temporary folder, never the user's own. */
+function testHome(prefix: string): { TIPPI_HOME: string; HOME: string } {
+  const home = mkdtempSync(join(tmpdir(), prefix));
+  return { TIPPI_HOME: home, HOME: home };
+}

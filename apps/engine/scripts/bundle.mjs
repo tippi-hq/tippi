@@ -94,6 +94,9 @@ for (const each of SHIPPED) {
   packages.add(dir);
 }
 await writeFile(join(out, 'THIRD_PARTY_LICENSES.txt'), await notices([...packages]));
+// Says the bundle is ES modules, so Node looks no further up: inside the sandbox, reading a
+// package.json above the engine's files is refused, and Node won't start the CLI adapter.
+await writeFile(join(out, 'package.json'), '{ "type": "module" }\n');
 
 /** The folder of package `name` as seen from `fromDir`, following Node's lookup. */
 function locate(name, fromDir) {

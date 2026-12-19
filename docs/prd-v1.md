@@ -77,7 +77,7 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | Install to first agent reply | < 5 min |
 | Connecting data to the first discovery report | < 60 min |
 | Engine ready after launch | < 1 s local, < 2 s cloud |
-| Sandbox ready for a first command (from paused) | < 2 s |
+| First command in the sandbox | < 1 s |
 | Crash recovery | Resumes from the last committed step, with zero duplicate external actions |
 | Local → cloud move, typical workspace (< 1 GB) | < 10 min in total, < 2 min of agent pause |
 | Mac idle footprint (shell + engine, no sandbox) | < 300 MB RAM (target to validate) |
@@ -90,13 +90,13 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | --- | --- |
 | **Agent** | A hired worker, defined by a job description, access, authority, a manager (the user) and a budget |
 | **Role** | A ready-made agent template (like a theme). 30+ at launch |
-| **Workspace** | A project space holding agents, sessions, files and one sandbox |
+| **Workspace** | A project space holding agents, sessions and files, in its own folder |
 | **Session** | One conversation or stream of work inside a workspace, with its own folder |
 | **Task** | Any unit of work. Runs Frame → Work → Check → Release |
 | **Playbook** | Plain-English recurring work (steps, triggers, checkpoints) that an agent follows |
 | **Standing goal** | Something an agent watches for continuously ("no invoice overdue more than 7 days") |
 | **Connector** | Access to an outside system (Gmail, GitHub…) |
-| **Sandbox** | The isolated machine where shell, browser and coding agents run |
+| **Sandbox** | The OS sandbox every command and coding agent runs in: it can change files only in its workspace folder |
 | **Approval** | A human decision a task waits on before releasing an external effect |
 | **Proactivity ladder** | Per action type: Notice → Suggest → Draft → Do then tell → Do quietly |
 | **Artifact** | A versioned output an agent produced |
@@ -136,12 +136,13 @@ Each journey lists its acceptance criteria.
 - Files can be attached to messages.
 
 ### J4. Heavy work in the sandbox
-1. Mid-chat, the agent needs a shell, a browser or a coding agent.
-2. The workspace sandbox starts or resumes without the user doing anything, and a workspace pane opens beside the chat: terminal, live browser, files.
+1. Mid-chat, the agent needs a shell or a coding agent.
+2. It runs at once, sandboxed to the workspace folder, without the user doing anything, and a workspace pane opens beside the chat: terminal and files.
 3. For coding, the agent hands the work to Claude Code, Codex or Antigravity, using the user's own login, and their progress streams into the chat.
+4. If the user doesn't like a change, they ask the agent to undo it.
 
 - The conversation never restarts during the transition.
-- Installed packages and registered services persist for the workspace and survive pause and resume.
+- Packages installed in the workspace folder stay there.
 
 ### J5. Recurring work *(deferred after v1)*
 1. The user says "Every Monday at 9, summarise last week's GitHub activity and email it to me."
@@ -194,7 +195,7 @@ Each journey lists its acceptance criteria.
 5. Agents resume in the cloud and re-check stale data. The local copy stays read-only as a rollback.
 
 - The same flow works cloud → local, and to a self-hosted server.
-- Nothing is lost: agents, memory, sessions, files, playbooks, schedules, installed packages (rebuilt from lockfiles) and connector links.
+- Nothing is lost: agents, memory, sessions, files, playbooks, schedules, and connector links.
 
 ### J11. Recover from failure
 1. The Mac crashes or the app is force-quit mid-task.
@@ -234,16 +235,17 @@ Each journey lists its acceptance criteria.
 - **CHAT-3** File attachments. Artifacts preview inline.
 
 ### Workspaces, sandboxes and files
-- **WS-1** A workspace holds agents, sessions, files and one sandbox. Several agents can share a workspace.
-- **WS-2** Each session has its own folder. `shared/` holds project files, and `artifacts/` holds versioned outputs.
-- **WS-3** The sandbox starts on demand and pauses when idle, without the user doing anything.
-- **WS-4** The workspace pane shows a terminal, a live browser view and a file browser.
-- **WS-5** Installed packages persist per workspace and are recorded so they can be rebuilt anywhere.
-- **WS-6** Long-running scripts can be registered as services, and they restart after resume or a move.
-- **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox using the user's own login. Their output streams to the chat.
+- **WS-1** A workspace holds agents, sessions and files. Several agents can share a workspace.
+- **WS-2** Each workspace has its own folder, `~/tippi/<workspace id>`. Each session has its own folder in it. `shared/` holds project files, and `artifacts/` holds versioned outputs.
+- **WS-3** Every command and coding agent runs sandboxed to its workspace folder: it can change files only there and can't read the rest of the Mac. Nothing to start or pause. Without a working sandbox, nothing runs.
+- **WS-4** The workspace pane shows a terminal and a file browser.
+- **WS-5** Packages are installed into the workspace folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
+- **WS-6** *(Removed 2026-12-19, TP-272: no registered services. A background process runs until the app quits.)*
+- **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.
 - **WS-8** Upload and download files. Each artifact has a version history.
-- **WS-9** No secrets inside the sandbox. Connector and model credentials stay outside.
+- **WS-9** tippi's own secrets (connector and model credentials) never enter the sandbox. The user's own command-line logins (Keychain, `gh`, `gcloud`, `az`, `aws` and the like) work in it, read-only. A coding agent's sign-in folder is reachable only in that agent's runs. *(Changed 2026-12-19, TP-272.)*
 - **WS-10 (Mac)** Desktop computer use: an agent can drive the user's own browser and apps, after an explicit permission prompt, with a visible "agent is in control" indicator and a stop control.
+- **WS-11** Undo: the workspace is snapshotted before each command, file write and coding agent run. The user asks the agent to put files back. Snapshots are kept for 14 days, up to 1 GB per workspace.
 
 ### Memory
 - **MEM-1** Agents remember facts about the user, the business and its people across sessions.
@@ -372,7 +374,7 @@ Each journey lists its acceptance criteria.
 | --- | --- | --- |
 | **M0: Foundations** | Engine skeleton, data layer (SQLite + Postgres), queue and scheduler, task journal, versioned API | Contract tests pass on both databases. A task survives a forced crash |
 | **M1: Local chat agent** | Mac shell, web UI, model setup (keys, local models, subscriptions), hire flow, chat, task view | J1–J3 pass on a clean Mac |
-| **M2: Sandbox and coding** | Workspaces, Apple Containerization sandbox, workspace pane, coding agents, environment spec, services | J4 passes. The coding agent completes a real repo task |
+| **M2: Sandbox and coding** | Workspaces, Seatbelt sandbox (bubblewrap on Linux), workspace pane, coding agents, undo | J4 passes. The coding agent completes a real repo task |
 | **M3: Connectors** | Relay (Composio proxy), connector permissions, MCP servers. Playbooks and schedules are deferred | J8 passes |
 | **M4: Teamwork** | Multi-agent, approvals in the chat. Proactivity, the trust ladder and budgets are deferred | J7 passes |
 | **M5: iPhone** | iOS shell, QR pairing, WebRTC, push via relay | J9 passes |

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Timestamp } from './ids.js';
+import { KeychainAnswerLine } from './keychain.js';
 
 /** A release's number: one more for each release, so "30 builds behind" means 30 releases. */
 export const Build = z.number().int().nonnegative();
@@ -122,7 +123,10 @@ export const UpdateLine = z.discriminatedUnion('event', [
 ]);
 export type UpdateLine = z.infer<typeof UpdateLine>;
 
-/** Lines the Mac app writes on the engine's stdin: Sparkle's progress, and the menu bar's Install. */
+/**
+ * Lines the Mac app writes on the engine's stdin: Sparkle's progress, the menu bar's Install, and
+ * answers about master keys in the app's keychain.
+ */
 export const ShellLine = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('app-update'),
@@ -135,5 +139,6 @@ export const ShellLine = z.discriminatedUnion('event', [
     ]),
   }),
   z.object({ event: z.literal('install-update') }),
+  KeychainAnswerLine,
 ]);
 export type ShellLine = z.infer<typeof ShellLine>;

@@ -1,4 +1,5 @@
-import { chmod, copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdirSync, symlinkSync } from 'node:fs';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
+import { ModelFailure } from '../src/agents/model-failure.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore, UNTITLED } from '../src/chat/chat-store.js';
@@ -23,9 +25,11 @@ import type { StageHandlers } from '../src/tasks/runner.js';
 import { createStageContext } from '../src/tasks/stage-context.js';
 import { StepGate } from '../src/tasks/step-gate.js';
 import { toolCatalog } from '../src/tools/catalog.js';
+import { defineTool } from '../src/tools/tool.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels, TEST_MODEL } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
@@ -119,7 +123,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       tools: toolCatalog([]),
       grants,
       codex,
-      home: tmpdir(),
+      ...sandboxDeps(systemClock),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
       jobs: { get: async () => undefined },
@@ -379,15 +383,14 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
       await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
       await chmod(join(bin, 'claude'), 0o755);
-      sessions = await mkdtemp(join(tmpdir(), 'tippi-claude-sessions-'));
+      sessions = join(bin, 'sessions');
+      await mkdir(sessions);
       originalPath = process.env.PATH;
       process.env.PATH = [bin, originalPath].join(delimiter);
-      process.env.FAKE_CLAUDE_DIR = sessions;
     });
 
     afterEach(() => {
       process.env.PATH = originalPath;
-      delete process.env.FAKE_CLAUDE_DIR;
     });
 
     /** Each prompt Claude Code got: its session, whether it resumed it, and the text. */
@@ -397,7 +400,12 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         .split('\n')
         .map((line) =>
           z
-            .object({ session: z.string(), resumed: z.boolean(), text: z.string() })
+            .object({
+              session: z.string(),
+              resumed: z.boolean(),
+              ownTools: z.boolean(),
+              text: z.string(),
+            })
             .parse(JSON.parse(line)),
         );
 
@@ -526,7 +534,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         context: await contextOf(),
         grants,
         codex,
-        home: tmpdir(),
+        ...sandboxDeps(systemClock),
         kind: 'claude-code',
         modelId: CLAUDE_CODE.modelId,
         instructions: 'Be brief.',
@@ -549,6 +557,90 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         onUsage: async () => {},
       });
       expect((await calls()).at(-1)?.resumed).toBe(false);
+    });
+
+    it('gets its own tools, after a snapshot, only for an agent that may run commands', async () => {
+      const { replies } = await converse('Fix the build');
+      expect((await calls()).at(-1)?.ownTools).toBe(false);
+      const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
+      if (!task?.workspaceId) throw new Error('no reply');
+      const { sandbox, snapshots } = sandboxDeps(systemClock);
+      const shell = defineTool({
+        name: 'run_command',
+        group: 'shell',
+        description: 'Runs a command',
+        input: z.object({}),
+        label: () => 'Running',
+        run: async () => ({}),
+      });
+      await cliReply({
+        context: createStageContext(
+          { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+          task,
+          'work',
+          2,
+          await readJournal(harness.db, TENANT, task.id),
+          new AbortController().signal,
+          { add: () => {} },
+        ),
+        grants,
+        codex,
+        sandbox,
+        snapshots,
+        kind: 'claude-code',
+        modelId: CLAUDE_CODE.modelId,
+        instructions: 'Be brief.',
+        messages: [{ role: 'user', content: 'Fix the build' }],
+        tools: [shell],
+        onDelta: () => {},
+        onActivity: () => {},
+        release: async () => {
+          throw new Error('No tools in this test');
+        },
+        onUsage: async () => {},
+      });
+      expect((await calls()).at(-1)?.ownTools).toBe(true);
+      expect((await snapshots.list(task.workspaceId)).map((each) => each.label)).toEqual([
+        'claude-code reply',
+      ]);
+    });
+
+    it('fails over to the next model, saying why, when its sandbox refuses to run', async () => {
+      const { replies } = await converse('Fix the build');
+      const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
+      if (!task?.workspaceId) throw new Error('no reply');
+      const { sandbox, snapshots } = sandboxDeps(systemClock);
+      const root = sandbox.root(task.workspaceId);
+      mkdirSync(root, { recursive: true });
+      symlinkSync(tmpdir(), join(root, '.tippi'));
+      const reply = cliReply({
+        context: createStageContext(
+          { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+          task,
+          'work',
+          3,
+          await readJournal(harness.db, TENANT, task.id),
+          new AbortController().signal,
+          { add: () => {} },
+        ),
+        grants,
+        codex,
+        sandbox,
+        snapshots,
+        kind: 'claude-code',
+        modelId: CLAUDE_CODE.modelId,
+        instructions: 'Be brief.',
+        messages: [{ role: 'user', content: 'Fix the build' }],
+        tools: [],
+        onDelta: () => {},
+        onActivity: () => {},
+        release: async () => {
+          throw new Error('No tools in this test');
+        },
+        onUsage: async () => {},
+      });
+      await expect(reply).rejects.toBeInstanceOf(ModelFailure);
+      await expect(reply).rejects.toThrow('.tippi is a symbolic link');
     });
   });
 });

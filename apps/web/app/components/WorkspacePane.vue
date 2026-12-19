@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { Attachment, SandboxState, ServerEvent, WorkspaceEntry } from '@tippi/protocol';
+import type { Attachment, ServerEvent, WorkspaceEntry } from '@tippi/protocol';
 
-/** The chat's side panel: its artifacts, and the sandbox's terminal, browser and files (WS-4). */
+/** The chat's side panel: its artifacts, the workspace's terminal and its files (WS-4). */
 const props = defineProps<{ workspaceId: string; artifacts: Attachment[] }>();
 const emit = defineEmits<{ close: [] }>();
 const tab = defineModel<string>('tab', { required: true });
@@ -11,7 +11,6 @@ const toast = useToast();
 const TABS = [
   { label: 'Artifacts', value: 'artifacts' },
   { label: 'Terminal', value: 'terminal' },
-  { label: 'Browser', value: 'browser' },
   { label: 'Files', value: 'files' },
 ];
 
@@ -19,13 +18,9 @@ const TABS = [
 type Line = { stream: 'command' | 'stdout' | 'stderr' | 'exit'; text: string };
 const lines = ref<Line[]>([]);
 const MAX_LINES = 2000;
-const state = ref<SandboxState>();
 const command = ref('');
 const running = ref(false);
 const terminal = ref<HTMLElement>();
-
-// Browser: the last page the sandbox browser reached.
-const frame = ref<{ url: string; title: string; screenshot?: string }>();
 
 // Files.
 const path = ref('');
@@ -52,8 +47,6 @@ function open(entry: WorkspaceEntry) {
 
 function onEvent(event: ServerEvent) {
   if (!('workspaceId' in event) || event.workspaceId !== props.workspaceId) return;
-  if (event.type === 'sandbox.state') state.value = event.state;
-  if (event.type === 'browser.frame') frame.value = event;
   if (event.type !== 'sandbox.output') return;
   lines.value.push({ stream: event.stream, text: event.data });
   if (lines.value.length > MAX_LINES) lines.value.splice(0, lines.value.length - MAX_LINES);
@@ -77,9 +70,6 @@ async function run() {
 useEngineEvents(onEvent);
 watch(path, loadFiles);
 watch(tab, (value) => value === 'files' && loadFiles());
-onMounted(async () => {
-  state.value = (await tippi.workspaces.sandbox(props.workspaceId)).state;
-});
 </script>
 
 <template>
@@ -114,42 +104,27 @@ onMounted(async () => {
     <ArtifactsView v-if="tab === 'artifacts'" :workspace-id="workspaceId" :artifacts="artifacts" />
 
     <div v-else class="flex min-h-0 flex-1 flex-col gap-2 p-3">
-      <p v-if="state && tab !== 'browser'" class="text-[12px] text-(--text-3)">Sandbox {{ state }}</p>
-
       <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">
         <pre
           ref="terminal"
           class="min-h-0 flex-1 overflow-auto rounded-lg border border-(--border) bg-(--code-bg) px-3 py-2 font-mono text-[12px] leading-5 text-(--code) select-text"
           role="log"
           aria-live="polite"
-          aria-label="Sandbox terminal output"
+          aria-label="Terminal output"
         ><template v-for="(line, index) in lines" :key="index"><span v-if="line.stream === 'command'" class="text-(--strong)">$ {{ line.text }}
 </span><span v-else-if="line.stream === 'exit'" class="text-(--text-3)">[exit {{ line.text }}]
-</span><span v-else :class="line.stream === 'stderr' ? 'text-(--warn)' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-(--text-3)">Commands the agent runs in the sandbox appear here.</span></pre>
+</span><span v-else :class="line.stream === 'stderr' ? 'text-(--warn)' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-(--text-3)">Commands the agent runs in this workspace appear here.</span></pre>
         <form class="flex gap-2" @submit.prevent="run">
           <UInput
             v-model="command"
             class="flex-1"
             :ui="{ base: 'font-mono text-[12px]' }"
-            placeholder="Run a command in the sandbox"
+            placeholder="Run a command in this workspace"
             aria-label="Command"
             :disabled="running"
           />
           <UButton type="submit" label="Run" color="neutral" variant="soft" :loading="running" />
         </form>
-      </div>
-
-      <div v-else-if="tab === 'browser'" class="flex min-h-0 flex-1 flex-col gap-2">
-        <template v-if="frame">
-          <p class="truncate text-[12px] text-(--text-2) select-text" :title="frame.url">{{ frame.title || frame.url }}</p>
-          <img
-            v-if="frame.screenshot"
-            :src="`data:image/jpeg;base64,${frame.screenshot}`"
-            :alt="`The sandbox browser showing ${frame.title || frame.url}`"
-            class="w-full rounded-lg border border-(--border)"
-          />
-        </template>
-        <p v-else class="text-[12.5px] text-(--text-3)">When the agent browses, the page it sees appears here.</p>
       </div>
 
       <div v-else class="flex min-h-0 flex-1 flex-col gap-2">

@@ -1,0 +1,60 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { CliSandbox } from '../src/cli-agents/acp-run.js';
+import type { Clock } from '../src/clock.js';
+import { EngineEvents } from '../src/events.js';
+import { userPath } from '../src/sandbox/process-env.js';
+import { Sandbox } from '../src/sandbox/sandbox.js';
+import { findGit } from '../src/snapshots/find-git.js';
+import { Snapshots } from '../src/snapshots/snapshots.js';
+import { workspaceDir } from '../src/workspaces/paths.js';
+
+/** Found once: reading the user's PATH starts a login shell. */
+let gitPath: Promise<string | undefined> | undefined;
+
+/** Starts CLIs as they are: for tests of how the engine talks to them, not of the sandbox. */
+export const unsandboxed: CliSandbox = async (_cli, argv, env) => {
+  const [command = '', ...args] = argv;
+  return { command, args, env: { ...process.env, ...env } as Record<string, string> };
+};
+
+/**
+ * Sandbox and snapshots in a fresh temporary folder. Commands run unwrapped: for tests that
+ * aren't about the sandbox, so they run anywhere.
+ */
+export function testSandbox(clock: Clock, options: { events?: EngineEvents; dir?: string } = {}) {
+  const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'tippi-sandbox-'));
+  const workspaces = join(dir, 'workspaces');
+  const sandbox = new Sandbox({
+    folders: {
+      home: join(dir, 'home'),
+      user: 'tester',
+      tippiHome: join(dir, 'tippi-home'),
+      workspaces,
+      engineFiles: [],
+      userFiles: async () => [],
+      sshFiles: async () => [],
+    },
+    events: options.events ?? new EngineEvents(),
+    backend: async () => ({ backend: { name: 'none', command: (_policy, argv) => [...argv] } }),
+    path: async () => ({ path: process.env.PATH ?? '', complete: true }),
+    sshAgentSocket: undefined,
+    lang: undefined,
+    network: {},
+    tenantOf: async () => undefined,
+  });
+  const snapshots = new Snapshots({
+    store: join(dir, 'snapshots'),
+    root: (workspaceId) => workspaceDir(workspaces, workspaceId),
+    clock,
+    git: () => (gitPath ??= userPath().then(({ path }) => findGit(path))),
+  });
+  return { dir, workspaces, sandbox, snapshots };
+}
+
+/** What chat and agent runs need of the sandbox, for tests that don't use it. */
+export function sandboxDeps(clock: Clock): { sandbox: Sandbox; snapshots: Snapshots } {
+  const { sandbox, snapshots } = testSandbox(clock);
+  return { sandbox, snapshots };
+}

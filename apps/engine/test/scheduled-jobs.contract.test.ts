@@ -33,6 +33,7 @@ import { toolCatalog } from '../src/tools/catalog.js';
 import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
@@ -163,7 +164,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       tools: toolCatalog(scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks })),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
-      home: tmpdir(),
+      ...sandboxDeps(clock),
       files: new WorkspaceFiles(db, clock, tmpdir()),
       approvals: new Approvals(db, clock, events, tasks),
       jobs,

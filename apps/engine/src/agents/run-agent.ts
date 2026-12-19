@@ -15,6 +15,8 @@ import type { Db } from '../db/database.js';
 import { newId } from '../ids.js';
 import { estimateCost } from '../models/catalog.js';
 import { MissingSourceError, type ModelStore, type ModelTarget } from '../models/model-store.js';
+import type { Sandbox } from '../sandbox/sandbox.js';
+import type { Snapshots } from '../snapshots/snapshots.js';
 import { releaseGate } from '../tasks/release-gate.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
@@ -33,8 +35,8 @@ export interface RunAgentDeps {
   grants: ToolGrants;
   codex: CodexInstall;
   approvals: Approvals;
-  /** Engine home: workspace folders live under it. */
-  home: string;
+  sandbox: Sandbox;
+  snapshots: Snapshots;
 }
 
 export interface RunAgentOptions {
@@ -114,7 +116,8 @@ export async function runAgent(
           context,
           grants: deps.grants,
           codex: deps.codex,
-          home: deps.home,
+          sandbox: deps.sandbox,
+          snapshots: deps.snapshots,
           kind: SubscriptionSourceKind.parse(target.kind),
           modelId: target.modelId,
           instructions,

@@ -1,9 +1,10 @@
 /**
- * An ACP agent that runs the user's own Claude Code (MOD-2), started by the engine over stdio.
- * Each prompt runs `claude -p` with Claude Code's built-in tools turned off: the only tools it
- * gets are the engine's, lent over MCP, so every action goes through the engine's checks.
- * It never reads or touches the user's Claude credentials; `claude` uses its own sign-in.
- * Sessions are Claude Code's own, so a chat can resume where its last reply left off.
+ * An ACP agent that runs the user's own Claude Code (MOD-2), started by the engine over stdio
+ * inside the workspace's sandbox. Each prompt runs `claude -p`. With its own tools on, it has no
+ * permission prompts or sandbox of its own: tippi's sandbox bounds what it can reach (WS-7).
+ * Otherwise it has only the engine's tools, lent over MCP. It never reads or touches the user's Claude
+ * credentials; `claude` uses its own sign-in. Sessions are Claude Code's own, so a chat can
+ * resume where its last reply left off.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -22,6 +23,8 @@ import { z } from 'zod';
 
 const claudePath = z.string().min(1).parse(process.env.TIPPI_CLAUDE_PATH);
 const model = process.env.TIPPI_CLAUDE_MODEL ?? '';
+/** Whether Claude Code may use its own tools, or only the engine's lent over MCP. */
+const ownTools = process.env.TIPPI_CLAUDE_OWN_TOOLS === '1';
 
 interface Session {
   cwd: string;
@@ -95,14 +98,20 @@ function claudeArgs(sessionId: string, session: Session): string[] {
     'stream-json',
     '--verbose',
     '--include-partial-messages',
-    '--tools',
-    '',
+    ...(ownTools
+      ? [
+          '--permission-mode',
+          'bypassPermissions',
+          '--settings',
+          JSON.stringify({ sandbox: { enabled: false } }),
+        ]
+      : ['--tools', '']),
     '--strict-mcp-config',
     '--mcp-config',
     mcpConfig(session.mcpServers),
   ];
   const allowed = session.mcpServers.map((server) => `mcp__${server.name}`);
-  if (allowed.length > 0) args.push('--allowedTools', ...allowed);
+  if (!ownTools && allowed.length > 0) args.push('--allowedTools', ...allowed);
   if (model) args.push('--model', model);
   return args;
 }

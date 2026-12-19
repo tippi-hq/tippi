@@ -23,6 +23,7 @@ import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { COMPOSIO_KEY, COMPOSIO_URL, fakeComposio, fakeMcpServer } from './fake-connectors.js';
 import { createHarness, type Harness } from './harness.js';
+import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
@@ -128,7 +129,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       tools,
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
-      home: tmpdir(),
+      ...sandboxDeps(systemClock),
       files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
       jobs: { get: async () => undefined },
       approvals,

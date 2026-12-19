@@ -13,14 +13,14 @@ import type { Db } from '../db/database.js';
 import { newId } from '../ids.js';
 import { estimateCost } from '../models/catalog.js';
 import { MissingSourceError, type ModelStore, type ModelTarget } from '../models/model-store.js';
-import { workspaceDir } from '../workspaces/paths.js';
+import type { Sandbox } from '../sandbox/sandbox.js';
 import { atLocal, checkRule, LOCAL_DATE_TIME, nextRuns, ScheduleError } from './rule.js';
 
 export interface InterpretDeps {
   db: Db;
   clock: Clock;
   models: Pick<ModelStore, 'resolve' | 'target'>;
-  home: string;
+  sandbox: Sandbox;
   codex: CodexInstall;
 }
 
@@ -133,12 +133,15 @@ async function ask(
   let usage: { inputTokens: number; outputTokens: number };
   if (subscription.success) {
     const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
-    const cwd = workspaceDir(deps.home, agent.workspaceId);
+    const cwd = deps.sandbox.root(agent.workspaceId);
     await mkdir(cwd, { recursive: true });
     const result = await runAcpPrompt({
       kind: subscription.data,
       modelId: target.modelId,
       cwd,
+      sandbox: deps.sandbox.forCli(agent.workspaceId),
+      // Reading a date needs no tools.
+      ownTools: false,
       prompt: [{ type: 'text', text: prompt }],
       mcpServers: [],
       codex: deps.codex,

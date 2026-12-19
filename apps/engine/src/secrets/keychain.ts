@@ -7,12 +7,21 @@ export interface Keychain {
   set(account: string, value: string): Promise<void>;
 }
 
+/** A keychain the engine can also delete from: where an older engine kept its key. */
+export interface RemovableKeychain extends Keychain {
+  delete(account: string): Promise<void>;
+}
+
 const SERVICE = 'tippi';
 const SECURITY = '/usr/bin/security';
 const ITEM_NOT_FOUND = 44;
 
-/** macOS login keychain, through the system's own `security` tool (nothing to install). */
-export function macosKeychain(): Keychain {
+/**
+ * macOS login keychain, through the system's own `security` tool (nothing to install). Its items
+ * trust `security`, so any program that runs it reads them without asking: the Mac app keeps the
+ * key instead (`AppKeychain`), and this serves an engine started without it, in development.
+ */
+export function macosKeychain(): RemovableKeychain {
   return {
     async get(account) {
       try {
@@ -28,6 +37,20 @@ export function macosKeychain(): Keychain {
       } catch (error) {
         if ((error as { code?: unknown }).code === ITEM_NOT_FOUND) return undefined;
         throw new Error('Could not read from the macOS keychain', { cause: error });
+      }
+    },
+    async delete(account) {
+      try {
+        await promisify(execFile)(SECURITY, [
+          'delete-generic-password',
+          '-s',
+          SERVICE,
+          '-a',
+          account,
+        ]);
+      } catch (error) {
+        if ((error as { code?: unknown }).code === ITEM_NOT_FOUND) return;
+        throw new Error('Could not delete from the macOS keychain', { cause: error });
       }
     },
     // The value goes over stdin, not argv, so it never shows in the process list.
@@ -54,12 +77,15 @@ export function macosKeychain(): Keychain {
 }
 
 /** In-memory keychain for tests. */
-export function memoryKeychain(): Keychain {
+export function memoryKeychain(): RemovableKeychain {
   const items = new Map<string, string>();
   return {
     get: async (account) => items.get(account),
     set: async (account, value) => {
       items.set(account, value);
+    },
+    delete: async (account) => {
+      items.delete(account);
     },
   };
 }

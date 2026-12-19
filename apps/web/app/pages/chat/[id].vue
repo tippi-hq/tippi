@@ -84,11 +84,11 @@ const upsert = (message: Message) => upsertIn(messages.value, message);
 
 function onEvent(event: ServerEvent) {
   if (
-    (event.type === 'sandbox.output' || event.type === 'browser.frame') &&
+    event.type === 'sandbox.output' &&
     event.workspaceId === session.value?.workspaceId &&
     !paneOpen.value
   ) {
-    openPane(event.type === 'sandbox.output' ? 'terminal' : 'browser');
+    openPane('terminal');
   }
   // A reply's stopped or failed status comes from its task, so re-read when one ends.
   if (event.type === 'task' && event.task.sessionId === sessionId.value && FINAL_TASK_STATES.includes(event.task.state)) {
@@ -219,7 +219,7 @@ onUnmounted(() => {
               variant="ghost"
               square
               :aria-pressed="paneOpen"
-              aria-label="Toggle the side panel: artifacts, terminal, browser and files"
+              aria-label="Toggle the side panel: artifacts, terminal and files"
               :ui="{ leadingIcon: 'size-4' }"
               @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
             />

@@ -62,7 +62,7 @@ export class ScheduledJobsController {
         db: this.engine.db,
         clock: this.engine.clock,
         models: this.engine.models,
-        home: this.engine.config.home,
+        sandbox: this.engine.sandbox,
         codex: this.engine.codex,
       },
       this.engine.tenantId,

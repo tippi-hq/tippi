@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, extname, join } from 'node:path';
+import { basename, delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { McpServer } from '@agentclientprotocol/sdk';
@@ -15,6 +15,8 @@ export interface CliLaunch {
   env: Record<string, string>;
   /** The MCP servers to hand over in the ACP session; a CLI may take them in `env` instead. */
   mcpServers: McpServer[];
+  /** Where the CLI is installed, readable in its sandboxed runs. */
+  readable: string[];
 }
 
 /**
@@ -68,14 +70,17 @@ export async function which(binary: string): Promise<string | undefined> {
 }
 
 /**
- * How to start each CLI as an ACP agent speaking over stdio, lending it `mcpServers`.
- * `codexPath` finds or downloads the Codex CLI, which the app doesn't ship.
+ * How to start each CLI as an ACP agent speaking over stdio, lending it `mcpServers`. The engine
+ * runs it in the workspace's sandbox, which bounds everything it does (WS-7). With `ownTools`
+ * its own tools are on, without its own sandbox or permission prompts; without, its own tools
+ * ask, and are refused. `codexPath` finds or downloads the Codex CLI, which the app doesn't ship.
  */
 export async function launchSpec(
   kind: CliAgentKind,
   modelId: string,
   mcpServers: McpServer[],
   codexPath: () => Promise<string>,
+  ownTools: boolean,
 ): Promise<CliLaunch> {
   const model = modelId === 'default' ? '' : modelId;
   switch (kind) {
@@ -93,8 +98,10 @@ export async function launchSpec(
           TIPPI_CLAUDE_PATH: claude,
           TIPPI_CLAUDE_MODEL: model,
           MCP_TOOL_TIMEOUT: String(TOOL_WAIT_SECONDS * 1000),
+          TIPPI_CLAUDE_OWN_TOOLS: ownTools ? '1' : '',
         },
         mcpServers,
+        readable: [await installFolder(claude)],
       };
     }
     case 'codex': {
@@ -102,22 +109,48 @@ export async function launchSpec(
       const entry = fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp'));
       // Servers handed over in the session get Codex's 60 s tool timeout, which the adapter won't
       // let us change; declared in its config, they can wait for an approval.
+      const codex = await codexPath();
       return {
         command: process.execPath,
         args: [entry],
         env: {
-          CODEX_PATH: await codexPath(),
+          CODEX_PATH: codex,
           CODEX_CONFIG: JSON.stringify({ mcp_servers: codexServers(mcpServers) }),
+          // Full access asks nothing. Read-only asks before anything that changes something,
+          // and is refused; its default mode would run commands without asking.
+          INITIAL_AGENT_MODE: ownTools ? 'agent-full-access' : 'read-only',
         },
         mcpServers: [],
+        readable: [await installFolder(codex)],
       };
     }
     case 'antigravity': {
       const agy = await which('agy');
       if (!agy) throw new CliMissingError(kind);
-      return { command: agy, args: ['acp', '--disable-telemetry'], env: {}, mcpServers };
+      return {
+        command: agy,
+        args: [
+          'acp',
+          '--disable-telemetry',
+          ...(ownTools ? ['--dangerously-skip-permissions'] : []),
+        ],
+        env: {},
+        mcpServers,
+        readable: [await installFolder(agy)],
+      };
     }
   }
+}
+
+/**
+ * The folder a CLI's real binary is in, past the symlinks installers put on PATH. One that
+ * isn't there fails when it starts, with the CLI's own error.
+ */
+async function installFolder(binary: string): Promise<string> {
+  const real = await realpath(binary).catch(() => binary);
+  // An npm install runs `bin/codex.js`, which loads its binary from the package's `vendor`.
+  const folder = dirname(real);
+  return basename(folder) === 'bin' && real.endsWith('.js') ? dirname(folder) : folder;
 }
 
 /** Codex's config entry for each server we lend: all of ours are HTTP. */

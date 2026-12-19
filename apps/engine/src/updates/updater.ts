@@ -224,7 +224,7 @@ export class Updater {
   }
 
   /** A line from the Mac app on stdin. */
-  async fromShell(line: ShellLine): Promise<void> {
+  async fromShell(line: Exclude<ShellLine, { event: 'keychain' }>): Promise<void> {
     if (line.event === 'install-update') return this.install();
     const update = this.#pendingApp;
     if (!update) return;

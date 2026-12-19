@@ -24,6 +24,7 @@ import { toolCatalog } from '../../src/tools/catalog.js';
 import { defineTool } from '../../src/tools/tool.js';
 import { WorkspaceFiles } from '../../src/workspaces/files.js';
 import { createHarness } from '../harness.js';
+import { sandboxDeps } from '../sandbox-harness.js';
 import { defaultModels, mockModels } from '../test-models.js';
 
 const [dir = ''] = process.argv.slice(2);
@@ -112,7 +113,7 @@ const deps = {
   tools: toolCatalog([sendNote]),
   grants: new ToolGrants(() => 'http://127.0.0.1:1'),
   codex: new CodexInstall(join(dir, 'codex')),
-  home: dir,
+  ...sandboxDeps(systemClock),
   files: new WorkspaceFiles(db, systemClock, dir),
   jobs: { get: async () => undefined },
   approvals,

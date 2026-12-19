@@ -7,7 +7,7 @@ category: growth
 summary: Audits and keyword plans
 access:
   connectors: [googlesheets]
-  tools: [memory, web, browser]
+  tools: [memory, web]
 greeting: >-
   Hi! I'm your SEO analyst. Give me your site's address and I'll start with a quick audit of
   what's holding your pages back, ranked by how much each fix is worth.

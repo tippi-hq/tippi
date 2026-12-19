@@ -1,25 +1,36 @@
 #!/usr/bin/env node
 // Stands in for the `claude` CLI: reads a stream-json prompt, then prints stream-json lines like `claude -p`.
-// With FAKE_CLAUDE_DIR set, it keeps sessions there and logs each call to calls.jsonl.
+// With a `sessions` folder beside it, it keeps sessions there and logs each call to calls.jsonl.
+// (A folder, not an environment variable: sandboxed runs don't get the engine's environment.)
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const { content } = JSON.parse(readFileSync(0, 'utf8')).message;
 const text = content.filter((block) => block.type === 'text').map((block) => block.text);
 const images = content.filter((block) => block.type === 'image' && block.source.data);
 const args = process.argv.slice(2);
 const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
-if (!args.includes('--tools') || args[args.indexOf('--tools') + 1] !== '') {
-  print({ type: 'result', is_error: true, result: 'built-in tools were not turned off' });
+// Either its own tools are off, or tippi's sandbox bounds the run and its own prompts and
+// sandbox are off.
+const settings = args.includes('--settings')
+  ? JSON.parse(args[args.indexOf('--settings') + 1])
+  : {};
+const toolsOff = args.includes('--tools') && args[args.indexOf('--tools') + 1] === '';
+const bounded =
+  args[args.indexOf('--permission-mode') + 1] === 'bypassPermissions' &&
+  settings.sandbox?.enabled === false;
+if (toolsOff === bounded) {
+  print({ type: 'result', is_error: true, result: 'own tools neither off nor bounded' });
   process.exit(1);
 }
-const dir = process.env.FAKE_CLAUDE_DIR;
+const sessions = join(dirname(process.argv[1] ?? ''), 'sessions');
+const dir = existsSync(sessions) ? sessions : undefined;
 if (dir) {
   const resumed = args.includes('--resume');
   const session = args[args.indexOf(resumed ? '--resume' : '--session-id') + 1];
   appendFileSync(
     join(dir, 'calls.jsonl'),
-    `${JSON.stringify({ session, resumed, text: text.join('') })}\n`,
+    `${JSON.stringify({ session, resumed, ownTools: bounded, text: text.join('') })}\n`,
   );
   if (resumed && !existsSync(join(dir, session))) {
     print({

@@ -29,4 +29,29 @@ describe('vault', () => {
     ).rejects.toThrow();
     await db.close();
   });
+
+  it('reads or makes its master key once, however many secrets are used at once', async () => {
+    const db = await openDatabase({
+      kind: 'sqlite',
+      path: join(mkdtempSync(join(tmpdir(), 'tippi-vault-')), 'e.db'),
+    });
+    const keychain = memoryKeychain();
+    let reads = 0;
+    const counted = {
+      ...keychain,
+      get: (account: string) => {
+        reads++;
+        return keychain.get(account);
+      },
+    };
+    const vault = new Vault(db, counted, 'install', systemClock);
+    // On a fresh install, two at once must not each make a key: one's secret would be lost.
+    const ids = await Promise.all(
+      ['first', 'second'].map((secret) => transaction(db, (tx) => vault.put(tx, 't1', secret))),
+    );
+    expect(reads).toBe(1);
+    const reopened = new Vault(db, keychain, 'install', systemClock);
+    expect(await Promise.all(ids.map((id) => reopened.get('t1', id)))).toEqual(['first', 'second']);
+    await db.close();
+  });
 });

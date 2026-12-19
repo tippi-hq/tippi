@@ -56,7 +56,9 @@ describe('file routes', () => {
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'tippi-files-api-'));
-    engine = await Engine.open(loadConfig({ TIPPI_HOME: home }), { keychain: memoryKeychain() });
+    engine = await Engine.open(loadConfig({ TIPPI_HOME: home, HOME: home }), {
+      keychain: memoryKeychain(),
+    });
     app = await createServer(engine, PORT);
     await app.listen(PORT, '127.0.0.1');
   });

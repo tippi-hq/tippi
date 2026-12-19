@@ -1,6 +1,4 @@
 import AppKit
-import TippiSandbox
-import OSLog
 import SwiftUI
 
 @main
@@ -50,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let recentChats = RecentChats()
     let power = Power()
     private(set) lazy var updates = AppUpdates(engine: engine)
-    private var sandboxes: SandboxHost?
 
     /// The standard About panel, with the release that runs: engine updates (TP-266) move it past
     /// the app's own Info.plist, and Settings shows the same version and build (TP-259).
@@ -79,23 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowDidBecomeKey), name: NSWindow.didBecomeKeyNotification, object: nil
         )
-        Task {
-            await startSandboxHost()
-            engine.start()
-        }
-    }
-
-    /// Serves Linux sandboxes to the engine. If it fails the engine still runs, without them.
-    private func startSandboxHost() async {
-        do {
-            let root = SandboxHost.defaultRoot(environment: ProcessInfo.processInfo.environment)
-            let host = try SandboxHost(root: root)
-            engine.sandbox = try await SandboxServer.start(host: host)
-            sandboxes = host
-        } catch {
-            Logger(subsystem: "dev.tippi.mac", category: "sandbox")
-                .error("sandbox host did not start: \(error.localizedDescription, privacy: .public)")
-        }
+        engine.start()
     }
 
     @objc private func windowDidBecomeKey(_ notification: Notification) {
@@ -108,7 +89,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
             await engine.stop()
-            await sandboxes?.stopAll()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

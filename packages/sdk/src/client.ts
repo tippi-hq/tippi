@@ -25,7 +25,6 @@ import {
   type NewSession,
   NotificationSettings,
   RoleSummary,
-  SandboxStatus,
   ScheduledJob,
   type SendMessage,
   Session,
@@ -41,6 +40,7 @@ import {
   UpdateStatus,
   Workspace,
   WorkspaceEntry,
+  WorkspaceSettings,
 } from '@tippi/protocol';
 import { z } from 'zod';
 
@@ -153,12 +153,13 @@ export class TippiClient {
       new URL(`/v1/workspaces/${id}/versions/${versionId}`, this.baseUrl).toString(),
     remove: (id: string, path: string) =>
       this.#request(NoContent, 'DELETE', `/v1/workspaces/${id}/content${query({ path })}`),
-    sandbox: (id: string) => this.#request(SandboxStatus, 'GET', `/v1/workspaces/${id}/sandbox`),
     /** Run a command as the user, from the terminal pane. Output streams as events. */
     run: (id: string, command: string) =>
       this.#request(RunResult, 'POST', `/v1/workspaces/${id}/sandbox/run`, { command }),
-    pauseSandbox: (id: string) =>
-      this.#request(NoContent, 'POST', `/v1/workspaces/${id}/sandbox/pause`),
+    /** Where workspace folders are, the sandbox, and what snapshots use. */
+    settings: () => this.#request(WorkspaceSettings, 'GET', '/v1/workspace-settings'),
+    /** Open the workspaces folder in Finder, on the Mac the engine runs on. */
+    showFolder: () => this.#request(NoContent, 'POST', '/v1/workspace-settings/show-folder'),
   };
 
   messages = {

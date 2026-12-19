@@ -22,7 +22,7 @@ import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { createWake, type Wake } from './queue/wake.js';
 import { type JobContext, LaneWorker } from './queue/worker.js';
-import type { SandboxManager } from './sandbox/manager.js';
+import type { Sandbox } from './sandbox/sandbox.js';
 import { createSandbox, subscriptionsOf } from './sandbox/setup.js';
 import { FIRE_JOB, JobStore } from './schedules/job-store.js';
 import { systemTimeZone } from './schedules/rule.js';
@@ -32,6 +32,10 @@ import { Scheduler } from './schedules/scheduler.js';
 import { scheduleTools } from './schedules/tools.js';
 import { type Keychain, systemKeychain } from './secrets/keychain.js';
 import { Vault } from './secrets/vault.js';
+import { CLEANUP_JOB, runCleanup, scheduleCleanup } from './snapshots/cleanup.js';
+import { gitFinder } from './snapshots/find-git.js';
+import { Snapshots } from './snapshots/snapshots.js';
+import { snapshotTools } from './snapshots/tools.js';
 import { type TaskHandlers, TaskRunner } from './tasks/runner.js';
 import { StepGate } from './tasks/step-gate.js';
 import { TaskStore } from './tasks/task-store.js';
@@ -41,11 +45,12 @@ import { toolCatalog } from './tools/catalog.js';
 import { codingTool } from './tools/coding.js';
 import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
-import { browserTool, shellTools } from './tools/sandbox.js';
+import { shellTools } from './tools/shell.js';
 import { webFetch } from './tools/web-fetch.js';
 import { EngineFolders, publicKey, UPDATE_KEY } from './updates/feed.js';
 import { Updater } from './updates/updater.js';
 import { WorkspaceFiles } from './workspaces/files.js';
+import { moveWorkspaces, removeOldSandbox } from './workspaces/migrate.js';
 
 interface EngineParts {
   config: EngineConfig;
@@ -68,7 +73,8 @@ interface EngineParts {
   port: { value: number };
   files: WorkspaceFiles;
   approvals: Approvals;
-  sandbox: SandboxManager;
+  sandbox: Sandbox;
+  snapshots: Snapshots;
   connectors: Connectors;
   notifier: Notifier;
   jobs: JobStore;
@@ -116,8 +122,10 @@ export class Engine {
   readonly codex: CodexInstall;
   /** Workspace folders on this machine (WS-2). */
   readonly files: WorkspaceFiles;
-  /** Workspace sandboxes (WS-3). */
-  readonly sandbox: SandboxManager;
+  /** Runs commands and coding agents sandboxed to their workspace (WS-3). */
+  readonly sandbox: Sandbox;
+  /** Undo for workspace files (WS-11). */
+  readonly snapshots: Snapshots;
   /** Composio toolkits and MCP servers (J8). */
   readonly connectors: Connectors;
   /** Notifications for the user's channels (APP-1a). */
@@ -157,6 +165,7 @@ export class Engine {
     this.codex = parts.codex;
     this.files = parts.files;
     this.sandbox = parts.sandbox;
+    this.snapshots = parts.snapshots;
     this.approvals = parts.approvals;
     this.connectors = parts.connectors;
     this.notifier = parts.notifier;
@@ -216,11 +225,23 @@ export class Engine {
       clock,
       options.embedder ?? localEmbedder(join(config.home, 'models'), clock),
     );
-    const files = new WorkspaceFiles(db, clock, config.home);
+    await moveWorkspaces(config.home, config.workspaces);
+    removeOldSandbox(config.home).catch((error: unknown) =>
+      log.warn('sandbox.old_files_left', { error: String(error) }),
+    );
+    const files = new WorkspaceFiles(db, clock, config.workspaces);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const codex = options.codex ?? new CodexInstall(join(config.home, 'tools', 'codex'));
-    const sandbox = createSandbox(config, db, events, clock, files);
-    const sandboxTools = [...shellTools(sandbox), ...fileTools(files)];
+    const sandbox = createSandbox(config, db, events);
+    sandbox
+      .stopLeftovers()
+      .catch((error: unknown) => log.warn('sandbox.leftovers_failed', { error: String(error) }));
+    const snapshots = new Snapshots({
+      store: join(config.home, 'snapshots'),
+      root: (workspaceId) => files.root(workspaceId),
+      clock,
+      git: gitFinder(() => sandbox.path()),
+    });
     const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
     const zone = { value: systemTimeZone() };
     const jobs = new JobStore({ db, clock, queue, events, zone: () => zone.value });
@@ -228,16 +249,16 @@ export class Engine {
     const scheduler = new Scheduler({ db, clock, agents, jobs, runs });
     const builtInTools = [
       webFetch,
-      ...sandboxTools,
+      ...shellTools({ sandbox, snapshots, files }),
+      ...fileTools(files, snapshots),
+      ...snapshotTools(snapshots, sandbox),
       ...memoryTools(memory),
       ...teamTools({ db, clock, agents, roles }),
       ...scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks }),
-      browserTool(sandbox, events),
       codingTool({
-        grants,
         codex,
-        home: config.home,
-        lend: () => sandboxTools,
+        sandbox,
+        snapshots,
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
       }),
     ];
@@ -259,7 +280,8 @@ export class Engine {
       codex,
       approvals,
       jobs,
-      home: config.home,
+      sandbox,
+      snapshots,
     };
     const chatService = new ChatService(chatDeps);
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
@@ -287,6 +309,7 @@ export class Engine {
       port,
       files,
       sandbox,
+      snapshots,
       connectors,
       notifier: new Notifier({ db, clock, events, agents, chat, approvals }),
       jobs,
@@ -338,6 +361,7 @@ export class Engine {
       worker.start();
       this.#workers.push(worker);
     }
+    await scheduleCleanup(this.db, this.queue, this.tenantId, this.clock.now());
     // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
     process.env.TZ = this.#zone.value;
     this.#zoneWatch = setInterval(() => this.#checkZone(), ZONE_CHECK_MS);
@@ -374,6 +398,9 @@ export class Engine {
     if (job.taskId) return this.runner.handle(job, context);
     if (job.kind === FIRE_JOB) return this.runs.fire(job, context);
     if (job.kind === RETRY_JOB) return this.runs.retry(job, context);
+    if (job.kind === CLEANUP_JOB) {
+      return runCleanup(this.snapshots, this.queue, this.tenantId, () => this.clock.now(), context);
+    }
     log.warn('job.no_handler', { jobId: job.id, kind: job.kind });
     throw new Error(`No handler for job ${job.id}`);
   }

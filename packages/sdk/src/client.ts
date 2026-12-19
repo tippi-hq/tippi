@@ -14,6 +14,7 @@ import {
   type ConnectToolkit,
   type DecideApproval,
   DetectedSource,
+  FileLocation,
   Health,
   type HireAgent,
   InterpretedSchedule,
@@ -154,6 +155,9 @@ export class TippiClient {
     /** URL of a file's bytes, for previews and downloads (same-origin, cookie-authenticated). */
     contentUrl: (id: string, path: string) =>
       new URL(`/v1/workspaces/${id}/content${query({ path })}`, this.baseUrl).toString(),
+    /** A file's absolute path on the engine's machine, for the Mac app to open it. */
+    location: (id: string, path: string) =>
+      this.#request(FileLocation, 'GET', `/v1/workspaces/${id}/location${query({ path })}`),
     versions: (id: string, path: string) =>
       this.#request(
         z.array(ArtifactVersion),

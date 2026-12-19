@@ -6,6 +6,7 @@ const props = defineProps<{ workspaceId: string; artifacts: Attachment[] }>();
 
 const tippi = useTippi();
 const toast = useToast();
+const openFile = useOpenFile();
 
 const TEXT_TYPES = ['application/json', 'application/xml', 'application/javascript', 'application/x-yaml'];
 /** Larger files open in a new tab rather than load into the pane. */
@@ -22,6 +23,15 @@ const version = computed(() => history.value.find((each) => each.id === selected
 const url = computed(() =>
   version.value && tippi.workspaces.versionUrl(props.workspaceId, version.value.id),
 );
+/** The Mac app opens the file on disk, which is the newest version: older ones only preview here. */
+const opensOnMac = computed(
+  () => openFile.inMacApp && version.value !== undefined && version.value.id === history.value[0]?.id,
+);
+const openHint = computed(() => {
+  if (!openFile.inMacApp) return 'Open it in a new tab.';
+  if (opensOnMac.value) return 'Open it on your Mac.';
+  return version.value ? 'Only the newest version opens on your Mac.' : '';
+});
 const isImage = computed(() => selected.value?.mediaType.startsWith('image/') ?? false);
 const isText = computed(() => {
   const type = selected.value?.mediaType ?? '';
@@ -114,7 +124,18 @@ watch(url, () => loadText().catch(report));
           @click="copy().catch(report)"
         />
         <UButton
-          v-if="url"
+          v-if="selected && opensOnMac"
+          icon="i-tabler-external-link"
+          color="neutral"
+          variant="ghost"
+          square
+          aria-label="Open"
+          class="size-6.5"
+          :ui="{ leadingIcon: 'size-3.5' }"
+          @click="openFile.open(workspaceId, selected.path)"
+        />
+        <UButton
+          v-else-if="url && !openFile.inMacApp"
           icon="i-tabler-external-link"
           color="neutral"
           variant="ghost"
@@ -139,7 +160,9 @@ watch(url, () => loadText().catch(report));
             <span class="min-w-0 break-all">{{ line }}</span>
           </div>
         </div>
-        <p v-else-if="selected" class="p-3.5 text-[12.5px] text-(--text-3)">No preview for this file. Open it in a new tab.</p>
+        <p v-else-if="selected" class="p-3.5 text-[12.5px] text-(--text-3)">
+          No preview for this file. {{ openHint }}
+        </p>
       </div>
     </template>
   </div>

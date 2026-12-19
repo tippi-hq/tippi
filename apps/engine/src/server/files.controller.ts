@@ -15,6 +15,7 @@ import {
 import {
   type ArtifactVersion,
   type Attachment,
+  type FileLocation,
   Id,
   type Workspace,
   type WorkspaceEntry,
@@ -71,6 +72,13 @@ export class FilesController {
     const body = await this.engine.files.read(await this.#workspace(id), path);
     sendFileHeaders(reply, path);
     return body;
+  }
+
+  /** A file's path on this machine, so the Mac app can open the file itself (WS-2). */
+  @Get('workspaces/:id/location')
+  async location(@Param('id') id: string, @Query() query: unknown): Promise<FileLocation> {
+    const { path } = parseInput(PathQuery, query);
+    return { path: await this.engine.files.location(await this.#workspace(id), path) };
   }
 
   @Put('workspaces/:id/content')

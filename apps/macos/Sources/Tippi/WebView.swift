@@ -27,6 +27,9 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(
             WakeHelperBridge(wakeHelper), contentWorld: .page, name: WakeHelperBridge.name
         )
+        configuration.userContentController.addScriptMessageHandler(
+            OpenFileBridge(), contentWorld: .page, name: OpenFileBridge.name
+        )
         let view = WKWebView(frame: .zero, configuration: configuration)
         notifications.webView = view
         view.navigationDelegate = context.coordinator
@@ -98,18 +101,22 @@ struct WebView: NSViewRepresentable {
             }
         }
 
-        private func isEngine(_ url: URL?) -> Bool {
+        private nonisolated static func isEngine(_ url: URL?, origin: URL) -> Bool {
             url?.host() == origin.host() && url?.port == origin.port
+        }
+
+        /// Web and mail links open in their apps. The engine's own pages never do: a browser
+        /// has no token for its API, and workspace files open through OpenFileBridge instead.
+        nonisolated static func opensOutside(_ url: URL, origin: URL) -> Bool {
+            !isEngine(url, origin: origin) && ["http", "https", "mailto"].contains(url.scheme)
         }
 
         func webView(
             _ webView: WKWebView,
             decidePolicyFor action: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            if isEngine(action.request.url) { return .allow }
-            if let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme) {
-                NSWorkspace.shared.open(url)
-            }
+            if Self.isEngine(action.request.url, origin: origin) { return .allow }
+            if let url = action.request.url, Self.opensOutside(url, origin: origin) { NSWorkspace.shared.open(url) }
             return .cancel
         }
 
@@ -119,7 +126,7 @@ struct WebView: NSViewRepresentable {
             for action: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            if let url = action.request.url { NSWorkspace.shared.open(url) }
+            if let url = action.request.url, Self.opensOutside(url, origin: origin) { NSWorkspace.shared.open(url) }
             return nil
         }
 

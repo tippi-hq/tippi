@@ -7,6 +7,7 @@ const emit = defineEmits<{ close: [] }>();
 const tab = defineModel<string>('tab', { required: true });
 const tippi = useTippi();
 const toast = useToast();
+const openFile = useOpenFile();
 
 const TABS = [
   { label: 'Artifacts', value: 'artifacts' },
@@ -42,7 +43,7 @@ function open(entry: WorkspaceEntry) {
     path.value = entry.path;
     return;
   }
-  window.open(tippi.workspaces.contentUrl(props.workspaceId, entry.path), '_blank', 'noopener');
+  openFile.open(props.workspaceId, entry.path);
 }
 
 function onEvent(event: ServerEvent) {

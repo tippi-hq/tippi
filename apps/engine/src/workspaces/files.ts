@@ -151,6 +151,20 @@ export class WorkspaceFiles {
     }
   }
 
+  /**
+   * Where a file really is on disk, for the Mac app to open it with its default app. A symlink
+   * is never the answer: the app would follow it wherever it points.
+   */
+  async location(workspaceId: string, path: string): Promise<string> {
+    const full = await this.#real(workspaceId, path);
+    const info = await lstat(full).catch((error: unknown) => {
+      if (isMissing(error)) throw new WorkspaceFileMissingError(path);
+      throw error;
+    });
+    if (!info.isFile()) throw new WorkspaceFileMissingError(path);
+    return full;
+  }
+
   /** Write a file. Under `artifacts/`, the new content becomes the next version. */
   async write(
     tenantId: string,

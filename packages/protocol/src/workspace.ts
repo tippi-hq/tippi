@@ -20,6 +20,10 @@ export const WorkspaceEntry = z.object({
 });
 export type WorkspaceEntry = z.infer<typeof WorkspaceEntry>;
 
+/** Where a workspace file is on the engine's machine: an absolute path, for the Mac app. */
+export const FileLocation = z.object({ path: z.string().min(1) });
+export type FileLocation = z.infer<typeof FileLocation>;
+
 export const ArtifactVersion = z.object({
   id: Id,
   path: z.string(),

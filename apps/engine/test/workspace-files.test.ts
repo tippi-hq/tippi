@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,7 +9,11 @@ import type { Db } from '../src/db/database.js';
 import { Engine } from '../src/engine.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
-import { WorkspaceFiles, WorkspacePathError } from '../src/workspaces/files.js';
+import {
+  WorkspaceFileMissingError,
+  WorkspaceFiles,
+  WorkspacePathError,
+} from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 
 describe.each(DATABASE_KINDS)('workspace files (%s)', (kind) => {
@@ -45,6 +50,29 @@ describe.each(DATABASE_KINDS)('workspace files (%s)', (kind) => {
     expect((await files.read('W1', 'artifacts/post.md')).toString()).toBe('two');
     expect(await files.artifactsOf('t1', 'TASK1')).toHaveLength(2);
     expect((await files.list('W1')).map((entry) => entry.name)).toEqual(['artifacts', 'shared']);
+  });
+
+  it('locates a file on disk, but never a folder, a symlink or a missing file', async () => {
+    await files.write('t1', 'W2', 'artifacts/clip.mp4', Buffer.from('video'));
+    const located = await files.location('W2', 'artifacts/clip.mp4');
+    expect(located).toBe(await realpath(join(files.root('W2'), 'artifacts/clip.mp4')));
+
+    const outside = mkdtempSync(join(tmpdir(), 'tippi-outside-'));
+    writeFileSync(join(outside, 'secret.txt'), 'x');
+    symlinkSync(join(outside, 'secret.txt'), join(files.root('W2'), 'link.txt'));
+    symlinkSync(join(files.root('W2'), 'artifacts/clip.mp4'), join(files.root('W2'), 'alias.mp4'));
+    symlinkSync(outside, join(files.root('W2'), 'away'));
+
+    await expect(files.location('W2', 'link.txt')).rejects.toThrow(WorkspacePathError);
+    await expect(files.location('W2', 'away/secret.txt')).rejects.toThrow(WorkspacePathError);
+    // A link within the workspace is answered with the real file, never the link.
+    expect(await files.location('W2', 'alias.mp4')).toBe(located);
+    await expect(files.location('W2', 'artifacts')).rejects.toThrow(WorkspaceFileMissingError);
+    await expect(files.location('W2', 'artifacts/gone.mp4')).rejects.toThrow(
+      WorkspaceFileMissingError,
+    );
+    await expect(files.location('W2', '.tippi/versions')).rejects.toThrow(WorkspacePathError);
+    rmSync(outside, { recursive: true });
   });
 });
 
@@ -102,5 +130,19 @@ describe('file routes', () => {
       headers,
     });
     expect(outside.statusCode).toBe(400);
+
+    const location = (path: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/v1/workspaces/${agent.workspaceId}/location?path=${encodeURIComponent(path)}`,
+        headers,
+      });
+    const found = await location(attachment.path);
+    expect(found.statusCode).toBe(200);
+    expect(found.json().path).toBe(
+      await realpath(engine.files.resolve(agent.workspaceId, attachment.path)),
+    );
+    expect((await location('../../engine.db')).statusCode).toBe(400);
+    expect((await location('missing.txt')).statusCode).toBe(404);
   });
 });

@@ -24,6 +24,7 @@ export interface Database {
   artifact_versions: ArtifactVersionRow;
   approvals: ApprovalRow;
   chat_permissions: ChatPermissionRow;
+  project_permissions: ProjectPermissionRow;
   memories: MemoryRow;
   memory_vectors: MemoryVectorRow;
   announcements: AnnouncementRow;
@@ -319,6 +320,16 @@ export interface ChatPermissionRow {
   label: string;
   /** `allow` or `deny`. */
   decision: string;
+  created_at: number;
+}
+
+/** An Allow that holds for a whole project: irreversible browser actions on one site. */
+export interface ProjectPermissionRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  scope_key: string;
+  label: string;
   created_at: number;
 }
 

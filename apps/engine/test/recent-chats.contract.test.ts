@@ -158,6 +158,7 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
         covers: [],
         refusedBy: [],
         once: false,
+        always: 'chat',
       },
     });
     return { kind: 'approval' as const, approvalId: added.id };

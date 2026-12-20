@@ -42,7 +42,7 @@ async function renameHere() {
 </script>
 
 <template>
-  <UDashboardPanel :ui="{ body: 'gap-0 overflow-hidden p-0 sm:p-0' }">
+  <UDashboardPanel :ui="{ body: 'gap-0 overflow-hidden p-0 sm:gap-0 sm:p-0' }">
     <template #body>
       <Teleport defer to="#top-bar">
         <UDashboardNavbar :ui="{ root: 'h-10 border-b-0', left: 'flex-1' }">

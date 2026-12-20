@@ -288,6 +288,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         taskId: task.id,
         projectId: agent.session.projectId,
         sessionId: agent.session.id,
+        callId: 'call-1',
         signal: new AbortController().signal,
       },
     };
@@ -575,6 +576,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     covers: [{ key: 'email.send', label: 'Send email' }],
     refusedBy: [],
     once: false,
+    always: 'chat' as const,
   };
   /** The user's answer to "Send email?", holding for the rest of the chat. */
   const answer = (tx: Tx, sessionId: string) =>

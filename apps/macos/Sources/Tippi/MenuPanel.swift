@@ -7,8 +7,10 @@ struct MenuPanel: View {
     let engine: EngineProcess
     let notifications: Notifications
     let recentChats: RecentChats
+    let browsers: RunningBrowsers
     let updates: AppUpdates
     @Environment(\.openWindow) private var openWindow
+    @State private var stoppingBrowsers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -24,6 +26,25 @@ struct MenuPanel: View {
                         await recentChats.stop(chat, engine: engine)
                     }
                 }
+            }
+            // The agents' browser runs unseen: the menu bar says so, and stops it.
+            if !browsers.projects.isEmpty {
+                Divider().padding(.vertical, 5)
+                ForEach(browsers.projects) { project in
+                    PanelItem { notifications.open(path: "/projects/\(project.id)") } label: {
+                        Label("Browser running · \(project.name)", systemImage: "globe")
+                    }
+                }
+                PanelItem {
+                    stoppingBrowsers = true
+                    Task {
+                        await browsers.stopAll(engine: engine)
+                        stoppingBrowsers = false
+                    }
+                } label: {
+                    Label("Stop the browser", systemImage: "stop.circle")
+                }
+                .disabled(stoppingBrowsers)
             }
             // With Ask first on, an update waiting for the user shows here too.
             if let ready = updates.ready {

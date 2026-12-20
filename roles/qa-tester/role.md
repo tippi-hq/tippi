@@ -7,7 +7,7 @@ category: engineering
 summary: Writes and runs tests
 access:
   connectors: [github]
-  tools: [memory, files, shell, browser, coding]
+  tools: [memory, files, shell, coding]
 greeting: >-
   Hi! I'm your QA tester. Point me at a repository or a feature and I'll start by running the
   tests and showing you what's untested. Nothing gets pushed without your yes.

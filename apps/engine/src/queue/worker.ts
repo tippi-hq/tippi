@@ -9,8 +9,12 @@ import type { FailOutcome, Queue } from './queue.js';
 export interface JobContext {
   /** Aborted when the lease is lost or the worker stops. */
   readonly signal: AbortSignal;
-  /** Finish the job inside `fn`'s transaction, so the outcome and the delete commit together. */
-  complete<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /**
+   * Finish the job inside `fn`'s transaction, so the outcome and the delete commit together.
+   * `lockFirst` takes the rows the outcome writes before the job's own, in the order every other
+   * writer takes them, so a writer holding those rows and removing the job can't deadlock with it.
+   */
+  complete<T>(fn: (tx: Tx) => Promise<T>, lockFirst?: (tx: Tx) => Promise<unknown>): Promise<T>;
 }
 
 export type JobHandler = (job: Job, context: JobContext) => Promise<void>;
@@ -106,8 +110,9 @@ export class LaneWorker {
       signal: lease.signal,
       // Delete first: the outcome may enqueue the task's next job under the same dedupe key,
       // and a job whose lease was lost must not commit an outcome at all.
-      complete: (fn) =>
+      complete: (fn, lockFirst) =>
         transaction(this.db, async (tx) => {
+          await lockFirst?.(tx);
           if (!(await this.queue.complete(tx, job, this.owner))) {
             lease.abort();
             throw new LeaseLostError(job.id);

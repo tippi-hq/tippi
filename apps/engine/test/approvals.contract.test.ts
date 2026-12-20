@@ -31,12 +31,13 @@ import { newId } from '../src/ids.js';
 import { Notifier } from '../src/notifications/notifier.js';
 import { listAnswers } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
+import { listProjectAllows } from '../src/permissions/project-permissions.js';
 import { permissionTools } from '../src/permissions/tools.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { readJournal } from '../src/tasks/journal.js';
 import { actionKey, releaseGate } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
-import { createStageContext, EscalationError } from '../src/tasks/stage-context.js';
+import { ApprovalWait, createStageContext, EscalationError } from '../src/tasks/stage-context.js';
 import { StepGate } from '../src/tasks/step-gate.js';
 import { toTaskDto } from '../src/tasks/task-store.js';
 import { toolCatalog } from '../src/tools/catalog.js';
@@ -153,7 +154,11 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let sent: { to: string; text: string }[];
   let ran: string[];
   let commands: string[];
+  let ordered: string[];
+  /** The site place_order's tab is on, as the browser would see it. */
+  let shopSite: string;
   let sendNote: ReturnType<typeof defineTool>;
+  let placeOrder: ReturnType<typeof defineTool>;
   let model: MockLanguageModelV4;
   /** Serves the tools lent to Claude Code, as the engine's HTTP server does. */
   let grantServer: Server;
@@ -180,6 +185,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     sent = [];
     ran = [];
     commands = [];
+    ordered = [];
+    shopSite = 'shop.example';
     model = noteModel();
     sendNote = defineTool({
       name: 'send_note',
@@ -217,6 +224,51 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       run: async ({ command }) => {
         commands.push(command);
         return { exitCode: 0 };
+      },
+    });
+    // Like the browser's buttons: asks in Manual when the agent says it can't be undone, and its
+    // Always covers the site in the whole project. Each call is journaled, pinned to its tab.
+    placeOrder = defineTool({
+      name: 'place_order',
+      group: 'web',
+      description: 'Place an order on shop.example',
+      input: z.object({
+        item: z.string(),
+        irreversible: z.boolean().optional(),
+        tab: z.string().optional(),
+      }),
+      label: ({ item }) => `Order ${item}`,
+      actsOutside: true,
+      askFirst: {
+        pin: async (input) => ({ ...input, tab: input.tab ?? 'tab-1' }),
+        covers: () => [],
+        coversIn: async () => [
+          { key: `browser:${shopSite}`, label: `Irreversible actions on ${shopSite}` },
+        ],
+        inManual: (input) => input.irreversible === true,
+        always: 'project',
+      },
+      run: async ({ item }) => {
+        ordered.push(item);
+        return { ordered: true };
+      },
+    });
+    // Like browser_hand_over: always waits for the user, who does a step only they can do.
+    const handOver = defineTool({
+      name: 'hand_over',
+      group: 'web',
+      description: 'Hand the tab to the user',
+      input: z.object({}),
+      label: () => 'Waiting for you: sign in',
+      askFirst: {
+        once: true,
+        covers: () => [],
+        describe: async () => 'Sign in to shop.example',
+        handover: async () => ({ reason: 'sign-in', site: 'shop.example', tabId: 'tab-1' }),
+      },
+      run: async () => {
+        ordered.push('signed in');
+        return { done: true };
       },
     });
     const ticketTools = [
@@ -257,7 +309,14 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       agents,
       projects,
       models: mockModels(() => model, [], [CLAUDE_CODE.sourceId]),
-      tools: toolCatalog([sendNote, runCommand, ...ticketTools, ...permissionTools(harness.db)]),
+      tools: toolCatalog([
+        sendNote,
+        runCommand,
+        placeOrder,
+        handOver,
+        ...ticketTools,
+        ...permissionTools(harness.db),
+      ]),
       grants,
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
@@ -595,6 +654,173 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       await settled(other.reply, 'waiting');
     });
 
+    describe('irreversible actions', () => {
+      const order = { item: 'paper', irreversible: true };
+
+      it('in Manual, asks first, and Always in this project holds in its other chats', async () => {
+        model = calls('place_order', order);
+        const { session, reply } = await ask('Order paper');
+        await settled(reply, 'waiting');
+        expect((await pending(session)).action).toMatchObject({
+          always: 'project',
+          covers: [{ key: 'browser:shop.example' }],
+        });
+        await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+        await settled(reply, 'done');
+        const allows = await listProjectAllows(harness.db.kysely, TENANT, session.projectId);
+        expect(allows.map((each) => each.key)).toEqual(['browser:shop.example']);
+        // Not a chat answer: it lives with the project.
+        expect(await listAnswers(harness.db.kysely, TENANT, session.id)).toEqual([]);
+
+        const other = await ask('Order paper');
+        expect(other.session.projectId).toBe(session.projectId);
+        await settled(other.reply, 'done');
+        expect(ordered).toEqual(['paper', 'paper']);
+
+        // Asked in any of its chats, the agent lists it and takes it back.
+        const tools = permissionTools(harness.db);
+        const run = (name: string, input: unknown) => {
+          const tool = tools.find((each) => each.name === name);
+          if (!tool) throw new Error(`no ${name}`);
+          return tool.run(input, {
+            tenantId: TENANT,
+            agentId: other.session.agentId,
+            taskId: 'task',
+            projectId: other.session.projectId,
+            sessionId: other.session.id,
+            callId: 'call-1',
+            signal: new AbortController().signal,
+          });
+        };
+        expect(await run('list_chat_permissions', {})).toEqual([
+          {
+            key: 'browser:shop.example',
+            what: 'Irreversible actions on shop.example',
+            answer: 'allowed',
+            in: 'every chat in this project',
+          },
+        ]);
+        expect(await run('revoke_chat_permission', { key: 'browser:shop.example' })).toEqual({
+          revoked: true,
+        });
+        await settled(await say(session, 'Order more'), 'waiting');
+      });
+
+      it('Always in this project lets the same step waiting in its other chats go ahead', async () => {
+        model = calls('place_order', order);
+        const first = await ask('Order paper');
+        const second = await ask('Order paper');
+        await settled(first.reply, 'waiting');
+        await settled(second.reply, 'waiting');
+        await approvals.decide(TENANT, (await pending(first.session)).id, { decision: 'approve' });
+        await settled(first.reply, 'done');
+        await settled(second.reply, 'done');
+        expect(ordered).toEqual(['paper', 'paper']);
+      });
+
+      it('Allow once acts this time only, and Deny answers just the call', async () => {
+        model = calls('place_order', order);
+        const { session, reply } = await ask('Order paper');
+        await settled(reply, 'waiting');
+        await approvals.decide(TENANT, (await pending(session)).id, {
+          decision: 'approve',
+          once: true,
+        });
+        await settled(reply, 'done');
+
+        const again = await say(session, 'Order more');
+        await settled(again, 'waiting');
+        await approvals.decide(TENANT, (await pending(session)).id, {
+          decision: 'decline',
+          once: true,
+        });
+        await settled(again, 'done');
+        expect(ordered).toEqual(['paper']);
+        expect(await listAnswers(harness.db.kysely, TENANT, session.id)).toEqual([]);
+        expect(await listProjectAllows(harness.db.kysely, TENANT, session.projectId)).toEqual([]);
+
+        // Neither was remembered: it asks again.
+        await settled(await say(session, 'Order more'), 'waiting');
+      });
+
+      it('acts without asking when the agent says the step can be undone', async () => {
+        model = calls('place_order', { item: 'paper' });
+        const { session, reply } = await ask('Add paper to the basket');
+        await settled(reply, 'done');
+        expect(await approvals.ofSession(TENANT, session.id)).toEqual([]);
+      });
+
+      it('journals each step as an effect, and the same step twice acts twice', async () => {
+        await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+        // Two turns with the same call, as when an agent adds two of a thing.
+        model = new MockLanguageModelV4({
+          doStream: async ({ prompt }) =>
+            prompt.filter((each) => each.role === 'tool').length < 2
+              ? toolCall('place_order', JSON.stringify({ item: 'paper' }))
+              : answer('Added two.'),
+        });
+        const { reply } = await ask('Add two packs of paper');
+        await settled(reply, 'done');
+        expect(ordered).toEqual(['paper', 'paper']);
+        const effects = await harness.db.kysely
+          .selectFrom('side_effects')
+          .select(['kind', 'status'])
+          .where('task_id', '=', reply.taskId ?? '')
+          .execute();
+        expect(effects).toEqual([
+          { kind: 'place_order', status: 'succeeded' },
+          { kind: 'place_order', status: 'succeeded' },
+        ]);
+      });
+
+      it('acts only where it was asked: not once the tab is on another site', async () => {
+        model = calls('place_order', order);
+        const { session, reply } = await ask('Order paper');
+        await settled(reply, 'waiting');
+        const asked = await pending(session);
+        expect(asked.action.input).toEqual({ ...order, tab: 'tab-1' });
+        shopSite = 'other.example';
+        await approvals.decide(TENANT, asked.id, { decision: 'approve', once: true });
+        await settled(reply, 'done');
+        expect(ordered).toEqual([]);
+        expect((await lastReply(session)).content).toContain('another site');
+      });
+
+      it('hands a step to the user in any mode, and carries on once it is done', async () => {
+        await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+        model = calls('hand_over', {});
+        const { session, reply } = await ask('Sign in for me');
+        await settled(reply, 'waiting');
+        const asked = await pending(session);
+        expect(asked.action).toMatchObject({
+          label: 'Sign in to shop.example',
+          once: true,
+          handover: { reason: 'sign-in', site: 'shop.example', tabId: 'tab-1' },
+        });
+        expect((await approvals.pendingHandovers(TENANT)).map((each) => each.id)).toEqual([
+          asked.id,
+        ]);
+        await approvals.decide(TENANT, asked.id, { decision: 'approve', once: true });
+        await settled(reply, 'done');
+        expect(ordered).toEqual(['signed in']);
+        expect(await approvals.pendingHandovers(TENANT)).toEqual([]);
+        // Every handover asks: the next one waits again.
+        await settled(await say(session, 'Sign in again'), 'waiting');
+      });
+
+      it('takes Allow once only where the card offers it', async () => {
+        model = calls('send_note', { to: 'sam', text: 'hello' });
+        const { session, reply } = await ask();
+        await settled(reply, 'waiting');
+        await expect(
+          approvals.decide(TENANT, (await pending(session)).id, {
+            decision: 'approve',
+            once: true,
+          }),
+        ).rejects.toThrow('rest of the chat');
+      });
+    });
+
     it('takes one answer when two arrive at once', async () => {
       model = calls('send_note', { to: 'sam', text: 'hello' });
       const { session, reply } = await ask();
@@ -838,7 +1064,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           tool,
           { to: 'sam', text: 'hello' },
           'Send a note to sam',
-          { ...toolContextOf(context), signal },
+          { ...toolContextOf(context, 'call-1'), signal },
           flagged,
         );
       const waiting = () => expect.poll(() => pending(session).catch(() => undefined));
@@ -900,6 +1126,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
             covers: [],
             refusedBy: [],
             once: false,
+            always: 'chat',
           },
         }),
       );
@@ -928,9 +1155,68 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         kind: 'park',
       });
       await expect(
-        release(sendNote, input, 'Send a note to sam', toolContextOf(restarted), false),
+        release(sendNote, input, 'Send a note to sam', toolContextOf(restarted, 'call-1'), false),
       ).resolves.toEqual({ ok: true, value: { sent: true } });
       expect(sent).toHaveLength(1);
+    });
+
+    it('replays a page step it carried out once approved, without acting again', async () => {
+      const { session, task, context } = await holdGate();
+      const order = { item: 'paper', irreversible: true };
+      const held = releaseGate({ db: harness.db, approvals }, context, session.agentId, {
+        kind: 'hold',
+        onHold: async () => {},
+        onWaited: async () => {},
+        onDecided: async () => {},
+      })(placeOrder, order, 'Order paper', toolContextOf(context, 'turn-1'), false);
+      await expect.poll(() => pending(session).catch(() => undefined)).toBeDefined();
+      await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+      await expect(held).resolves.toEqual({ ok: true, value: { ordered: true } });
+
+      // The engine stopped before the turn was recorded, so the call comes again.
+      const restarted = createStageContext(
+        { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+        task,
+        'work',
+        2,
+        await readJournal(harness.db, TENANT, task.id),
+        new AbortController().signal,
+        { add: () => {} },
+      );
+      const replay = releaseGate({ db: harness.db, approvals }, restarted, session.agentId, {
+        kind: 'park',
+      });
+      await expect(
+        replay(placeOrder, order, 'Order paper', toolContextOf(restarted, 'turn-1'), false),
+      ).resolves.toEqual({ ok: true, value: { ordered: true } });
+      expect(ordered).toEqual(['paper']);
+      // Another call of the same step is new: it is asked about again.
+      await expect(
+        replay(placeOrder, order, 'Order paper', toolContextOf(restarted, 'turn-2'), false),
+      ).rejects.toBeInstanceOf(ApprovalWait);
+      expect(ordered).toEqual(['paper']);
+    });
+
+    it('takes Deny on a page step as the answer for that call only', async () => {
+      const { session, context } = await holdGate();
+      const release = releaseGate({ db: harness.db, approvals }, context, session.agentId, {
+        kind: 'park',
+      });
+      const order = { item: 'paper', irreversible: true };
+      const asking = (call: string) =>
+        release(placeOrder, order, 'Order paper', toolContextOf(context, call), false);
+      await expect(asking('turn-1')).rejects.toBeInstanceOf(ApprovalWait);
+      await approvals.decide(TENANT, (await pending(session)).id, {
+        decision: 'decline',
+        once: true,
+      });
+      await expect(asking('turn-1')).resolves.toMatchObject({
+        ok: false,
+        error: expect.stringContaining('declined'),
+      });
+      // The same step in a later call is asked about again, not refused.
+      await expect(asking('turn-2')).rejects.toBeInstanceOf(ApprovalWait);
+      expect(ordered).toEqual([]);
     });
 
     it('answers a question asked before chat-wide answers for its whole tool', async () => {
@@ -951,6 +1237,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
             covers: [],
             refusedBy: [],
             once: false,
+            always: 'chat',
           },
         }),
       );

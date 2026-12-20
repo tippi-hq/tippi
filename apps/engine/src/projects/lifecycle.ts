@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FINAL_TASK_STATES, type Project, type Session } from '@tippi/protocol';
+import type { Browsers } from '../browser/browsers.js';
 import type { ChatStore } from '../chat/chat-store.js';
 import { STOP_WAIT_MS } from '../chat/delete-chat.js';
 import type { Clock } from '../clock.js';
@@ -33,6 +34,8 @@ export interface LifecycleDeps {
   sandbox: Pick<Sandbox, 'stop'>;
   files: Pick<ProjectFiles, 'moveChat' | 'removeProject'>;
   snapshots: Pick<Snapshots, 'forget'>;
+  /** The project's browser stops with its work; its profile, with its logins, goes with it. */
+  browsers: Pick<Browsers, 'stop' | 'removeProfile'>;
   /** tippi's data folder, where each project keeps its scratch space. */
   tippiHome: string;
 }
@@ -86,6 +89,7 @@ export class ProjectLifecycle {
     await this.#stopWork(tenantId, id);
     const folderIds = await transaction(this.deps.db, (tx) => this.#deleteRows(tx, tenantId, id));
     await this.deps.files.removeProject(id);
+    await this.deps.browsers.removeProfile(id);
     await rm(join(this.deps.tippiHome, 'scratch', id), { recursive: true, force: true });
     await this.deps.snapshots
       .forget([id, ...folderIds])
@@ -289,6 +293,7 @@ export class ProjectLifecycle {
       'announcements',
       'project_agents',
       'project_connectors',
+      'project_permissions',
     ] as const) {
       await tx.db
         .deleteFrom(table)
@@ -357,6 +362,7 @@ export class ProjectLifecycle {
     const killed: string[] = [];
     for (const task of running) killed.push(...(await this.deps.runner.kill(tenantId, task.id)));
     await this.deps.sandbox.stop(id);
+    await this.deps.browsers.stop(id);
     const ended = await Promise.race([
       this.deps.runner.ended(killed).then(() => true),
       sleep(STOP_WAIT_MS, false, { ref: false }),

@@ -23,6 +23,7 @@ describe('undo through the agent’s tools (WS-11)', () => {
     taskId: 'K1',
     projectId: 'W1',
     sessionId: 'S1',
+    callId: 'call-1',
     signal: new AbortController().signal,
   };
   const call = async (name: string, input: unknown) => {

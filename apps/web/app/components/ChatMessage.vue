@@ -23,6 +23,7 @@ const waiting = computed(() => {
 const run = computed(() => props.message.parts.find((part) => part.type === 'run'));
 const lists = computed(() => props.message.parts.filter((part): part is JobsPart => part.type === 'jobs'));
 const projectParts = computed(() => props.message.parts.filter(isProjectPart));
+const chromeDownload = computed(() => props.message.parts.some((part) => part.type === 'chrome-download'));
 const jobCards = computed(() =>
   props.message.parts.flatMap((part) => {
     if (part.type !== 'job') return [];
@@ -51,6 +52,7 @@ const retryable = computed(
     <UChatShimmer v-if="waiting" text="Thinking…" class="text-[12.5px]" />
     <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="message.attachments" />
     <ProjectPartCard v-for="(part, index) in projectParts" :key="`project-${index}`" :part="part" />
+    <ChromeDownloadCard v-if="chromeDownload" />
     <template v-if="projectId">
       <JobsTable
         v-for="(part, index) in lists"

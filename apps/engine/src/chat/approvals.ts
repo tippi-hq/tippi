@@ -7,6 +7,7 @@ import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
 import { listAnswers, lockChat, recordAnswer } from '../permissions/chat-permissions.js';
+import { listProjectAllows, recordProjectAllow } from '../permissions/project-permissions.js';
 import type { WaitCheck } from '../tasks/runner.js';
 import type { TaskStore } from '../tasks/task-store.js';
 
@@ -127,17 +128,33 @@ export class Approvals {
       const { sessionId } = approval;
       await lockChat(this.db, tx, tenantId, sessionId);
       const status = input.decision === 'approve' ? 'approved' : 'declined';
-      await recordAnswer(tx, {
-        tenantId,
-        sessionId,
-        // A one-off question's answer isn't kept: coversOf gives nothing for it.
-        covers: coversOf(approval),
-        answer: input.decision === 'approve' ? 'allow' : 'deny',
-        now,
-      });
+      const projectWide = approval.action.always === 'project';
+      if (input.once && !projectWide && !approval.action.once) {
+        throw new ApprovalError('This answer holds for the rest of the chat', 'conflict');
+      }
+      const projectId = await this.#projectOf(tx, tenantId, sessionId);
+      // Allow once, and a one-off question, answer this call only.
+      const kept = !input.once && !approval.action.once;
+      if (kept && !projectWide) {
+        await recordAnswer(tx, {
+          tenantId,
+          sessionId,
+          covers: coversOf(approval),
+          answer: input.decision === 'approve' ? 'allow' : 'deny',
+          now,
+        });
+      }
+      // A project-wide card's Always holds in the whole project; its Deny answers the call.
+      const allowsProject = kept && projectWide && status === 'approved' && projectId;
+      if (allowsProject) {
+        await recordProjectAllow(tx, { tenantId, projectId, covers: coversOf(approval), now });
+      }
       // Other questions in the chat that this answer covers are answered with it.
       const answers = new Map(
-        (await listAnswers(tx.db, tenantId, sessionId)).map((each) => [each.key, each.answer]),
+        [
+          ...(projectId ? await listProjectAllows(tx.db, tenantId, projectId) : []),
+          ...(await listAnswers(tx.db, tenantId, sessionId)),
+        ].map((each) => [each.key, each.answer]),
       );
       const settling = (await this.#list(tenantId, 'session_id', sessionId, tx)).flatMap(
         (each): { approval: Approval; status: 'approved' | 'declined' }[] => {
@@ -151,6 +168,8 @@ export class Approvals {
             : [];
         },
       );
+      // Waiting in the project's other chats, what it now allows goes ahead too.
+      if (allowsProject) settling.push(...(await this.#allowedElsewhere(tx, tenantId, approval)));
       // One order for every decision, so two at once never wait on each other's locks.
       settling.sort(
         (a, b) =>
@@ -189,6 +208,68 @@ export class Approvals {
     const decided: Approval = { ...approval, status, decidedAt: now };
     tx.afterCommit(() => this.#publish(tenantId, decided));
     return decided;
+  }
+
+  /**
+   * Questions waiting in the project's other chats that its allows now cover, unless that chat
+   * refused what they cover.
+   */
+  async #allowedElsewhere(
+    tx: Tx,
+    tenantId: string,
+    decided: Approval,
+  ): Promise<{ approval: Approval; status: 'approved' }[]> {
+    const projectId = await this.#projectOf(tx, tenantId, decided.sessionId);
+    if (!projectId) return [];
+    const rows = await tx.db
+      .selectFrom('approvals')
+      .innerJoin('sessions', 'sessions.id', 'approvals.session_id')
+      .selectAll('approvals')
+      .where('approvals.tenant_id', '=', tenantId)
+      .where('sessions.tenant_id', '=', tenantId)
+      .where('sessions.project_id', '=', projectId)
+      .where('approvals.session_id', '!=', decided.sessionId)
+      .where('approvals.status', '=', 'pending')
+      .execute();
+    const allows = await listProjectAllows(tx.db, tenantId, projectId);
+    const allowed: { approval: Approval; status: 'approved' }[] = [];
+    for (const each of rows.map(approvalFromRow)) {
+      if (each.action.once || each.action.always !== 'project') continue;
+      const answers = new Map(
+        [...allows, ...(await listAnswers(tx.db, tenantId, each.sessionId))].map((answer) => [
+          answer.key,
+          answer.answer,
+        ]),
+      );
+      const refused = each.action.refusedBy.some((key) => answers.get(key) === 'deny');
+      const covers = coversOf(each);
+      const allowedHere = covers.every((scope) => answers.get(scope.key) === 'allow');
+      if (!refused && covers.length > 0 && allowedHere) {
+        allowed.push({ approval: each, status: 'approved' });
+      }
+    }
+    return allowed;
+  }
+
+  async #projectOf(tx: Tx, tenantId: string, sessionId: string): Promise<string | undefined> {
+    const row = await tx.db
+      .selectFrom('sessions')
+      .select('project_id')
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', sessionId)
+      .executeTakeFirst();
+    return row?.project_id;
+  }
+
+  /** Pending handovers, which a restarted engine ends: their tabs closed with the old one. */
+  async pendingHandovers(tenantId: string): Promise<Approval[]> {
+    const rows = await this.db.kysely
+      .selectFrom('approvals')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('status', '=', 'pending')
+      .execute();
+    return rows.map(approvalFromRow).filter((approval) => approval.action.handover);
   }
 
   /** The approved action was carried out. */

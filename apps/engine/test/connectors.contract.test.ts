@@ -328,6 +328,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       taskId: 'task',
       projectId,
       sessionId: null,
+      callId: 'call-1',
       signal: new AbortController().signal,
     };
     await expect(fetch?.run({ query: 'x' }, context)).rejects.toThrow('Say which Gmail account');
@@ -374,6 +375,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
         taskId: 'task',
         projectId: null,
         sessionId: null,
+        callId: 'call-1',
         signal: new AbortController().signal,
       };
       expect(await lookup?.run({ id: '42' }, context)).toEqual({ text: 'lookup: {"id":"42"}' });
@@ -407,6 +409,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
         taskId: 'task',
         projectId: null,
         sessionId: null,
+        callId: 'call-1',
         signal: new AbortController().signal,
       },
     );

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BrowserState, ChromeSetup } from './browser.js';
 import { Approval, Message, ReplyStep, Session } from './chat.js';
 import { Id } from './ids.js';
 import { Project } from './project.js';
@@ -41,5 +42,9 @@ export const ServerEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.deleted'), projectId: Id }),
   z.object({ type: z.literal('scheduled-job'), job: ScheduledJob }),
   z.object({ type: z.literal('updates'), status: UpdateStatus }),
+  /** The Chrome agents browse with: found, downloading, or downloaded (TP-301). */
+  z.object({ type: z.literal('browser.setup'), setup: ChromeSetup }),
+  /** A project's browser started, stopped or changed tabs. */
+  z.object({ type: z.literal('browser'), browser: BrowserState }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;

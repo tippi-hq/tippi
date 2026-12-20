@@ -1,4 +1,4 @@
-import type { PermissionScope } from '@tippi/protocol';
+import type { Handover, PermissionScope } from '@tippi/protocol';
 import { z } from 'zod';
 import type { OnStep } from '../agents/steps.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
@@ -8,6 +8,8 @@ export interface ToolContext {
   tenantId: string;
   agentId: string | null;
   taskId: string;
+  /** This call, unique in its task and the same when the task replays it. */
+  callId: string;
   projectId: string | null;
   sessionId: string | null;
   signal: AbortSignal;
@@ -21,6 +23,10 @@ export interface ToolContext {
 
 /** Tools every agent has: they reach only its team. */
 export const SELF_GROUP = 'self';
+/** The browser, which every agent has too (TP-301). */
+export const BROWSER_GROUP = 'browser';
+/** Groups no agent needs granted. */
+export const EVERY_AGENT: readonly string[] = [SELF_GROUP, BROWSER_GROUP];
 
 /**
  * A tool the engine runs on an agent's behalf. The engine checks the agent's scope before
@@ -40,18 +46,40 @@ export interface EngineTool<Input = unknown> {
   /** Action type for tools with an external effect; they go through the release gate. */
   external?: { actionType: string };
   /**
-   * Lets the agent flag a call `ask_first` (external tools always may), and says what the user's
-   * answer covers for the rest of the chat. External tools cover just themselves.
+   * Changes something outside the sandbox, such as a web page, without asking in Manual. Each call
+   * is journaled as an effect, so it runs at most once and a failed run isn't blindly retried.
    */
-  askFirst?: {
+  actsOutside?: boolean;
+  /**
+   * Lets the agent flag a call `ask_first` (external tools always may), and says what the user's
+   * answer covers for the rest of the chat. External tools cover just themselves. The input's type
+   * comes from `input`, so a shared askFirst written for a narrower input still fits.
+   */
+  askFirst?: NoInfer<{
     covers(input: Input): PermissionScope[];
+    /**
+     * What it covers when that depends on where it acts, such as a browser tab's site, which the
+     * engine knows and the model doesn't say. Used instead of `covers`.
+     */
+    coversIn?(input: Input, context: ToolContext): Promise<PermissionScope[]>;
+    /** Asks in Manual even when the agent didn't flag it: an irreversible browser action. */
+    inManual?(input: Input): boolean;
+    /** Always on its card covers the project, with Allow once beside it (TP-301). */
+    always?: 'project';
+    /**
+     * The call as asked about, with what the engine resolved filled in, such as the tab it acts
+     * in: the approved call acts there, not wherever the agent is by then.
+     */
+    pin?(input: Input, context: ToolContext): Promise<Input>;
+    /** The call hands a browser tab to the user, who finishes a step only they can do. */
+    handover?(input: Input, context: ToolContext): Promise<Handover>;
     /** More scope keys whose refusal in the chat refuses this call too. */
     refusedBy?(input: Input): string[];
     /** Every call asks, whatever the mode, and the answer holds for that call only. */
     once?: boolean;
     /** What the card asks, when the call's label can't say it without looking something up. */
     describe?(input: Input, context: ToolContext): Promise<string>;
-  };
+  }>;
   run(input: Input, context: ToolContext): Promise<unknown>;
 }
 

@@ -50,6 +50,7 @@ function approval(status: Approval['status']): Approval {
       covers: [],
       refusedBy: [],
       once: false,
+      always: 'chat',
     },
     status,
     createdAt: 1,

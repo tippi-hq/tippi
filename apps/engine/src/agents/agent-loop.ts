@@ -21,7 +21,7 @@ import {
   type StageContext,
   StepEntry,
 } from '../tasks/stage-context.js';
-import { runTool, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
+import { runTool, Screenshot, ToolOutput, toolContextOf, toolLabel } from '../tools/run-tool.js';
 import { SHELL_GROUP } from '../tools/shell.js';
 import { type EngineTool, modelInput } from '../tools/tool.js';
 import { ModelFailure } from './model-failure.js';
@@ -118,7 +118,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
             engineTool,
             call.toolName,
             call.input,
-            toolContextOf(context, nestedUnder(call.toolCallId, options.onStep), options.release),
+            toolContextOf(
+              context,
+              `${context.pass}:${turnNumber}:${call.toolCallId}`,
+              nestedUnder(call.toolCallId, options.onStep),
+              options.release,
+            ),
           ),
         );
       } catch (error) {
@@ -132,7 +137,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<{ text: s
         state: output.ok ? 'done' : 'failed',
         output: resultText(output),
       });
-      results.content.push(toolResult(call, output));
+      results.content.push(toolResult(call, output, true));
     }
     if (waiting) throw waiting;
     messages.push(results);
@@ -168,21 +173,30 @@ export function journaledTurns(journal: readonly JournalEntry[]): ModelMessage[]
       const recorded = ToolOutput.safeParse(steps.get(`${pass}:tool:${number}:${call.toolCallId}`));
       // Every call needs a result, even one the reply stopped before, or still waits to approve.
       const missing = { ok: false as const, error: 'No result: the reply stopped or is waiting.' };
-      return toolResult(call, recorded.success ? recorded.data : missing);
+      // An earlier reply's screenshots aren't sent again with every later message.
+      return toolResult(call, recorded.success ? recorded.data : missing, false);
     });
     messages.push({ role: 'tool', content });
   }
   return messages;
 }
 
-function toolResult(call: Turn['toolCalls'][number], output: ToolOutput) {
+function toolResult(call: Turn['toolCalls'][number], output: ToolOutput, images: boolean) {
+  const shot = output.ok ? Screenshot.safeParse(output.value) : undefined;
   return {
     type: 'tool-result' as const,
     toolCallId: call.toolCallId,
     toolName: call.toolName,
-    output: output.ok
-      ? { type: 'json' as const, value: JSON.parse(JSON.stringify(output.value)) }
-      : { type: 'error-text' as const, value: output.error },
+    output: !output.ok
+      ? { type: 'error-text' as const, value: output.error }
+      : shot?.success
+        ? images
+          ? {
+              type: 'content' as const,
+              value: [{ type: 'image-data' as const, ...shot.data.screenshot }],
+            }
+          : { type: 'text' as const, value: '(A screenshot of the page was shown here.)' }
+        : { type: 'json' as const, value: JSON.parse(JSON.stringify(output.value)) },
   };
 }
 

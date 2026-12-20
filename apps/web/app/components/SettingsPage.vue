@@ -4,7 +4,7 @@ defineProps<{ title: string; description?: string }>();
 </script>
 
 <template>
-  <UDashboardPanel :ui="{ body: 'gap-0 p-0 sm:p-0' }">
+  <UDashboardPanel :ui="{ body: 'gap-0 p-0 sm:gap-0 sm:p-0' }">
     <template #body>
       <div class="tp-stagger mx-auto flex w-full max-w-180 flex-col gap-7 px-8 pt-9 pb-14">
         <header class="flex flex-col gap-2.5">

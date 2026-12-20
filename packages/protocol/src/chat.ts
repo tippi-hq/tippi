@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChromeDownloadPart, Handover } from './browser.js';
 import { Id, Timestamp } from './ids.js';
 import { PermissionMode, PermissionScope } from './permissions.js';
 import { ChatMovedPart, InstructionsPart, ProjectCreatedPart, ProjectsPart } from './project.js';
@@ -82,6 +83,7 @@ export const MessagePart = z.discriminatedUnion('type', [
   ProjectsPart,
   InstructionsPart,
   ChatMovedPart,
+  ChromeDownloadPart,
 ]);
 export type MessagePart = z.infer<typeof MessagePart>;
 
@@ -139,6 +141,13 @@ export const Approval = z.object({
     refusedBy: z.array(z.string()).default([]),
     /** Asked about this one call, and the answer isn't kept: how lifting a refusal is confirmed. */
     once: z.boolean().default(false),
+    /**
+     * What Always on its card covers: the rest of the chat, or the project. A project-wide one
+     * (an irreversible browser action) also offers Allow once, and its Deny holds for the call.
+     */
+    always: z.enum(['chat', 'project']).default('chat'),
+    /** A browser tab handed to the user, approved as the page moves on or when handed back. */
+    handover: Handover.optional(),
   }),
   /** `expired`: the agent stopped waiting before the user decided, so nothing was done. */
   status: z.enum(['pending', 'approved', 'declined', 'done', 'expired']),
@@ -148,10 +157,14 @@ export const Approval = z.object({
 export type Approval = z.infer<typeof Approval>;
 
 /**
- * `approve` allows what the action covers for the rest of the chat; `decline` refuses it for the
- * rest of the chat. There is no one-time answer.
+ * `approve` allows what the action covers for the rest of the chat, or the project for an action
+ * whose Always covers it; `decline` refuses it for the rest of the chat. `once` answers this call
+ * only, where its card offers that.
  */
-export const DecideApproval = z.object({ decision: z.enum(['approve', 'decline']) });
+export const DecideApproval = z.object({
+  decision: z.enum(['approve', 'decline']),
+  once: z.boolean().optional(),
+});
 export type DecideApproval = z.infer<typeof DecideApproval>;
 
 /** Without `projectId`, the chat starts in the default project. */

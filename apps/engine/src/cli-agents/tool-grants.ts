@@ -1,7 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { type ToolOutput, toolLabel } from '../tools/run-tool.js';
+import { newId } from '../ids.js';
+import { Screenshot, type ToolOutput, toolLabel } from '../tools/run-tool.js';
 import { type EngineTool, modelInput } from '../tools/tool.js';
 
 /** The MCP server name CLI agents see; their tool names become `mcp__tippi__<tool>`. */
@@ -40,7 +41,6 @@ const CallToolParams = z.object({
  */
 export class ToolGrants {
   readonly #grants = new Map<string, GrantSpec>();
-  #calls = 0;
 
   constructor(private readonly baseUrl: () => string) {}
 
@@ -86,14 +86,19 @@ export class ToolGrants {
       const tool = spec.tools.find((candidate) => candidate.name === params.name);
       if (!tool) return errorResult(`Unknown tool ${params.name}`);
       const input = params.arguments ?? {};
-      this.#calls += 1;
       const output = await spec.run(tool, input, {
-        callId: `mcp-${this.#calls}`,
+        // Unique across engine restarts too: an effect a call has is keyed by it.
+        callId: `mcp-${newId()}`,
         tool: tool.name,
         label: toolLabel(tool, tool.name, input),
         signal: hungUp.signal,
       });
       if (!output.ok) return errorResult(output.error);
+      const shot = Screenshot.safeParse(output.value);
+      if (shot.success) {
+        const { data, mediaType } = shot.data.screenshot;
+        return { content: [{ type: 'image' as const, data, mimeType: mediaType }] };
+      }
       return { content: [{ type: 'text' as const, text: JSON.stringify(output.value) }] };
     });
     // One HTTP request carries one call: closed before it is answered, the agent gave up on it.

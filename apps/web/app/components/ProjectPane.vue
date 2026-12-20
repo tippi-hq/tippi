@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { Attachment, ProjectEntry, ServerEvent } from '@tippi/protocol';
+import { CHAT_MIN, fitPaneWidth, PANE_MIN } from '~/composables/usePaneWidth';
 
-/** The chat's side panel: its artifacts, the project's terminal and its files (WS-4). */
-const props = defineProps<{ projectId: string; artifacts: Attachment[] }>();
-const emit = defineEmits<{ close: [] }>();
+/** The chat's side panel: its artifacts, its browser tabs, the project's terminal and files (WS-4). */
+const props = defineProps<{ projectId: string; sessionId: string; artifacts: Attachment[] }>();
+const emit = defineEmits<{ close: []; 'hand-back': [approvalId: string] }>();
 const tab = defineModel<string>('tab', { required: true });
 const tippi = useTippi();
 const toast = useToast();
@@ -11,6 +12,7 @@ const openFile = useOpenFile();
 
 const TABS = [
   { label: 'Artifacts', value: 'artifacts' },
+  { label: 'Browser', value: 'browser' },
   { label: 'Terminal', value: 'terminal' },
   { label: 'Files', value: 'files' },
 ];
@@ -68,13 +70,65 @@ async function run() {
   running.value = false;
 }
 
+// Width: dragged from the panel's edge, so the chat beside it can be as narrow as the user likes.
+const { width, reset } = usePaneWidth(tab);
+const aside = ref<HTMLElement>();
+const resizing = ref(false);
+const room = () => aside.value?.parentElement?.clientWidth ?? window.innerWidth;
+
+function startResize(event: PointerEvent) {
+  const handle = event.currentTarget;
+  if (!(handle instanceof HTMLElement)) return;
+  const startX = event.clientX;
+  const startWidth = aside.value?.offsetWidth ?? width.value;
+  const available = room();
+  const move = (each: PointerEvent) => {
+    width.value = fitPaneWidth(startWidth + startX - each.clientX, available);
+  };
+  handle.setPointerCapture(event.pointerId);
+  resizing.value = true;
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener(
+    'lostpointercapture',
+    () => {
+      handle.removeEventListener('pointermove', move);
+      resizing.value = false;
+    },
+    { once: true },
+  );
+}
+
+function nudge(by: number) {
+  width.value = fitPaneWidth((aside.value?.offsetWidth ?? width.value) + by, room());
+}
+
 useEngineEvents(onEvent);
 watch(path, loadFiles);
 watch(tab, (value) => value === 'files' && loadFiles());
 </script>
 
 <template>
-  <aside aria-label="Side panel" class="flex min-w-0 flex-col">
+  <aside
+    ref="aside"
+    aria-label="Side panel"
+    class="relative flex min-w-0 flex-col"
+    :class="resizing && 'select-none'"
+    :style="{ width: `${width}px`, minWidth: `${PANE_MIN}px`, maxWidth: `calc(100% - ${CHAT_MIN}px)` }"
+  >
+    <hr
+      aria-orientation="vertical"
+      aria-label="Resize the side panel"
+      :aria-valuenow="width"
+      :aria-valuemin="PANE_MIN"
+      tabindex="0"
+      title="Drag to resize. Double-click for the usual width."
+      class="absolute inset-y-0 -start-1 z-10 m-0 h-auto w-2 border-0 cursor-col-resize outline-none transition-colors hover:bg-(--border-strong) focus-visible:bg-(--border-strong)"
+      :class="resizing && 'bg-(--border-strong)'"
+      @pointerdown.prevent="startResize"
+      @dblclick="reset"
+      @keydown.left.prevent="nudge(16)"
+      @keydown.right.prevent="nudge(-16)"
+    />
     <div class="flex h-11 shrink-0 items-center gap-2 border-b border-(--border) ps-2.5 pe-2.5">
       <div role="tablist" aria-label="Side panel" class="flex min-w-0 flex-1 items-center gap-0.5">
         <button
@@ -103,6 +157,12 @@ watch(tab, (value) => value === 'files' && loadFiles());
     </div>
 
     <ArtifactsView v-if="tab === 'artifacts'" :project-id="projectId" :artifacts="artifacts" />
+    <BrowserView
+      v-else-if="tab === 'browser'"
+      :project-id="projectId"
+      :session-id="sessionId"
+      @hand-back="(approvalId) => emit('hand-back', approvalId)"
+    />
 
     <div v-else class="flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">

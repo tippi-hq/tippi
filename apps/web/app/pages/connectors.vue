@@ -195,7 +195,7 @@ onMounted(() =>
 </script>
 
 <template>
-  <UDashboardPanel id="connectors" :ui="{ body: 'flex-row gap-0 p-0 sm:p-0' }">
+  <UDashboardPanel id="connectors" :ui="{ body: 'flex-row gap-0 p-0 sm:gap-0 sm:p-0' }">
     <template #body>
       <div class="flex min-w-0 flex-1 flex-col">
         <UDashboardNavbar title="Connectors" :ui="{ root: 'gap-2', title: 'flex-1' }">

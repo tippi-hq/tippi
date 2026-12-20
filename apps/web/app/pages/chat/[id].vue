@@ -4,6 +4,7 @@ import {
   type Approval,
   type Attachment,
   DEFAULT_PERMISSION_MODE,
+  type DecideApproval,
   FINAL_TASK_STATES,
   type Message,
   type PermissionMode,
@@ -146,6 +147,8 @@ function onEvent(event: ServerEvent) {
   }
   if (event.type === 'approval' && event.approval.sessionId === sessionId.value) {
     upsertIn(approvals.value, event.approval);
+    // A step only the user can do happens in the live view.
+    if (event.approval.status === 'pending' && event.approval.action.handover) openPane('browser');
     return;
   }
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
@@ -199,8 +202,23 @@ async function send() {
   sending.value = false;
 }
 
-function decide(approval: Approval, decision: 'approve' | 'decline') {
-  return act(async () => upsertIn(approvals.value, await tippi.approvals.decide(approval.id, { decision })));
+function decide(approval: Approval, answer: DecideApproval) {
+  return act(async () => upsertIn(approvals.value, await tippi.approvals.decide(approval.id, answer)));
+}
+
+/** Hand back: the handover the tab is under is done. */
+function handBack(approvalId: string) {
+  const approval = approvals.value.find(
+    (each) => each.status === 'pending' && each.id === approvalId,
+  );
+  if (approval) return decide(approval, { decision: 'approve', once: true });
+}
+
+function popOut() {
+  const projectId = session.value?.projectId;
+  if (!projectId) return;
+  openPane('browser');
+  return act(() => tippi.browser.popOut(projectId));
 }
 
 function stop() {
@@ -264,7 +282,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <UDashboardPanel id="chat" :ui="{ body: 'flex-row gap-0 p-0 sm:p-0' }">
+  <UDashboardPanel id="chat" :ui="{ body: 'flex-row gap-0 p-0 sm:gap-0 sm:p-0' }">
     <template #body>
       <div class="flex min-w-0 flex-1 flex-col">
         <Teleport defer to="#top-bar">
@@ -290,7 +308,7 @@ onUnmounted(() => {
                 variant="ghost"
                 square
                 :aria-pressed="paneOpen"
-                aria-label="Toggle the side panel: artifacts, terminal and files"
+                aria-label="Toggle the side panel: artifacts, browser, terminal and files"
                 :ui="{ leadingIcon: 'size-4' }"
                 @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
               />
@@ -308,7 +326,14 @@ onUnmounted(() => {
                 :archived="readOnly"
                 @retry="retry(entry.message)"
               />
-              <ApprovalCard v-else :id="entry.id" :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
+              <ApprovalCard
+                v-else
+                :id="entry.id"
+                :approval="entry.approval"
+                @decide="(answer) => decide(entry.approval, answer)"
+                @show-browser="openPane('browser')"
+                @pop-out="popOut"
+              />
               <NotificationPrompt
                 v-if="agent && notificationPrompt?.messageId === entry.id"
                 :state="notificationPrompt.state"
@@ -357,9 +382,11 @@ onUnmounted(() => {
         v-if="paneOpen && session"
         v-model:tab="paneTab"
         :project-id="session.projectId"
+        :session-id="session.id"
         :artifacts="artifacts"
-        class="w-90 shrink-0 border-s border-(--border) max-md:hidden"
+        class="shrink-0 border-s border-(--border) max-md:hidden"
         @close="paneOpen = false"
+        @hand-back="handBack"
       />
     </template>
   </UDashboardPanel>

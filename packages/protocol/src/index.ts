@@ -1,5 +1,6 @@
 export * from './agent.js';
 export * from './api.js';
+export * from './browser.js';
 export * from './chat.js';
 export * from './connectors.js';
 export * from './events.js';

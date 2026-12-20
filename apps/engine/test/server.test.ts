@@ -351,6 +351,44 @@ describe('engine API v1', () => {
     });
     socket.close();
   });
+
+  it('shows a chat’s browser tabs over the live view socket, only with the token', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    const url = `ws://${host}/v1/browser/live?session=${session.id}`;
+    const statusOf = (socket: WebSocket) =>
+      new Promise((resolve) =>
+        socket.on('unexpected-response', (_request, response) => resolve(response.statusCode)),
+      );
+    expect(await statusOf(new WebSocket(url))).toBe(401);
+    const headers = { authorization: auth.authorization ?? '' };
+    expect(
+      await statusOf(new WebSocket(`ws://${host}/v1/browser/live?session=${newId()}`, { headers })),
+    ).toBe(404);
+
+    const socket = new WebSocket(url, { headers });
+    const first = new Promise((resolve, reject) => {
+      socket.on('message', (data) => resolve(JSON.parse(String(data))));
+      socket.on('error', reject);
+    });
+    expect(await first).toEqual({ type: 'tabs', state: 'closed', tabs: [], shown: null });
+    socket.close();
+  });
+
+  it('reports a project’s browser and stops it', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    const state = await inject('GET', `/v1/projects/${session.projectId}/browser`);
+    expect(state.json()).toEqual({ projectId: session.projectId, state: 'closed', tabs: [] });
+    expect(
+      (await inject('POST', `/v1/projects/${session.projectId}/browser/stop`)).statusCode,
+    ).toBe(204);
+    expect((await inject('POST', '/v1/browser/stop')).statusCode).toBe(204);
+    expect((await inject('GET', '/v1/projects/nope/browser')).statusCode).toBe(400);
+    expect((await inject('GET', `/v1/projects/${newId()}/browser`)).statusCode).toBe(404);
+  });
 });
 
 describe('engine time zone', () => {

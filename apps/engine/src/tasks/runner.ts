@@ -102,9 +102,12 @@ export class TaskRunner {
     const { tasks, clock } = this.deps;
     let task = await tasks.get(job.tenantId, taskId);
     if (!task || isFinal(task) || task.pausedAt !== null) return;
+    // The task before its job, as a kill or a wake holds them.
+    const complete = <T>(fn: (tx: Tx) => Promise<T>) =>
+      jobContext.complete(fn, (tx) => tasks.lock(tx, job.tenantId, taskId));
 
     if (task.expiresAt !== null && clock.now() >= task.expiresAt) {
-      await jobContext.complete((tx) => this.#finish(tx, job.tenantId, taskId, 'expired'));
+      await complete((tx) => this.#finish(tx, job.tenantId, taskId, 'expired'));
       return;
     }
 
@@ -128,7 +131,7 @@ export class TaskRunner {
 
     const handlers = this.deps.handlers(task.kind);
     if (!handlers) {
-      await jobContext.complete((tx) =>
+      await complete((tx) =>
         this.#apply(
           tx,
           job.tenantId,
@@ -177,7 +180,7 @@ export class TaskRunner {
     }
     if (cancel.signal.aborted) return;
     tracker.add({ timeMs: clock.now() - started });
-    await jobContext.complete((tx) => this.#apply(tx, job.tenantId, taskId, stage, outcome, usage));
+    await complete((tx) => this.#apply(tx, job.tenantId, taskId, stage, outcome, usage));
   }
 
   /** A job that failed for good: the task stops and asks its owner rather than failing silently. */

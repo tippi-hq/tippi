@@ -7,6 +7,8 @@ import {
   ArtifactVersion,
   Attachment,
   AvailableModel,
+  BrowserState,
+  ChromeSetup,
   CodexStatus,
   ComposioSetup,
   Connector,
@@ -305,6 +307,22 @@ export class TippiClient {
     check: () => this.#request(NoContent, 'POST', '/v1/updates/check'),
     install: () => this.#request(NoContent, 'POST', '/v1/updates/install'),
     dismiss: () => this.#request(NoContent, 'POST', '/v1/updates/dismiss'),
+  };
+
+  /** The agents' browser (TP-301). Progress and changes arrive as `browser*` events. */
+  browser = {
+    setup: () => this.#request(ChromeSetup, 'GET', '/v1/browser/setup'),
+    /** Starts the Chrome download, or a Retry. */
+    download: () => this.#request(NoContent, 'POST', '/v1/browser/setup/download'),
+    cancel: () => this.#request(NoContent, 'POST', '/v1/browser/setup/cancel'),
+    state: (projectId: string) =>
+      this.#request(BrowserState, 'GET', `/v1/projects/${projectId}/browser`),
+    stop: (projectId: string) =>
+      this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/stop`),
+    popOut: (projectId: string) =>
+      this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/pop-out`),
+    bringBack: (projectId: string) =>
+      this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/bring-back`),
   };
 
   async #request<T extends z.ZodType>(

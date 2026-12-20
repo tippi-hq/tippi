@@ -102,6 +102,10 @@ onMounted(async () => {
       </SettingsRow>
     </SettingsSection>
 
+    <SettingsSection title="Browser use">
+      <ChromeSetupRow />
+    </SettingsSection>
+
     <SettingsSection v-if="updates.status.value" title="Updates">
       <UpdateVersionRow :status="updates.status.value" />
       <SettingsRow

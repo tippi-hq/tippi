@@ -15,7 +15,7 @@ import { sessionPath } from '../projects/paths.js';
 import { type Sandbox, SandboxError } from '../sandbox/sandbox.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
-import type { ReleaseFn } from '../tasks/release-gate.js';
+import { actionKey, type ReleaseFn } from '../tasks/release-gate.js';
 import { EscalationError, recordedStep, type StageContext } from '../tasks/stage-context.js';
 import { runTool, toolContextOf } from '../tools/run-tool.js';
 import { SHELL_GROUP } from '../tools/shell.js';
@@ -84,6 +84,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
     // lends snapshot before they change anything.
     const ownTools = options.tools.some((tool) => tool.group === SHELL_GROUP);
     if (ownTools) await snapshotBefore(options.snapshots, projectId, `${options.kind} reply`);
+    const replayId = replayIds();
     const grant = options.grants.grant({
       tools: options.tools,
       // Tool calls come back over HTTP: bound to this step, an approved action runs as part of
@@ -100,6 +101,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         options.onStep({ ...step, state: 'running' });
         const toolContext = toolContextOf(
           context,
+          replayId(tool.name, input),
           nestedUnder(callId, options.onStep),
           options.release,
         );
@@ -261,4 +263,18 @@ function escapedJson(value: unknown): string {
     /[<>&]/g,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
+}
+
+/**
+ * Call ids for one CLI reply. A rerun after a crash makes the same calls again: the nth call of a
+ * tool with an input keeps its id, so a page step it carried out is found rather than done twice.
+ */
+export function replayIds(): (tool: string, input: unknown) => string {
+  const made = new Map<string, number>();
+  return (tool, input) => {
+    const key = actionKey(tool, input);
+    const nth = (made.get(key) ?? 0) + 1;
+    made.set(key, nth);
+    return `cli:${key}:${nth}`;
+  };
 }

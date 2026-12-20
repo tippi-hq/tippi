@@ -5,6 +5,7 @@ import type { Approvals } from '../chat/approvals.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
 import { type ChatPermission, listAnswers, lockChat } from '../permissions/chat-permissions.js';
+import { listProjectAllows } from '../permissions/project-permissions.js';
 import { ToolOutput } from '../tools/run-tool.js';
 import { coverage, type EngineTool, type ToolContext } from '../tools/tool.js';
 import { ApprovalWait, type StageContext } from './stage-context.js';
@@ -62,18 +63,32 @@ export function releaseGate(
   const { task } = stage;
   return async (tool, input, label, context, askFirst) => {
     const sessionId = task.sessionId;
-    const key = actionKey(tool.name, input);
+    // A page-changing step is its one call: its answer and its effect are that call's alone.
+    const key = actionKey(tool.name, tool.actsOutside ? { input, call: context.callId } : input);
     // Asked already in this task (before a replay or restart): its answer stands. Sandbox work
     // that was carried out is done, though: the same call again is new work.
     let approval = await deps.approvals.forAction(task.tenantId, task.id, key);
-    if (approval?.status === 'done' && !tool.external) approval = undefined;
+    if (approval?.status === 'done' && !tool.external && !tool.actsOutside) approval = undefined;
     if (!approval) {
+      const pin = tool.askFirst?.pin;
+      const pinned = pin ? Fields.parse(await pin(input, context)) : input;
       // A call asked about once, such as lifting a refusal, asks every time and covers nothing else.
       const once = tool.askFirst?.once === true;
-      const covers = once ? [] : coverage(tool, input);
+      const where = tool.askFirst?.coversIn;
+      const covers = once ? [] : where ? await where(pinned, context) : coverage(tool, pinned);
       const refusedBy = tool.askFirst?.refusedBy?.(input) ?? [];
       const manual = (task.scope.mode ?? 'manual') === 'manual';
-      const mustAsk = askFirst || (manual && tool.external !== undefined);
+      const mustAsk =
+        askFirst ||
+        (manual && (tool.external !== undefined || tool.askFirst?.inManual?.(input) === true));
+      const always = tool.askFirst?.always ?? 'chat';
+      // Project-wide allows count, under the chat's own answers: a Deny in the chat still holds.
+      const answersIn = async (db: typeof deps.db.kysely, chat: string) => [
+        ...(always === 'project' && task.projectId
+          ? await listProjectAllows(db, task.tenantId, task.projectId)
+          : []),
+        ...(await listAnswers(db, task.tenantId, chat)),
+      ];
       const judge = (answers: ChatPermission[]): Verdict => {
         if (once) return 'ask';
         const byKey = new Map(answers.map((answer) => [answer.key, answer]));
@@ -84,18 +99,17 @@ export function releaseGate(
         const allowed = covers.every((scope) => byKey.get(scope.key)?.answer === 'allow');
         return !mustAsk || allowed ? 'run' : 'ask';
       };
-      let verdict = judge(
-        sessionId ? await listAnswers(deps.db.kysely, task.tenantId, sessionId) : [],
-      );
+      let verdict = judge(sessionId ? await answersIn(deps.db.kysely, sessionId) : []);
       if (verdict === 'ask' && !sessionId) {
         return note('Nobody is here to approve that. Describe what you would do instead.');
       }
       if (verdict === 'ask' && sessionId) {
-        const asked = (await tool.askFirst?.describe?.(input, context)) ?? label;
+        const asked = (await tool.askFirst?.describe?.(pinned, context)) ?? label;
+        const handover = await tool.askFirst?.handover?.(pinned, context);
         approval = await transaction(deps.db, async (tx) => {
           // Judged again with the chat held, in case an answer landed meanwhile.
           await lockChat(deps.db, tx, task.tenantId, sessionId);
-          verdict = judge(await listAnswers(tx.db, task.tenantId, sessionId));
+          verdict = judge(await answersIn(tx.db, sessionId));
           if (verdict !== 'ask') return undefined;
           return deps.approvals.add(tx, {
             tenantId: task.tenantId,
@@ -107,10 +121,12 @@ export function releaseGate(
               tool: tool.name,
               actionType: tool.external?.actionType ?? tool.name,
               label: asked,
-              input,
+              input: pinned,
               covers,
               refusedBy,
               once,
+              always,
+              ...(handover ? { handover } : {}),
             },
           });
         });
@@ -122,7 +138,12 @@ export function releaseGate(
         };
       }
       if (!approval) {
-        return carryOut(stage, tool, input, context, tool.external ? effectKey(key) : undefined);
+        const effect = tool.external
+          ? effectKey(key)
+          : tool.actsOutside
+            ? callEffect(context)
+            : undefined;
+        return carryOut(stage, tool, pinned, context, effect);
       }
     }
     if (approval.status === 'pending') {
@@ -143,7 +164,7 @@ export function releaseGate(
       tool,
       approval,
       context,
-      approvedEffect(stage, tool, approval, key),
+      approvedEffect(stage, tool, approval, key, context),
     );
   };
 }
@@ -156,26 +177,39 @@ function effectKey(actionKey: string): string {
   return `action:${actionKey}`;
 }
 
+/** A page-changing step's key, asked about or not: its call, as a replay makes it again. */
+function callEffect(context: ToolContext): string {
+  return `call:${context.callId}`;
+}
+
+/** Whether the task recorded the intent of an effect under this key, before this pass. */
+function ran(stage: StageContext, key: string): boolean {
+  return stage.journal.some(
+    (entry) =>
+      entry.kind === 'effect.intent' &&
+      EffectIntent.safeParse(entry.data).data?.key.endsWith(`:${key}`),
+  );
+}
+
 const EffectIntent = z.object({ key: z.string() });
+const Fields = z.record(z.string(), z.unknown());
 
 /**
- * What an approved call runs as. Sandbox work runs once per approval. An external action shares
- * its unasked key, except one an older engine carried out under its approval's id.
+ * What an approved call runs as. Sandbox work runs once per approval, and a page-changing step
+ * once per call. An external action shares its unasked key, except one an older engine carried
+ * out under its approval's id.
  */
 function approvedEffect(
   stage: StageContext,
   tool: EngineTool,
   approval: Approval,
   actionKey: string,
+  context: ToolContext,
 ): string {
+  if (tool.actsOutside) return callEffect(context);
   const own = `approved:${approval.id}`;
   if (!tool.external) return own;
-  const ranAsOwn = stage.journal.some(
-    (entry) =>
-      entry.kind === 'effect.intent' &&
-      EffectIntent.safeParse(entry.data).data?.key.endsWith(`:${own}`),
-  );
-  return ranAsOwn ? own : effectKey(actionKey);
+  return ran(stage, own) ? own : effectKey(actionKey);
 }
 
 /**
@@ -214,7 +248,14 @@ async function answered(
   if (approval.status !== 'approved' && approval.status !== 'done') {
     return { ok: false, error: `Not done: nobody approved it in time (${action.label}).` };
   }
-  const output = await carryOut(stage, tool, action.input, context, effect);
+  // Approved where it was asked: a browser tab that went on to another site isn't covered.
+  const stillCovered = async () => {
+    const where = tool.askFirst?.coversIn;
+    if (!where) return true;
+    const keys = (scopes: readonly { key: string }[]) => scopes.map((scope) => scope.key).join();
+    return keys(await where(action.input, context)) === keys(action.covers);
+  };
+  const output = await carryOut(stage, tool, action.input, context, effect, stillCovered);
   if (output.ok && approval.status === 'approved') {
     await transaction(deps.db, (tx) =>
       deps.approvals.markDone(tx, stage.task.tenantId, approval.id),
@@ -235,8 +276,17 @@ async function carryOut(
   input: Record<string, unknown>,
   context: ToolContext,
   effectKey: string | undefined,
+  /** Checked just before it runs: false, and it isn't done. */
+  stillCovered: () => Promise<boolean> = async () => true,
 ): Promise<ToolOutput> {
   const run = async (): Promise<ToolOutput> => {
+    if (!(await stillCovered())) {
+      return {
+        ok: false,
+        error:
+          'Not done: the page is on another site than the one the user approved. Look at it again, and ask again if it still needs doing.',
+      };
+    }
     const value = await tool.run(tool.input.parse(input), context);
     return { ok: true, value: value ?? null };
   };

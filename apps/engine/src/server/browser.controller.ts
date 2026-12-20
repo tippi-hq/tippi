@@ -1,0 +1,68 @@
+import { Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
+import { type BrowserState, type ChromeSetup, Id } from '@tippi/protocol';
+import type { Engine } from '../engine.js';
+import { log } from '../log.js';
+import { ENGINE } from './engine.token.js';
+import { parseInput } from './validation.js';
+
+/** The agents' browser (TP-301): the Chrome it runs, and each project's browser. */
+@Controller('v1')
+export class BrowserController {
+  constructor(@Inject(ENGINE) private readonly engine: Engine) {}
+
+  @Get('browser/setup')
+  setup(): Promise<ChromeSetup> {
+    return this.engine.browser.chrome.refresh();
+  }
+
+  /** Download, or Retry: it answers at once and reports progress as events. */
+  @Post('browser/setup/download')
+  @HttpCode(204)
+  download(): void {
+    this.engine.browser.chrome
+      .download()
+      .catch((error: unknown) => log.warn('browser.download_failed', { error: String(error) }));
+  }
+
+  @Post('browser/setup/cancel')
+  @HttpCode(204)
+  cancel(): void {
+    this.engine.browser.chrome.cancel();
+  }
+
+  /** The menu bar's Stop the browser: every project's. */
+  @Post('browser/stop')
+  @HttpCode(204)
+  async stopAll(): Promise<void> {
+    await this.engine.browser.browsers.stopAll();
+  }
+
+  @Get('projects/:id/browser')
+  async state(@Param('id') id: string): Promise<BrowserState> {
+    return this.engine.browser.browsers.state(await this.#project(id));
+  }
+
+  @Post('projects/:id/browser/stop')
+  @HttpCode(204)
+  async stop(@Param('id') id: string): Promise<void> {
+    await this.engine.browser.browsers.stop(await this.#project(id));
+  }
+
+  /** Show it in a real window, for a passkey or a site that needs one. */
+  @Post('projects/:id/browser/pop-out')
+  @HttpCode(204)
+  async popOut(@Param('id') id: string): Promise<void> {
+    await this.engine.browser.browsers.popOut(await this.#project(id));
+  }
+
+  @Post('projects/:id/browser/bring-back')
+  @HttpCode(204)
+  async bringBack(@Param('id') id: string): Promise<void> {
+    await this.engine.browser.browsers.bringBack(await this.#project(id));
+  }
+
+  async #project(id: string): Promise<string> {
+    const row = await this.engine.projects.row(this.engine.tenantId, parseInput(Id, id));
+    return row.id;
+  }
+}

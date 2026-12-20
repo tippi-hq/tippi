@@ -1,5 +1,5 @@
 import type { ReplyStep } from '@tippi/protocol';
-import type { ToolOutput } from '../tools/run-tool.js';
+import { Screenshot, type ToolOutput } from '../tools/run-tool.js';
 
 type WithoutAt<Step> = Step extends unknown ? Omit<Step, 'at'> : never;
 
@@ -46,6 +46,7 @@ export function tail(text: string): string {
 export function resultText(output: ToolOutput): string {
   if (!output.ok) return head(output.error);
   const { value } = output;
+  if (Screenshot.safeParse(value).success) return 'A screenshot of the page';
   return head(typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? ''));
 }
 

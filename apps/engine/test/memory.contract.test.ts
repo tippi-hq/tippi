@@ -210,6 +210,7 @@ describe.each(DATABASE_KINDS)('memory (%s)', (kind) => {
       taskId: newId(),
       projectId: PROJECT,
       sessionId: null,
+      callId: 'call-1',
       signal: new AbortController().signal,
     };
     await rememberTool.run(

@@ -1,4 +1,5 @@
 import type { Stage } from '@tippi/protocol';
+import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { transaction } from '../src/db/transaction.js';
@@ -347,6 +348,44 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
     const jobs = await harness.db.kysely.selectFrom('jobs').select('id').execute();
     const dead = await harness.db.kysely.selectFrom('dead_jobs').select('id').execute();
     expect([jobs.length, dead.length]).toEqual([0, 0]);
+  });
+
+  it('kills a task as its stage commits, without deadlock', async () => {
+    let started = () => {};
+    const stageStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let goOn = () => {};
+    const killHeld = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    let returned = () => {};
+    const stageReturned = new Promise<void>((resolve) => {
+      returned = resolve;
+    });
+    handlers.set('racing', {
+      ...simple,
+      frame: async () => {
+        started();
+        await killHeld;
+        returned();
+        return { kind: 'advance', note: 'ok' };
+      },
+    });
+    const task = await create({ kind: 'racing' });
+    await stageStarted;
+    // A kill holds the task, then removes its job, while the stage's outcome commits. Waiting on
+    // the commit is how they would deadlock, so the kill gives up rather than wait.
+    await transaction(harness.db, async (tx) => {
+      if (tx.dialect === 'postgres') await sql`SET LOCAL lock_timeout = '500ms'`.execute(tx.db);
+      await harness.tasks.lock(tx, 'tenant', task.id);
+      goOn();
+      await stageReturned;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await tx.db.deleteFrom('jobs').where('dedupe_key', '=', `task:${task.id}`).execute();
+    });
+    await harness.runner.kill('tenant', task.id);
+    expect((await settled(task.id, ['discarded'])).state).toBe('discarded');
   });
 
   it('stops showing a call held for the user once its run is over', async () => {

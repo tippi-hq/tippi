@@ -1,6 +1,7 @@
 import { createServer as createNetServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import {
+  type BrowsersLine,
   type DesktopNotice,
   type PowerLine,
   type RecentChatsLine,
@@ -63,7 +64,9 @@ async function main(): Promise<void> {
   // until the ready line is out. Power lines (when to wake the Mac for a scheduled run) go the
   // same way.
   let held: string[] | undefined = [];
-  const toShell = (value: DesktopNotice | PowerLine | RecentChatsLine | UpdateLine) => {
+  const toShell = (
+    value: DesktopNotice | PowerLine | RecentChatsLine | UpdateLine | BrowsersLine,
+  ) => {
     const line = `${JSON.stringify(value)}\n`;
     if (held) held.push(line);
     else process.stdout.write(line);
@@ -73,6 +76,7 @@ async function main(): Promise<void> {
     engine.recentChats.start(engine.tenantId, toShell);
     startPower(engine, engine.tenantId, toShell);
     await engine.updater.start(toShell);
+    engine.browser.toShell(toShell);
   }
   await engine.start();
   await app.listen(port, config.host);

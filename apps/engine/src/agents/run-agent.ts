@@ -18,6 +18,7 @@ import type { TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
+import { SEES_IMAGES } from '../tools/run-tool.js';
 import { modelChain } from './model-chain.js';
 import { ModelFailure } from './model-failure.js';
 import type { OnStep } from './steps.js';
@@ -72,7 +73,7 @@ export async function runAgent(
   options: RunAgentOptions,
 ): Promise<string> {
   const { task } = context;
-  const tools = options.withTools === false ? [] : await deps.tools(task);
+  const allTools = options.withTools === false ? [] : await deps.tools(task);
   const news = await teamNews(deps.db, task.tenantId, task.projectId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});
@@ -116,9 +117,9 @@ export async function runAgent(
 
   const runOn = async (target: ModelTarget): Promise<string> => {
     // Local models mostly read text only, and an image would fail the whole reply.
-    const messages = LocalSourceKind.safeParse(target.kind).success
-      ? withoutImages(options.messages)
-      : options.messages;
+    const textOnly = LocalSourceKind.safeParse(target.kind).success;
+    const messages = textOnly ? withoutImages(options.messages) : options.messages;
+    const tools = textOnly ? allTools.filter((each) => !SEES_IMAGES.has(each.name)) : allTools;
     if (SubscriptionSourceKind.safeParse(target.kind).success) {
       // A CLI agent can't be paused, so its gated calls are held open until the user decides.
       try {

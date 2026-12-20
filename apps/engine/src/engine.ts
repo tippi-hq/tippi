@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
+import { type BrowserSetup, createBrowserSetup } from './browser/setup.js';
 import { Approvals, approvalDecided } from './chat/approvals.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
@@ -96,6 +97,7 @@ interface EngineParts {
   zone: { value: string };
   updater: Updater;
   recentChats: RecentChats;
+  browser: BrowserSetup;
 }
 
 /** How often to look for the Mac moving time zones. */
@@ -157,6 +159,8 @@ export class Engine {
   #zoneWatch: NodeJS.Timeout | undefined;
   /** The Mac menu bar's list of chats (APP-1). */
   readonly recentChats: RecentChats;
+  /** The agents' browser and the Chrome it runs (TP-301). */
+  readonly browser: BrowserSetup;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -193,6 +197,7 @@ export class Engine {
     this.updater = parts.updater;
     this.#zone = parts.zone;
     this.recentChats = parts.recentChats;
+    this.browser = parts.browser;
     this.#port = parts.port;
   }
 
@@ -291,6 +296,16 @@ export class Engine {
     const jobs = new JobStore({ db, clock, queue, events, zone: () => zone.value });
     const runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs, projects });
     const scheduler = new Scheduler({ db, clock, agents, projects, jobs, runs });
+    const browser = createBrowserSetup({
+      home: config.home,
+      tenantId: install.tenantId,
+      db,
+      clock,
+      events,
+      chat,
+      approvals,
+      files,
+    });
     const builtInTools = [
       webFetch,
       ...shellTools({ sandbox, snapshots, files }),
@@ -313,6 +328,7 @@ export class Engine {
         snapshots,
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
       }),
+      ...browser.tools,
     ];
     const tools = toolCatalog(builtInTools, (tenantId, projectId, keys) =>
       connectors.toolsFor(tenantId, projectId, keys),
@@ -365,6 +381,7 @@ export class Engine {
         sandbox,
         files,
         snapshots,
+        browsers: browser.browsers,
         tippiHome: config.home,
       }),
       chat,
@@ -397,6 +414,7 @@ export class Engine {
         gate,
       }),
       recentChats: new RecentChats({ db, events, approvals }),
+      browser,
     });
   }
 
@@ -430,6 +448,7 @@ export class Engine {
       this.#workers.push(worker);
     }
     await scheduleCleanup(this.db, this.queue, this.tenantId, this.clock.now());
+    await this.browser.start();
     // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
     process.env.TZ = this.#zone.value;
     this.#zoneWatch = setInterval(() => this.#checkZone(), ZONE_CHECK_MS);
@@ -452,6 +471,7 @@ export class Engine {
     this.updater.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();
+    await this.browser.close();
     await this.connectors.close();
     await this.memory.close();
     await this.#wake.close();

@@ -10,6 +10,14 @@ export const ToolOutput = z.union([
 ]);
 export type ToolOutput = z.infer<typeof ToolOutput>;
 
+/** A result the model looks at rather than reads: a browser screenshot (TP-301). */
+export const Screenshot = z.object({
+  screenshot: z.object({ mediaType: z.string(), data: z.string() }),
+});
+
+/** Tools that return a screenshot, left out for models that read text only. */
+export const SEES_IMAGES = new Set(['browser_screenshot']);
+
 /**
  * Validate a model-supplied input and run the tool, through the release gate if it has one. Failures
  * become data for the model, except an abort, a wait for approval and an escalation: those are
@@ -43,6 +51,7 @@ export async function runTool(
 /** What a tool may know about the task running it. */
 export function toolContextOf(
   context: StageContext,
+  callId: string,
   progress?: OnStep,
   release?: ReleaseFn,
 ): ToolContext {
@@ -54,6 +63,7 @@ export function toolContextOf(
     tenantId: task.tenantId,
     agentId: task.agentId,
     taskId: task.id,
+    callId,
     projectId: task.projectId,
     sessionId: task.sessionId,
     signal: context.signal,

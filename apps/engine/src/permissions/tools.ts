@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Db } from '../db/database.js';
 import { defineTool, type EngineTool, SELF_GROUP, type ToolContext } from '../tools/tool.js';
 import { type Answer, forgetAnswer, listAnswers } from './chat-permissions.js';
+import { forgetProjectAllow, listProjectAllows } from './project-permissions.js';
 
 function sessionOf(context: ToolContext): string {
   if (!context.sessionId) throw new Error('This only works in a chat');
@@ -33,24 +34,50 @@ export function permissionTools(db: Db): EngineTool[] {
       name: 'list_chat_permissions',
       group: SELF_GROUP,
       description:
-        'What the user allowed ("Always in this chat") or refused in this chat. Use it when they ask what you may do here.',
+        'What the user allowed ("Always in this chat", or "Always in this project" for every chat here) or refused in this chat. Use it when they ask what you may do here.',
       input: z.object({}),
       label: () => 'Checking what this chat allows',
-      run: async (_input, context) =>
-        (await listAnswers(db.kysely, context.tenantId, sessionOf(context))).map((each) => ({
-          key: each.key,
-          what: each.label,
-          answer: each.answer === 'allow' ? 'allowed' : 'refused',
-        })),
+      run: async (_input, context) => {
+        const chat = (await listAnswers(db.kysely, context.tenantId, sessionOf(context))).map(
+          (each) => ({
+            key: each.key,
+            what: each.label,
+            answer: each.answer === 'allow' ? 'allowed' : 'refused',
+            in: 'this chat',
+          }),
+        );
+        const project = context.projectId
+          ? await listProjectAllows(db.kysely, context.tenantId, context.projectId)
+          : [];
+        return [
+          ...chat,
+          ...project.map((each) => ({
+            key: each.key,
+            what: each.label,
+            answer: 'allowed',
+            in: 'every chat in this project',
+          })),
+        ];
+      },
     }),
     defineTool({
       name: 'revoke_chat_permission',
       group: SELF_GROUP,
       description:
-        'Take back something the user allowed in this chat, so you ask again next time. Only when the user asks for it. `key` comes from list_chat_permissions. For something they refused, use lift_chat_refusal.',
+        'Take back something the user allowed in this chat or this project, so you ask again next time. Only when the user asks for it. `key` comes from list_chat_permissions. For something they refused, use lift_chat_refusal.',
       input: z.object({ key: z.string().min(1).max(200) }),
       label: () => 'Taking back a permission',
-      run: async ({ key }, context) => ({ revoked: await forget(key, 'allow', context) }),
+      run: async ({ key }, context) => {
+        const inChat = await forget(key, 'allow', context);
+        const inProject = context.projectId
+          ? await forgetProjectAllow(db.kysely, {
+              tenantId: context.tenantId,
+              projectId: context.projectId,
+              key,
+            })
+          : false;
+        return { revoked: inChat || inProject };
+      },
     }),
     defineTool({
       name: 'lift_chat_refusal',

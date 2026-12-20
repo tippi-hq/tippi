@@ -31,6 +31,7 @@ struct TippiApp: App {
                 engine: appDelegate.engine,
                 notifications: appDelegate.notifications,
                 recentChats: appDelegate.recentChats,
+                browsers: appDelegate.browsers,
                 updates: appDelegate.updates
             )
         } label: {
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Created with the delegate, so a click that launched tippi still reaches it.
     let notifications = Notifications()
     let recentChats = RecentChats()
+    let browsers = RunningBrowsers()
     let power = Power()
     private(set) lazy var updates = AppUpdates(engine: engine)
 
@@ -64,15 +66,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Writing to an engine that just exited must fail the write, not kill the app.
         signal(SIGPIPE, SIG_IGN)
-        engine.onLine = { [notifications, recentChats, power, updates] line in
+        engine.onLine = { [notifications, recentChats, browsers, power, updates] line in
             switch (try? JSONDecoder().decode(EngineLine.self, from: line))?.event {
             case "chats": recentChats.handle(line: line)
+            case "browsers": browsers.handle(line: line)
             case "power": power.handle(line: line)
             case "update", "update-ready": updates.handle(line: line)
             default: notifications.handle(line: line)
             }
         }
-        engine.onExit = { [recentChats] in recentChats.clear() }
+        engine.onExit = { [recentChats, browsers] in
+            recentChats.clear()
+            browsers.clear()
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowDidBecomeKey), name: NSWindow.didBecomeKeyNotification, object: nil
         )

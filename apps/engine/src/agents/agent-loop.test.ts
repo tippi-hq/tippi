@@ -6,7 +6,7 @@ import type { ResolvedModel } from '../models/model-store.js';
 import { ApprovalWait, type StageContext } from '../tasks/stage-context.js';
 import type { StoredTask } from '../tasks/task-store.js';
 import { defineTool } from '../tools/tool.js';
-import { type AgentLoopOptions, runAgentLoop } from './agent-loop.js';
+import { type AgentLoopOptions, journaledTurns, runAgentLoop } from './agent-loop.js';
 import type { StepUpdate } from './steps.js';
 
 /** Stream parts the mock emits, derived so the test needs no provider-spec dependency. */
@@ -48,6 +48,7 @@ function scriptedModel(turns: (StreamPart[] | null)[]) {
 function contextWith(steps: Map<string, unknown>): StageContext {
   return {
     task: { id: 'task', tenantId: 'tenant', agentId: 'agent' } as StoredTask,
+    pass: 1,
     signal: new AbortController().signal,
     journal: [],
     step: async <T>(key: string, schema: z.ZodType<T>, fn: () => Promise<T>) => {
@@ -199,5 +200,58 @@ describe('agent loop', () => {
       { ...add, state: 'running', input: '{\n  "a": 2,\n  "b": 3\n}' },
       { ...add, state: 'done', input: '{\n  "a": 2,\n  "b": 3\n}', output: '{\n  "sum": 5\n}' },
     ]);
+  });
+
+  it('shows a screenshot to the model once, as an image, and a stand-in everywhere else', async () => {
+    const look: StreamPart[] = [
+      { type: 'tool-call', toolCallId: 'call-1', toolName: 'look', input: '{}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+    ];
+    const { model } = scriptedModel([look, textTurn('A red page.')]);
+    const steps = new Map<string, unknown>();
+    const shown: StepUpdate[] = [];
+    const options = loopOptions(steps, model, { count: 0 });
+    await runAgentLoop({
+      ...options,
+      onStep: (step) => shown.push(structuredClone(step)),
+      tools: [
+        defineTool({
+          name: 'look',
+          group: 'browser',
+          description: 'See the page',
+          input: z.object({}),
+          label: () => 'Looking at the page',
+          run: async () => ({ screenshot: { mediaType: 'image/jpeg', data: 'AAAA' } }),
+        }),
+      ],
+    });
+    const result = model.doStreamCalls[1]?.prompt.at(-1);
+    expect(result).toMatchObject({
+      role: 'tool',
+      content: [
+        {
+          output: {
+            type: 'content',
+            value: [{ type: 'file', mediaType: 'image/jpeg', data: { data: 'AAAA' } }],
+          },
+        },
+      ],
+    });
+    // The chat shows a label, not the picture's bytes.
+    expect(shown.at(-1)).toMatchObject({ state: 'done', output: 'A screenshot of the page' });
+
+    // A later message replays the reply without the image.
+    const journal = [...steps].map(([key, result], seq) => ({
+      id: `entry-${seq}`,
+      taskId: 'task',
+      seq,
+      kind: 'step',
+      stage: 'work' as const,
+      data: { key: `work#0:${key}`, result },
+      createdAt: 0,
+    }));
+    const replayed = JSON.stringify(journaledTurns(journal));
+    expect(replayed).toContain('A screenshot of the page was shown here');
+    expect(replayed).not.toContain('AAAA');
   });
 });

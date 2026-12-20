@@ -139,6 +139,7 @@ describe('Claude Code over ACP', () => {
         taskId: newId(),
         projectId: newId(),
         sessionId: null,
+        callId: 'call-1',
         signal: new AbortController().signal,
         progress: nestedUnder('call-1', (step) => steps.set(step.id, structuredClone(step))),
       },
@@ -385,6 +386,7 @@ describe('tool grants', () => {
             taskId: 'x',
             projectId: null,
             sessionId: null,
+            callId: 'call-1',
             signal: new AbortController().signal,
           }),
         };
@@ -402,6 +404,18 @@ describe('tool grants', () => {
 
     grant.revoke();
     await expect(connect({ [auth.name]: auth.value })).rejects.toThrow();
+  });
+
+  it('hands a screenshot over as an image', async () => {
+    const shot = { screenshot: { mediaType: 'image/jpeg', data: 'AAAA' } };
+    const grant = grants.grant({ tools: [echo], run: async () => ({ ok: true, value: shot }) });
+    const auth = grant.server.headers[0];
+    if (!auth) throw new Error('grant without a header');
+    const client = await connect({ [auth.name]: auth.value });
+    const result = await client.callTool({ name: 'echo', arguments: { text: 'hi' } });
+    expect(result.content).toEqual([{ type: 'image', data: 'AAAA', mimeType: 'image/jpeg' }]);
+    await client.close();
+    grant.revoke();
   });
 
   it('tells a call when the agent hung up on it', async () => {

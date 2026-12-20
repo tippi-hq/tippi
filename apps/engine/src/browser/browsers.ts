@@ -1,0 +1,564 @@
+import { mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { BrowserState, BrowserTab, LiveInput } from '@tippi/protocol';
+import type { BrowserContext, CDPSession, Download, Page } from 'patchright-core';
+import type { Clock } from '../clock.js';
+import { newId } from '../ids.js';
+import { log } from '../log.js';
+import type { ChromeInstall } from './chrome.js';
+import { dispatchInput } from './input.js';
+import type { LaunchChrome } from './launch.js';
+import { saveDownload } from './transfers.js';
+
+/** A browser with no tabs left closes after this long unused, and reopens when needed. */
+const IDLE_MS = 10 * 60_000;
+const IDLE_CHECK_MS = 60_000;
+
+export interface BrowsersDeps {
+  chrome: Pick<ChromeInstall, 'executable' | 'release'>;
+  launch: LaunchChrome;
+  /** Profiles live here, one per project: never in a project folder, where scripts can read. */
+  profiles: string;
+  /**
+   * The project's Downloads folder, where downloads go, by its real path once it's sure to be
+   * inside the project. Saved files are told to the agent as `Downloads/<name>`.
+   */
+  downloads(projectId: string): Promise<string>;
+  clock: Clock;
+  onState(state: BrowserState): void;
+  /** A handed-over tab moved on to the next step, or is gone: the handover is over. */
+  onHandoverDone(approvalId: string): void;
+}
+
+/** One of a chat's tabs. */
+export interface Tab {
+  id: string;
+  sessionId: string;
+  page: Page;
+  title: string;
+  /** The user has it, from `from`: the agent waits until the page moves on or it is handed back. */
+  /** A popup it opened is the user's too, with `from` null: only the tab handed over ends it. */
+  handover: { approvalId: string; from: string | null } | null;
+  /** Saved since the agent last looked, as project paths. */
+  downloads: string[];
+  cdp: CDPSession | undefined;
+}
+
+/** What a tab keeps when its browser restarts. */
+type Kept = Pick<Tab, 'id' | 'handover'>;
+
+interface ProjectBrowser {
+  projectId: string;
+  window: boolean;
+  state: BrowserState['state'];
+  context: BrowserContext | undefined;
+  /** The Chrome it runs, released to `chrome` once it closes. */
+  executable: string | undefined;
+  starting: Promise<BrowserContext> | undefined;
+  /** A Pop out or Bring back under way: a Stop waits for it, then closes what it opened. */
+  restarting: Promise<void> | undefined;
+  tabs: Map<string, Tab>;
+  /** The tab each chat's agent used last, which its next step acts in. */
+  current: Map<string, string>;
+  /** Tasks using it, by id, with the chat each acts for: a Stop tells them from later ones. */
+  tasks: Map<string, string>;
+  /** Tabs open one at a time, so two chats never take the same new page. */
+  openQueue: Promise<unknown>;
+  usedAt: number;
+  viewers: number;
+}
+
+export class ChromeMissing extends Error {
+  constructor() {
+    super('Chrome isn’t downloaded yet');
+    this.name = 'ChromeMissing';
+  }
+}
+
+export class BrowserStopped extends Error {
+  constructor() {
+    super(
+      'The user stopped the browser. Don’t open it again in this reply: say what you did and what is left.',
+    );
+    this.name = 'BrowserStopped';
+  }
+}
+
+/**
+ * The agents' browsers: one Chrome per project, headless and shown only in tippi's live view,
+ * with each chat in its own tabs. Chats in a project share its profile and so its logins.
+ */
+export class Browsers {
+  readonly #browsers = new Map<string, ProjectBrowser>();
+  /** Tasks whose browser the user stopped: they don't open it again. */
+  readonly #stopped = new Set<string>();
+  readonly #idle: NodeJS.Timeout;
+
+  constructor(private readonly deps: BrowsersDeps) {
+    this.#idle = setInterval(() => void this.#closeIdle(), IDLE_CHECK_MS);
+    this.#idle.unref();
+  }
+
+  state(projectId: string): BrowserState {
+    const browser = this.#browsers.get(projectId);
+    return {
+      projectId,
+      state: browser?.state ?? 'closed',
+      tabs: browser ? [...browser.tabs.values()].map(tabOf) : [],
+    };
+  }
+
+  /** Projects whose browser is open, for the menu bar. */
+  running(): string[] {
+    return [...this.#browsers.values()]
+      .filter((browser) => browser.state !== 'closed')
+      .map((browser) => browser.projectId);
+  }
+
+  /** The tab an agent acts in: one it names, its chat's current one, or a new one. */
+  async tab(
+    where: { projectId: string; sessionId: string; taskId: string },
+    options: { tabId?: string; newTab?: boolean } = {},
+  ): Promise<Tab> {
+    if (this.#stopped.has(where.taskId)) throw new BrowserStopped();
+    // Known as a user before Chrome starts, so a Stop meanwhile stops this task too.
+    this.#record(where.projectId).tasks.set(where.taskId, where.sessionId);
+    const browser = await this.#running(where.projectId);
+    this.#stillGoing(browser, where.taskId);
+    browser.usedAt = this.deps.clock.now();
+    let tab: Tab | undefined;
+    if (options.tabId) {
+      tab = browser.tabs.get(options.tabId);
+      if (tab?.sessionId !== where.sessionId) {
+        throw new Error('No such tab in this chat. Use browser_tabs to list them.');
+      }
+    } else if (!options.newTab) {
+      const current = browser.current.get(where.sessionId);
+      tab = current === undefined ? undefined : browser.tabs.get(current);
+    }
+    if (!tab) {
+      const opened = await this.#open(browser, where.sessionId);
+      try {
+        this.#stillGoing(browser, where.taskId);
+      } catch (error) {
+        await this.closeTab(opened);
+        throw error;
+      }
+      tab = opened;
+    }
+    browser.current.set(where.sessionId, tab.id);
+    return tab;
+  }
+
+  /** While Chrome started or a tab opened, the user may have stopped the browser or the task. */
+  #stillGoing(browser: ProjectBrowser, taskId: string): void {
+    if (this.#stopped.has(taskId)) throw new BrowserStopped();
+    if (!browser.tasks.has(taskId)) throw new Error('The task ended while the browser opened');
+  }
+
+  /** A chat's tabs, wherever its browser is. */
+  tabsOf(sessionId: string): { projectId: string; tabs: Tab[] } | undefined {
+    for (const browser of this.#browsers.values()) {
+      const tabs = [...browser.tabs.values()].filter((tab) => tab.sessionId === sessionId);
+      if (tabs.length > 0) return { projectId: browser.projectId, tabs };
+    }
+    return undefined;
+  }
+
+  /** The tab a chat's agent used last, without opening one. */
+  current(sessionId: string): Tab | undefined {
+    for (const browser of this.#browsers.values()) {
+      const id = browser.current.get(sessionId);
+      const tab = id === undefined ? undefined : browser.tabs.get(id);
+      if (tab) return tab;
+    }
+    return undefined;
+  }
+
+  find(tabId: string): Tab | undefined {
+    for (const browser of this.#browsers.values()) {
+      const tab = browser.tabs.get(tabId);
+      if (tab) return tab;
+    }
+    return undefined;
+  }
+
+  /** Close a tab the agent is done with. */
+  async closeTab(tab: Tab): Promise<void> {
+    await tab.page.close().catch(() => undefined);
+  }
+
+  /**
+   * A task ended. Given the chat whose reply it was, that chat's tabs close, except one the user
+   * still has, once no other task in the chat is using them.
+   */
+  async taskEnded(taskId: string, closeTabsOf: string | undefined): Promise<void> {
+    this.#stopped.delete(taskId);
+    for (const browser of this.#browsers.values()) browser.tasks.delete(taskId);
+    if (closeTabsOf === undefined) return;
+    const users = [...this.#browsers.values()].flatMap((browser) => [...browser.tasks.values()]);
+    if (users.includes(closeTabsOf)) return;
+    for (const tab of this.tabsOf(closeTabsOf)?.tabs ?? []) {
+      if (!tab.handover) await this.closeTab(tab);
+    }
+  }
+
+  /** Hand a tab to the user: the agent leaves it alone until the page moves on. */
+  handOver(tabId: string, approvalId: string): void {
+    const tab = this.find(tabId);
+    // Gone, or the user has it for another step already: this one is over at once.
+    if (!tab || (tab.handover && tab.handover.approvalId !== approvalId)) {
+      queueMicrotask(() => this.deps.onHandoverDone(approvalId));
+      return;
+    }
+    tab.handover = { approvalId, from: tab.page.url() };
+    this.#emitTab(tab);
+  }
+
+  /** The handover was answered, whoever answered it: the agent has the tab again. */
+  handBack(approvalId: string): void {
+    for (const browser of this.#browsers.values()) {
+      for (const tab of browser.tabs.values()) {
+        if (tab.handover?.approvalId !== approvalId) continue;
+        tab.handover = null;
+        this.#emit(browser);
+      }
+    }
+  }
+
+  /**
+   * Stop a project's browser, as the user asked. Tasks that were using it don't reopen it, and
+   * handovers in it are over.
+   */
+  async stop(projectId: string): Promise<void> {
+    const browser = this.#browsers.get(projectId);
+    if (!browser) return;
+    for (const task of browser.tasks.keys()) this.#stopped.add(task);
+    await this.#close(browser);
+  }
+
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.#browsers.keys()].map((projectId) => this.stop(projectId)));
+  }
+
+  /** The engine is shutting down. */
+  async close(): Promise<void> {
+    clearInterval(this.#idle);
+    await Promise.all([...this.#browsers.values()].map((browser) => this.#close(browser)));
+  }
+
+  /** The project is deleted: its profile, with its logins, goes too. */
+  async removeProfile(projectId: string): Promise<void> {
+    await this.stop(projectId);
+    await rm(join(this.deps.profiles, projectId), { recursive: true, force: true });
+  }
+
+  /** Show the browser in a real window: it restarts with the same profile, and tabs reload. */
+  popOut(projectId: string): Promise<void> {
+    return this.#restart(projectId, true);
+  }
+
+  /** Back to the live view only. */
+  bringBack(projectId: string): Promise<void> {
+    return this.#restart(projectId, false);
+  }
+
+  /** Frames of a tab for the live view, until the returned function is called. */
+  async screencast(
+    tab: Tab,
+    onFrame: (frame: { data: string; width: number; height: number }) => Promise<void>,
+  ): Promise<() => Promise<void>> {
+    const browser = this.#owner(tab);
+    if (browser) browser.viewers += 1;
+    const session = await tab.page.context().newCDPSession(tab.page);
+    session.on('Page.screencastFrame', (frame) => {
+      // Acknowledged once sent, so a slow app gets fewer frames rather than a backlog.
+      void onFrame({
+        data: frame.data,
+        width: frame.metadata.deviceWidth,
+        height: frame.metadata.deviceHeight,
+      })
+        .then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId }))
+        .catch(() => undefined);
+    });
+    await session.send('Page.startScreencast', {
+      format: 'jpeg',
+      quality: 70,
+      maxWidth: 1600,
+      maxHeight: 1200,
+    });
+    return async () => {
+      if (browser) browser.viewers -= 1;
+      await session.send('Page.stopScreencast').catch(() => undefined);
+      await session.detach().catch(() => undefined);
+    };
+  }
+
+  /** The user's mouse and keys, from the live view: only into a tab handed to them. */
+  async input(tab: Tab, input: LiveInput): Promise<void> {
+    if (!tab.handover) throw new Error('The agent has this tab');
+    tab.cdp ??= await tab.page.context().newCDPSession(tab.page);
+    await dispatchInput(tab.cdp, input);
+  }
+
+  /** Saved downloads the agent hasn't heard about, as project paths. */
+  takeDownloads(tab: Tab): string[] {
+    return tab.downloads.splice(0);
+  }
+
+  /** The project's browser, started if it isn't; `window` picks how a start shows it. */
+  #record(projectId: string): ProjectBrowser {
+    let browser = this.#browsers.get(projectId);
+    if (!browser) {
+      browser = {
+        projectId,
+        window: false,
+        state: 'closed',
+        context: undefined,
+        executable: undefined,
+        starting: undefined,
+        restarting: undefined,
+        tabs: new Map(),
+        current: new Map(),
+        tasks: new Map(),
+        openQueue: Promise.resolve(),
+        usedAt: this.deps.clock.now(),
+        viewers: 0,
+      };
+      this.#browsers.set(projectId, browser);
+    }
+    return browser;
+  }
+
+  async #running(projectId: string, window = false): Promise<ProjectBrowser> {
+    const browser = this.#record(projectId);
+    if (browser.context) return browser;
+    if (!browser.starting) browser.window = window;
+    const open = browser;
+    open.starting ??= this.#start(open).finally(() => {
+      open.starting = undefined;
+    });
+    await open.starting;
+    return open;
+  }
+
+  async #start(browser: ProjectBrowser): Promise<BrowserContext> {
+    const executable = await this.deps.chrome.executable();
+    if (!executable) throw new ChromeMissing();
+    const profile = join(this.deps.profiles, browser.projectId);
+    let context: BrowserContext;
+    try {
+      await mkdir(profile, { recursive: true });
+      context = await this.deps.launch({ executable, profile, window: browser.window });
+    } catch (error) {
+      await this.deps.chrome.release(executable);
+      throw error;
+    }
+    browser.context = context;
+    browser.executable = executable;
+    browser.state = browser.window ? 'window' : 'running';
+    context.on('close', () => {
+      // Closed under us: the window was closed, or Chrome quit.
+      if (browser.context !== context) return;
+      this.#release(this.#forget(browser));
+    });
+    this.#emit(browser);
+    return context;
+  }
+
+  #open(browser: ProjectBrowser, sessionId: string, kept?: Kept): Promise<Tab> {
+    const opened = browser.openQueue.then(() => this.#openNow(browser, sessionId, kept));
+    browser.openQueue = opened.catch(() => undefined);
+    return opened;
+  }
+
+  async #openNow(browser: ProjectBrowser, sessionId: string, kept?: Kept): Promise<Tab> {
+    const context = browser.context;
+    if (!context) throw new Error('The browser closed');
+    const known = new Set([...browser.tabs.values()].map((tab) => tab.page));
+    // Chrome starts with one blank page; the first tab uses it.
+    const page =
+      context.pages().find((each) => !known.has(each) && each.url() === 'about:blank') ??
+      (await context.newPage());
+    return this.#register(browser, sessionId, page, kept);
+  }
+
+  #register(browser: ProjectBrowser, sessionId: string, page: Page, kept?: Kept): Tab {
+    const tab: Tab = {
+      id: kept?.id ?? newId(),
+      sessionId,
+      page,
+      title: '',
+      handover: kept?.handover ?? null,
+      downloads: [],
+      cdp: undefined,
+    };
+    browser.tabs.set(tab.id, tab);
+    page.on('framenavigated', (frame) => {
+      if (frame !== page.mainFrame()) return;
+      this.#emitTab(tab);
+      const handover = tab.handover;
+      if (handover?.from != null && movedOn(handover.from, frame.url())) {
+        this.deps.onHandoverDone(handover.approvalId);
+      }
+    });
+    page.on('load', () => {
+      page.title().then(
+        (title) => {
+          tab.title = title;
+          this.#emitTab(tab);
+        },
+        () => undefined,
+      );
+    });
+    page.on('download', (download) => void this.#save(browser, tab, download));
+    // A popup, or a link opened in a new tab, is the chat's whose tab opened it.
+    page.on('popup', (popup) => {
+      if (browser.tabs.get(tab.id)?.page !== page) return;
+      const handover = tab.handover && { approvalId: tab.handover.approvalId, from: null };
+      const opened = this.#register(browser, tab.sessionId, popup, { id: newId(), handover });
+      browser.current.set(opened.sessionId, opened.id);
+    });
+    page.on('close', () => {
+      if (browser.tabs.get(tab.id)?.page !== page) return;
+      browser.tabs.delete(tab.id);
+      if (browser.current.get(tab.sessionId) === tab.id) browser.current.delete(tab.sessionId);
+      if (tab.handover?.from != null) this.deps.onHandoverDone(tab.handover.approvalId);
+      this.#emit(browser);
+    });
+    this.#emit(browser);
+    return tab;
+  }
+
+  async #save(browser: ProjectBrowser, tab: Tab, download: Download): Promise<void> {
+    try {
+      const source = await download.path();
+      // Checked once the download is done, just before the file is created there.
+      const folder = await this.deps.downloads(browser.projectId);
+      const name = await saveDownload(folder, download.suggestedFilename(), source);
+      await download.delete();
+      tab.downloads.push(`Downloads/${name}`);
+    } catch (error) {
+      log.warn('browser.download_failed', { error: String(error) });
+    }
+  }
+
+  /** One restart at a time: the next waits until Chrome has let go of the profile. */
+  #restart(projectId: string, window: boolean): Promise<void> {
+    const browser = this.#record(projectId);
+    const before = browser.restarting?.catch(() => undefined);
+    const restart = (before ?? Promise.resolve()).then(() => this.#restartNow(projectId, window));
+    browser.restarting = restart;
+    return restart;
+  }
+
+  async #restartNow(projectId: string, window: boolean): Promise<void> {
+    const browser = this.#browsers.get(projectId);
+    if (!browser?.context) {
+      // Nothing open: popping out opens it straight into a window.
+      if (window) await this.#running(projectId, true);
+      return;
+    }
+    if (browser.window === window) return;
+    const tabs = [...browser.tabs.values()].map((tab) => ({ ...tab, url: tab.page.url() }));
+    browser.state = 'reopening';
+    this.#emit(browser);
+    const old = browser.context;
+    // Cleared first, so the old context closing isn't taken for the browser stopping.
+    browser.context = undefined;
+    browser.tabs.clear();
+    await old.close().catch(() => undefined);
+    this.#release(browser.executable);
+    browser.executable = undefined;
+    await this.#running(projectId, window);
+    for (const tab of tabs) {
+      // The same id, so the chat and any handover keep their tab; the reload isn't moving on.
+      const { page } = await this.#open(browser, tab.sessionId, {
+        id: tab.id,
+        handover: tab.handover && { ...tab.handover, from: tab.handover.from && tab.url },
+      });
+      if (tab.url !== 'about:blank') {
+        void page.goto(tab.url, { waitUntil: 'commit' }).catch(() => undefined);
+      }
+    }
+  }
+
+  async #close(browser: ProjectBrowser): Promise<void> {
+    // Chrome still starting is closed once it is up, rather than coming up after a Stop.
+    await browser.restarting?.catch(() => undefined);
+    await browser.starting?.catch(() => undefined);
+    const context = browser.context;
+    const handovers = [...browser.tabs.values()].flatMap((tab) =>
+      tab.handover ? [tab.handover.approvalId] : [],
+    );
+    const executable = this.#forget(browser);
+    for (const approvalId of handovers) this.deps.onHandoverDone(approvalId);
+    await context
+      ?.close()
+      .catch((error: unknown) => log.warn('browser.close_failed', { error: String(error) }));
+    this.#release(executable);
+  }
+
+  /** Its Chrome is gone, or going: `#close` releases the copy once Chrome has quit. */
+  #forget(browser: ProjectBrowser): string | undefined {
+    const { executable } = browser;
+    browser.executable = undefined;
+    browser.context = undefined;
+    browser.tabs.clear();
+    browser.current.clear();
+    browser.tasks.clear();
+    browser.window = false;
+    browser.state = 'closed';
+    this.#emit(browser);
+    return executable;
+  }
+
+  #release(executable: string | undefined): void {
+    if (!executable) return;
+    this.deps.chrome.release(executable).catch((error: unknown) => {
+      log.warn('browser.chrome_release_failed', { error: String(error) });
+    });
+  }
+
+  async #closeIdle(): Promise<void> {
+    const now = this.deps.clock.now();
+    for (const browser of this.#browsers.values()) {
+      const idle =
+        browser.context &&
+        !browser.window &&
+        browser.tabs.size === 0 &&
+        browser.viewers === 0 &&
+        now - browser.usedAt >= IDLE_MS;
+      if (idle) await this.#close(browser);
+    }
+  }
+
+  #owner(tab: Tab): ProjectBrowser | undefined {
+    return [...this.#browsers.values()].find((browser) => browser.tabs.get(tab.id) === tab);
+  }
+
+  #emitTab(tab: Tab): void {
+    const browser = this.#owner(tab);
+    if (browser) this.#emit(browser);
+  }
+
+  #emit(browser: ProjectBrowser): void {
+    this.deps.onState(this.state(browser.projectId));
+  }
+}
+
+function tabOf(tab: Tab): BrowserTab {
+  return {
+    id: tab.id,
+    sessionId: tab.sessionId,
+    url: tab.page.url(),
+    title: tab.title,
+    handoverId: tab.handover?.approvalId ?? null,
+  };
+}
+
+/** The page went on to another one: a jump within the same page doesn't count. */
+export function movedOn(from: string, to: string): boolean {
+  const strip = (url: string) => url.split('#')[0];
+  return strip(from) !== strip(to);
+}

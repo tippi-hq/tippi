@@ -1,5 +1,5 @@
 import type { Scope } from '@tippi/protocol';
-import { type EngineTool, SELF_GROUP } from './tool.js';
+import { type EngineTool, EVERY_AGENT } from './tool.js';
 
 /** The tools one task may use, looked up when it runs. */
 export type ToolCatalog = (task: {
@@ -16,7 +16,7 @@ export type ConnectorToolLookup = (
 ) => Promise<readonly EngineTool[]>;
 
 /**
- * Built-in tools by the task's tool groups (and every agent's own `self` tools), plus the tools
+ * Built-in tools by the task's tool groups (and the `self` and browser tools every agent has), plus the tools
  * of the connectors it may use in its project. A task outside any project gets none of those.
  */
 export function toolCatalog(
@@ -25,7 +25,7 @@ export function toolCatalog(
 ): ToolCatalog {
   return async ({ tenantId, projectId, scope }) => {
     const tools = builtIn.filter(
-      (tool) => tool.group === SELF_GROUP || scope.tools.includes(tool.group),
+      (tool) => EVERY_AGENT.includes(tool.group) || scope.tools.includes(tool.group),
     );
     const names = new Set(tools.map((tool) => tool.name));
     const fromConnectors = projectId

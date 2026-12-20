@@ -216,6 +216,7 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       taskId: 'task',
       projectId,
       sessionId: writer.session.id,
+      callId: 'call-1',
       signal: new AbortController().signal,
       spawn: async () => {
         throw new Error('nothing should be sent');

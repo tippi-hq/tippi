@@ -38,6 +38,27 @@ const SHIPPED = [
   },
   { name: 'sqlite-vec-darwin-arm64', via: ['sqlite-vec'], files: ['package.json', 'vec0.dylib'] },
   { name: '@agentclientprotocol/codex-acp', via: [], files: ['package.json', 'dist/index.js'] },
+  // The browser driver, loaded on the first browser task. Its trace viewer, recorder, report and
+  // CLI tools aren't used.
+  {
+    name: 'patchright-core',
+    via: [],
+    files: [
+      'package.json',
+      'index.js',
+      'index.mjs',
+      'browsers.json',
+      'lib/bootstrap.js',
+      'lib/coreBundle.js',
+      'lib/utilsBundle.js',
+      'lib/utilsBundle.js.LICENSE',
+      'lib/serverRegistry.js',
+      'lib/serverRegistry.js.LICENSE',
+      'lib/package.js',
+      'lib/entry',
+      'lib/server',
+    ],
+  },
 ];
 
 /** Loaded only when installed, and tippi never installs them. */

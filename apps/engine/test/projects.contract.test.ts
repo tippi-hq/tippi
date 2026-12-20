@@ -13,6 +13,7 @@ import { ChatStore } from '../src/chat/chat-store.js';
 import { searchChats } from '../src/chat/search.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
+import { recordProjectAllow } from '../src/permissions/project-permissions.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { ProjectLifecycle } from '../src/projects/lifecycle.js';
 import type { ProjectStore } from '../src/projects/project-store.js';
@@ -41,6 +42,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
   let events: ServerEvent[];
   let forgotten: string[][];
   let stopped: string[];
+  let browserCalls: string[];
   let scheduler: Scheduler;
 
   beforeEach(async () => {
@@ -58,6 +60,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     files = new ProjectFiles(db, clock, dir);
     forgotten = [];
     stopped = [];
+    browserCalls = [];
     lifecycle = new ProjectLifecycle({
       db,
       clock,
@@ -69,6 +72,10 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       sandbox: { stop: async (id) => void stopped.push(id) },
       files,
       snapshots: { forget: async (keys) => void forgotten.push([...keys]) },
+      browsers: {
+        stop: async (id) => void browserCalls.push(`stop ${id}`),
+        removeProfile: async (id) => void browserCalls.push(`remove ${id}`),
+      },
       tippiHome: join(dir, 'tippi-home'),
     });
     events = [];
@@ -234,6 +241,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     const archived = await lifecycle.archive(TENANT, launch.id);
     expect(archived.archivedAt).not.toBeNull();
     expect(stopped).toEqual([launch.id]);
+    expect(browserCalls).toEqual([`stop ${launch.id}`]);
     // Its unfinished work stops with it.
     expect((await harness.tasks.get(TENANT, working.id))?.state).toBe('discarded');
     expect((await jobs.get(TENANT, job.id))?.status).toBe('paused');
@@ -345,6 +353,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       sandbox: { stop: async () => {} },
       files,
       snapshots: { forget: async () => {} },
+      browsers: { stop: async () => {}, removeProfile: async () => {} },
       tippiHome: join(dir, 'tippi-home'),
     });
 
@@ -374,6 +383,14 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
         created_at: 1,
       })
       .execute();
+    await transaction(harness.db, (tx) =>
+      recordProjectAllow(tx, {
+        tenantId: TENANT,
+        projectId: launch.id,
+        covers: [{ key: 'browser:example.com', label: 'Irreversible actions on example.com' }],
+        now: 1,
+      }),
+    );
     await files.write(TENANT, launch.id, 'notes.md', Buffer.from('hi'));
     await harness.db.kysely
       .insertInto('memories')
@@ -399,6 +416,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       'memories',
       'project_folders',
       'project_agents',
+      'project_permissions',
     ] as const) {
       const left = await harness.db.kysely
         .selectFrom(table)
@@ -416,6 +434,8 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     expect(existsSync(join(dir, launch.id))).toBe(false);
     expect(existsSync(join(outside, 'keep.txt'))).toBe(true);
     expect(forgotten).toEqual([[launch.id, launch.folders[0]?.id]]);
+    // Its browser stops, and its logins go with it.
+    expect(browserCalls).toEqual([`stop ${launch.id}`, `remove ${launch.id}`]);
     expect(events).toContainEqual({ type: 'project.deleted', projectId: launch.id });
     // Another project's chats are untouched.
     expect(await chat.getSession(TENANT, session.id)).toBeDefined();
@@ -648,6 +668,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       taskId: newId(),
       projectId: session.projectId,
       sessionId: session.id,
+      callId: 'call-1',
       signal: new AbortController().signal,
     };
     const run = (name: string, input: unknown) => {

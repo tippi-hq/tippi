@@ -49,6 +49,8 @@ export type ChildSpec = Omit<NewTask, 'tenantId' | 'parent' | 'trigger' | 'owner
 
 export interface StageContext {
   readonly task: StoredTask;
+  /** Which run of the stage this is: steps are recorded per pass. */
+  readonly pass: number;
   readonly signal: AbortSignal;
   readonly journal: readonly JournalEntry[];
   /** Run `fn` once per stage pass. After a crash the committed result is returned instead. */
@@ -174,6 +176,7 @@ export function createStageContext(
 
   return {
     task,
+    pass,
     signal,
     journal,
     step,

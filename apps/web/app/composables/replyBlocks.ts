@@ -5,8 +5,9 @@ type Plan = Extract<ReplyStep, { type: 'plan' }>;
 
 /** A piece of a reply as the chat shows it, in the order it happened. */
 export type ReplyBlock =
-  | { kind: 'text'; key: string; text: string }
-  /** Tool calls one after another, with nothing said between them. */
+  /** What the agent said, with the tool calls it made right after, folded under it. */
+  | { kind: 'text'; key: string; text: string; steps: ToolStep[] }
+  /** Tool calls with nothing said before them, such as at the start of a reply. */
   | { kind: 'tools'; key: string; steps: ToolStep[] }
   | { kind: 'thought'; key: string; step: Thought }
   | { kind: 'plan'; key: string; step: Plan };
@@ -51,10 +52,26 @@ export function countUnder(steps: readonly ReplyStep[], parentId: string): numbe
   return steps.filter((step) => step.type === 'tool' && under(step.parentId)).length;
 }
 
-function add(blocks: ReplyBlock[], step: ReplyStep): void {
+/**
+ * While a reply streams, whether it is between steps: the latest message's steps all ended and
+ * nothing streams after them, so nothing shows while the agent works out what to do next. A finished
+ * thought or a plan may come last, as they don't part a message from its steps.
+ */
+export function waitingBetweenSteps(blocks: readonly ReplyBlock[]): boolean {
   const last = blocks.at(-1);
+  if (!last) return true;
+  if (last.kind === 'text' && last.steps.length === 0) return false;
+  if (last.kind === 'thought' && last.step.endedAt === undefined) return false;
+  const owner = blocks.findLast((block) => block.kind === 'text' || block.kind === 'tools');
+  const tools = owner?.kind === 'text' || owner?.kind === 'tools' ? owner.steps : [];
+  return tools.length > 0 && tools.every((step) => step.state !== 'running');
+}
+
+function add(blocks: ReplyBlock[], step: ReplyStep): void {
   if (step.type === 'tool') {
-    if (last?.kind === 'tools') last.steps.push(step);
+    // A thought or plan between turns doesn't part a message from the steps it led to.
+    const owner = blocks.findLast((block) => block.kind === 'text' || block.kind === 'tools');
+    if (owner?.kind === 'text' || owner?.kind === 'tools') owner.steps.push(step);
     else blocks.push({ kind: 'tools', key: step.id, steps: [step] });
   } else if (step.type === 'thought') blocks.push({ kind: 'thought', key: step.id, step });
   else if (step.type === 'plan') blocks.push({ kind: 'plan', key: step.id, step });
@@ -62,5 +79,5 @@ function add(blocks: ReplyBlock[], step: ReplyStep): void {
 
 /** Blank text between steps doesn't part them. */
 function addText(blocks: ReplyBlock[], text: string, key: string): void {
-  if (text.trim()) blocks.push({ kind: 'text', key, text });
+  if (text.trim()) blocks.push({ kind: 'text', key, text, steps: [] });
 }

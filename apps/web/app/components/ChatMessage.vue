@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { JobsPart, Message } from '@tippi/protocol';
-import { replyBlocks } from '~/composables/replyBlocks';
+import { replyBlocks, waitingBetweenSteps } from '~/composables/replyBlocks';
 
 /**
  * One message in a chat: the user's as a bubble, the agent's as its text and steps in the order
@@ -14,12 +14,7 @@ const { jobs } = useScheduledJobs();
 const fromUser = computed(() => props.message.author === 'user');
 const streaming = computed(() => props.message.status === 'streaming');
 const blocks = computed(() => replyBlocks(props.message.content, props.message.steps));
-// Between steps, nothing streams while the agent works out what to do next.
-const waiting = computed(() => {
-  if (!streaming.value) return false;
-  const last = blocks.value.at(-1);
-  return !last || (last.kind === 'tools' && last.steps.every((step) => step.state !== 'running'));
-});
+const waiting = computed(() => streaming.value && waitingBetweenSteps(blocks.value));
 const run = computed(() => props.message.parts.find((part) => part.type === 'run'));
 const lists = computed(() => props.message.parts.filter((part): part is JobsPart => part.type === 'jobs'));
 const projectParts = computed(() => props.message.parts.filter(isProjectPart));

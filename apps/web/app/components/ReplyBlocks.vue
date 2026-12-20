@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import type { ReplyStep } from '@tippi/protocol';
+import type { ReplyStep, ToolStep } from '@tippi/protocol';
 import type { ReplyBlock } from '~/composables/replyBlocks';
+import { failedCount, stepsSummary } from '~/composables/steps';
 
 /**
  * A reply's text and steps in the order they happened (CHAT-2), or the run under one step: what
- * it said, thought, planned and ran. Thoughts and long runs of steps start folded.
+ * it said, thought, planned and ran. Steps sit under the last thing it said, past later thoughts.
+ * Thoughts start folded, and so do the steps after each thing it said: the chevron beside it shows
+ * them.
  */
 const props = defineProps<{ blocks: ReplyBlock[]; steps: readonly ReplyStep[]; streaming: boolean }>();
 
@@ -14,9 +17,21 @@ const PLAN_ICON = {
   completed: 'i-tabler-square-check',
 } as const;
 const openThoughts = ref(new Set<string>());
+/** Blocks whose steps the user unfolded. */
+const unfolded = ref(new Set<string>());
 
 function toggle(id: string) {
   if (!openThoughts.value.delete(id)) openThoughts.value.add(id);
+}
+
+function toggleSteps(key: string) {
+  if (!unfolded.value.delete(key)) unfolded.value.add(key);
+}
+
+/** The chevron's name, with what it hides and how many failed: the visible text is in it too. */
+function foldLabel(key: string, tools: readonly ToolStep[]) {
+  const failed = failedCount(tools);
+  return `${unfolded.value.has(key) ? 'Hide' : 'Show'} steps: ${stepsSummary(tools)}${failed ? `, ${failed} failed` : ''}`;
 }
 
 function seconds(step: { startedAt: number; endedAt?: number }) {
@@ -33,8 +48,51 @@ const last = computed(() => props.blocks.at(-1)?.key);
 
 <template>
   <template v-for="block in blocks" :key="block.key">
-    <ChatMarkdown v-if="block.kind === 'text'" :value="block.text" :streaming="streaming && block.key === last" />
-    <ToolSteps v-else-if="block.kind === 'tools'" :tools="block.steps" :steps="steps" :streaming="streaming" />
+    <div v-if="block.kind === 'text' || block.kind === 'tools'" class="flex flex-col gap-1.5">
+      <!-- What the agent said is the fold: its steps wait under it, but for any running now. -->
+      <div v-if="block.kind === 'text'" class="flex items-start gap-2">
+        <ChatMarkdown class="min-w-0 flex-1" :value="block.text" :streaming="streaming && block.key === last" />
+        <button
+          v-if="block.steps.length"
+          type="button"
+          class="-me-1 flex shrink-0 items-center gap-1.5 rounded px-1 py-0.5 text-[12px] text-(--text-3) hover:bg-(--raised) hover:text-(--text)"
+          :aria-expanded="unfolded.has(block.key)"
+          :aria-label="foldLabel(block.key, block.steps)"
+          :title="stepsSummary(block.steps)"
+          @click="toggleSteps(block.key)"
+        >
+          <span v-if="failedCount(block.steps)" class="text-(--danger)">{{ failedCount(block.steps) }} failed</span>
+          <UIcon
+            name="i-tabler-chevron-right"
+            class="size-3.5 transition-transform"
+            :class="{ 'rotate-90': unfolded.has(block.key) }"
+          />
+        </button>
+      </div>
+      <!-- Steps with nothing said before them fold under a line that sums them up. -->
+      <button
+        v-else
+        type="button"
+        class="flex items-center gap-2 self-start text-[12.5px] leading-5 text-(--text-2) hover:text-(--text)"
+        :aria-expanded="unfolded.has(block.key)"
+        @click="toggleSteps(block.key)"
+      >
+        <span>{{ stepsSummary(block.steps) }}</span>
+        <span v-if="failedCount(block.steps)" class="text-(--danger)">· {{ failedCount(block.steps) }} failed</span>
+        <UIcon
+          name="i-tabler-chevron-right"
+          class="size-3 text-(--text-3) transition-transform"
+          :class="{ 'rotate-90': unfolded.has(block.key) }"
+        />
+      </button>
+      <ToolSteps
+        v-if="block.steps.length"
+        :tools="block.steps"
+        :steps="steps"
+        :streaming="streaming"
+        :unfolded="unfolded.has(block.key)"
+      />
+    </div>
     <div v-else-if="block.kind === 'thought'" class="flex flex-col gap-1 text-[12.5px] leading-5 text-(--text-3)">
       <div v-if="block.step.endedAt === undefined && streaming" class="flex min-w-0 items-center gap-2">
         <UIcon name="i-tabler-bulb" class="size-3 shrink-0" />

@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import type { ReplyStep, ToolStep } from '@tippi/protocol';
 import { countUnder, stepBlocks } from '~/composables/replyBlocks';
-import { showsCommand, stepState } from '~/composables/steps';
+import { foldedSteps, isStepOpen, showsCommand, stepState } from '~/composables/steps';
 
 /**
- * Tool calls made one after another: the last few show, the rest fold. Each opens to what went in
- * and what came out. A call with a run under it, such as a coding agent's, shows that run instead,
- * open while it works.
+ * Tool calls made one after another, folded under what the agent said before them: folded, only
+ * those running now or opened by the user show. Each opens to what went in and what came out. A
+ * call with a run under it, such as a coding agent's, shows that run instead, open while it works.
  */
-const props = defineProps<{ tools: ToolStep[]; steps: readonly ReplyStep[]; streaming: boolean }>();
+const props = defineProps<{
+  tools: ToolStep[];
+  steps: readonly ReplyStep[];
+  streaming: boolean;
+  unfolded: boolean;
+}>();
 
-const SHOWN = 3;
 const STATE_ICON = {
   running: 'i-tabler-loader-2',
   done: 'i-tabler-check',
@@ -20,34 +24,24 @@ const STATE_ICON = {
 const STATE_COLOR = { running: 'text-(--text-2)', done: 'text-(--text-2)', failed: 'text-(--danger)', stopped: 'text-(--text-3)' };
 const DETAIL =
   'max-h-64 overflow-auto rounded-md border border-(--border) bg-(--panel) px-2.5 py-1 font-mono text-[12px] leading-[18px] wrap-anywhere whitespace-pre-wrap';
-const showAll = ref(false);
-/** Calls the user opened or closed: the opposite of how they start. */
-const flipped = ref(new Set<string>());
+/** Calls the user opened (true) or closed (false): their choice holds once the call finishes. */
+const chosen = ref(new Map<string, boolean>());
 
-const hidden = computed(() => (showAll.value ? 0 : Math.max(0, props.tools.length - SHOWN)));
-const shown = computed(() => props.tools.slice(hidden.value));
+const opened = (step: ToolStep) => chosen.value.get(step.id) === true;
+const shown = computed(() => (props.unfolded ? props.tools : foldedSteps(props.tools, props.streaming, opened)));
 
 const state = (step: ToolStep) => stepState(step, props.streaming);
 const under = (step: ToolStep) => countUnder(props.steps, step.id);
 const opens = (step: ToolStep) => Boolean(step.input || step.output || under(step));
-const isOpen = (step: ToolStep) => {
-  const startsOpen = state(step) === 'running' && under(step) > 0;
-  return startsOpen !== flipped.value.has(step.id);
-};
+const isOpen = (step: ToolStep) => isStepOpen(chosen.value.get(step.id), state(step), under(step));
 
 function toggle(step: ToolStep) {
-  if (!flipped.value.delete(step.id)) flipped.value.add(step.id);
+  chosen.value.set(step.id, !isOpen(step));
 }
 </script>
 
 <template>
-  <ul class="flex flex-col gap-0.5 text-[12.5px] leading-5" aria-label="Steps">
-    <li v-if="hidden">
-      <button type="button" class="flex items-center gap-2 text-(--text-3) hover:text-(--text-2)" @click="showAll = true">
-        <UIcon name="i-tabler-dots" class="size-3 shrink-0" />
-        <span>{{ hidden }} more {{ hidden === 1 ? 'step' : 'steps' }}</span>
-      </button>
-    </li>
+  <ul v-if="shown.length" class="flex flex-col gap-0.5 text-[12.5px] leading-5" aria-label="Steps">
     <li v-for="step in shown" :key="step.id" class="flex flex-col gap-1">
       <button
         type="button"
@@ -88,4 +82,3 @@ function toggle(step: ToolStep) {
     </li>
   </ul>
 </template>
-

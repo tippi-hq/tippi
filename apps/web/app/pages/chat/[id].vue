@@ -133,13 +133,6 @@ function upsertIn<T extends { id: string }>(list: T[], item: T) {
 const upsert = (message: Message) => upsertIn(messages.value, message);
 
 function onEvent(event: ServerEvent) {
-  if (
-    event.type === 'sandbox.output' &&
-    event.projectId === session.value?.projectId &&
-    !paneOpen.value
-  ) {
-    openPane('terminal');
-  }
   // A reply's stopped or failed status comes from its task, so re-read when one ends.
   if (event.type === 'task' && event.task.sessionId === sessionId.value && FINAL_TASK_STATES.includes(event.task.state)) {
     load();
@@ -308,7 +301,7 @@ onUnmounted(() => {
                 variant="ghost"
                 square
                 :aria-pressed="paneOpen"
-                aria-label="Toggle the side panel: artifacts, browser, terminal and files"
+                aria-label="Toggle the side panel: artifacts, browser and files"
                 :ui="{ leadingIcon: 'size-4' }"
                 @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
               />

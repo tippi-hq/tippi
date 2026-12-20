@@ -1,31 +1,20 @@
 <script setup lang="ts">
-import type { Attachment, ProjectEntry, ServerEvent } from '@tippi/protocol';
+import type { Attachment, ProjectEntry } from '@tippi/protocol';
 import { CHAT_MIN, fitPaneWidth, PANE_MIN } from '~/composables/usePaneWidth';
 
-/** The chat's side panel: its artifacts, its browser tabs, the project's terminal and files (WS-4). */
+/** The chat's side panel: its artifacts, its browser tabs and the project's files (WS-4). */
 const props = defineProps<{ projectId: string; sessionId: string; artifacts: Attachment[] }>();
 const emit = defineEmits<{ close: []; 'hand-back': [approvalId: string] }>();
 const tab = defineModel<string>('tab', { required: true });
 const tippi = useTippi();
-const toast = useToast();
 const openFile = useOpenFile();
 
 const TABS = [
   { label: 'Artifacts', value: 'artifacts' },
   { label: 'Browser', value: 'browser' },
-  { label: 'Terminal', value: 'terminal' },
   { label: 'Files', value: 'files' },
 ];
 
-// Terminal: what ran in the sandbox, by the agent or the user (WS-4).
-type Line = { stream: 'command' | 'stdout' | 'stderr' | 'exit'; text: string };
-const lines = ref<Line[]>([]);
-const MAX_LINES = 2000;
-const command = ref('');
-const running = ref(false);
-const terminal = ref<HTMLElement>();
-
-// Files.
 const path = ref('');
 const entries = ref<ProjectEntry[]>([]);
 const crumbs = computed(() => {
@@ -46,28 +35,6 @@ function open(entry: ProjectEntry) {
     return;
   }
   openFile.open(props.projectId, entry.path);
-}
-
-function onEvent(event: ServerEvent) {
-  if (!('projectId' in event) || event.projectId !== props.projectId) return;
-  if (event.type !== 'sandbox.output') return;
-  lines.value.push({ stream: event.stream, text: event.data });
-  if (lines.value.length > MAX_LINES) lines.value.splice(0, lines.value.length - MAX_LINES);
-  nextTick(() => terminal.value?.scrollTo({ top: terminal.value.scrollHeight }));
-}
-
-async function run() {
-  const text = command.value.trim();
-  if (!text) return;
-  running.value = true;
-  command.value = '';
-  try {
-    await tippi.projects.run(props.projectId, text);
-    if (tab.value === 'files') await loadFiles();
-  } catch (error) {
-    toast.add({ title: 'The command didn’t run', description: errorMessage(error), color: 'error' });
-  }
-  running.value = false;
 }
 
 // Width: dragged from the panel's edge, so the chat beside it can be as narrow as the user likes.
@@ -102,7 +69,6 @@ function nudge(by: number) {
   width.value = fitPaneWidth((aside.value?.offsetWidth ?? width.value) + by, room());
 }
 
-useEngineEvents(onEvent);
 watch(path, loadFiles);
 watch(tab, (value) => value === 'files' && loadFiles());
 </script>
@@ -165,48 +131,23 @@ watch(tab, (value) => value === 'files' && loadFiles());
     />
 
     <div v-else class="flex min-h-0 flex-1 flex-col gap-2 p-3">
-      <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">
-        <pre
-          ref="terminal"
-          class="min-h-0 flex-1 overflow-auto rounded-lg border border-(--border) bg-(--code-bg) px-3 py-2 font-mono text-[12px] leading-5 text-(--code) select-text"
-          role="log"
-          aria-live="polite"
-          aria-label="Terminal output"
-        ><template v-for="(line, index) in lines" :key="index"><span v-if="line.stream === 'command'" class="text-(--strong)">$ {{ line.text }}
-</span><span v-else-if="line.stream === 'exit'" class="text-(--text-3)">[exit {{ line.text }}]
-</span><span v-else :class="line.stream === 'stderr' ? 'text-(--warn)' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-(--text-3)">Commands the agent runs in this project appear here.</span></pre>
-        <form class="flex gap-2" @submit.prevent="run">
-          <UInput
-            v-model="command"
-            class="flex-1"
-            :ui="{ base: 'font-mono text-[12px]' }"
-            placeholder="Run a command in this project"
-            aria-label="Command"
-            :disabled="running"
-          />
-          <UButton type="submit" label="Run" color="neutral" variant="soft" :loading="running" />
-        </form>
-      </div>
-
-      <div v-else class="flex min-h-0 flex-1 flex-col gap-2">
-        <UBreadcrumb
-          :items="crumbs.map((crumb) => ({ label: crumb.label, onClick: () => (path = crumb.path) }))"
-          :ui="{ link: 'text-[12px]' }"
-        />
-        <ul class="-mx-1.5 flex min-h-0 flex-1 flex-col gap-px overflow-auto" aria-label="Project files">
-          <li v-for="entry in entries" :key="entry.path">
-            <button
-              type="button"
-              class="flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] text-(--text-2)"
-              @click="open(entry)"
-            >
-              <UIcon :name="entry.kind === 'dir' ? 'i-tabler-folder' : 'i-tabler-file'" class="size-3.5 shrink-0 text-(--icon)" />
-              <span class="truncate font-mono text-[12px]">{{ entry.name }}</span>
-            </button>
-          </li>
-          <li v-if="!entries.length" class="px-2 text-[12.5px] text-(--text-3)">Nothing here yet.</li>
-        </ul>
-      </div>
+      <UBreadcrumb
+        :items="crumbs.map((crumb) => ({ label: crumb.label, onClick: () => (path = crumb.path) }))"
+        :ui="{ link: 'text-[12px]' }"
+      />
+      <ul class="-mx-1.5 flex min-h-0 flex-1 flex-col gap-px overflow-auto" aria-label="Project files">
+        <li v-for="entry in entries" :key="entry.path">
+          <button
+            type="button"
+            class="flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] text-(--text-2)"
+            @click="open(entry)"
+          >
+            <UIcon :name="entry.kind === 'dir' ? 'i-tabler-folder' : 'i-tabler-file'" class="size-3.5 shrink-0 text-(--icon)" />
+            <span class="truncate font-mono text-[12px]">{{ entry.name }}</span>
+          </button>
+        </li>
+        <li v-if="!entries.length" class="px-2 text-[12.5px] text-(--text-3)">Nothing here yet.</li>
+      </ul>
     </div>
   </aside>
 </template>

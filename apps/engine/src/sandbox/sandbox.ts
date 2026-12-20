@@ -58,7 +58,7 @@ export interface RunOptions {
   /** Host folder inside the project. */
   cwd: string;
   signal: AbortSignal;
-  /** Shown in the terminal pane before the output. */
+  /** How the command reads in its `sandbox.output` events, if not its argv. */
   display?: string;
 }
 
@@ -140,7 +140,7 @@ export class Sandbox {
       : { available: false, name: null, problem: check.problem };
   }
 
-  /** Run a command under tippi's shell profile. Output streams to the terminal pane. */
+  /** Run a command under tippi's shell profile. Output streams as `sandbox.output` events. */
   async run(projectId: string, options: RunOptions): Promise<RunResult> {
     const launch = await this.launch(projectId, { kind: 'shell' }, options.argv);
     const tenantId = await this.deps.tenantOf(projectId);

@@ -196,7 +196,7 @@ export class TippiClient {
       new URL(`/v1/projects/${id}/versions/${versionId}`, this.baseUrl).toString(),
     remove: (id: string, path: string) =>
       this.#request(NoContent, 'DELETE', `/v1/projects/${id}/content${query({ path })}`),
-    /** Run a command as the user, from the terminal pane. Output streams as events. */
+    /** Run a command as the user. Output streams as events. */
     run: (id: string, command: string) =>
       this.#request(RunResult, 'POST', `/v1/projects/${id}/sandbox/run`, { command }),
   };

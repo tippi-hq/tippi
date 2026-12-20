@@ -29,7 +29,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
     seq: z.number().int(),
     step: ReplyStep,
   }),
-  /** Terminal output from a project sandbox, for the project pane (WS-4). */
+  /** Terminal output from a project sandbox. */
   z.object({
     type: z.literal('sandbox.output'),
     projectId: Id,

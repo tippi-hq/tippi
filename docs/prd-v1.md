@@ -137,7 +137,7 @@ Each journey lists its acceptance criteria.
 
 ### J4. Heavy work in the sandbox
 1. Mid-chat, the agent needs a shell or a coding agent.
-2. It runs at once, sandboxed to the project's folders, without the user doing anything, and a project pane opens beside the chat: terminal and files.
+2. It runs at once, sandboxed to the project's folders, without the user doing anything, and its commands show in the chat, each opening to its output once it ends.
 3. For coding, the agent hands the work to Claude Code, Codex or Antigravity, using the user's own login, and their progress streams into the chat.
 4. If the user doesn't like a change, they ask the agent to undo it.
 
@@ -238,7 +238,7 @@ Each journey lists its acceptance criteria.
 - **WS-1** A project holds chats, files, memory and instructions. Agents and connector accounts are added once for the app and switched on per project. *(Changed 2026-12-20, TP-280: workspaces became projects.)*
 - **WS-2** Each project has its own folder, `~/tippi/<project id>`. Each session has its own folder in it. `shared/` holds project files, and `artifacts/` holds versioned outputs. A project can also add existing folders, which its agents reach by their full path.
 - **WS-3** Every command and coding agent runs sandboxed to its project's folders: it can change files only there and can't read the rest of the Mac. Nothing to start or pause. Without a working sandbox, nothing runs.
-- **WS-4** The project pane shows a terminal and a file browser.
+- **WS-4** The project pane shows the chat's artifacts, the project's browser tabs and a file browser. *(Changed 2026-12-20, TP-304: no terminal tab. The agent's commands and their output show in the chat.)*
 - **WS-5** Packages are installed into the project folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
 - **WS-6** *(Removed 2026-12-19, TP-272: no registered services. A background process runs until the app quits.)*
 - **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.

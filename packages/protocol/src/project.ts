@@ -164,5 +164,5 @@ export const WorkspaceSettings = z.object({
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;
 
-/** The user runs a command in the project sandbox from the terminal pane. */
+/** The user runs a command in the project sandbox. */
 export const RunCommand = z.object({ command: z.string().min(1).max(10_000) });

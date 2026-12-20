@@ -7,7 +7,7 @@ import type { CliAgentKind } from '../cli-agents/cli-agents.js';
  */
 export interface SandboxPolicy {
   home: string;
-  /** Read and write: the workspace folder and the run's own temp and cache folders. */
+  /** Read and write: the project folder and the run's own temp and cache folders. */
   writable: string[];
   /** Inside a writable folder but kept read-only: tippi's own files, git hooks and config. */
   readOnly: string[];
@@ -46,15 +46,17 @@ export interface PolicyInput {
   home: string;
   /** tippi's data folder: denied except the parts named below. */
   tippiHome: string;
-  workspacesRoot: string;
-  workspaceRoot: string;
-  /** This workspace's private temp and cache folders. */
+  projectsRoot: string;
+  projectRoot: string;
+  /** Folders outside ~/tippi the project added, real paths that exist. */
+  addedFolders: string[];
+  /** This project's private temp and cache folders. */
   temp: string;
   cache: string;
   /** Where this engine's code and Node runtime live, which CLI adapters run from. */
   engineFiles: string[];
   /**
-   * Files in the workspace's git folders that make the user's own git run something (hooks,
+   * Files in the project's git folders that make the user's own git run something (hooks,
    * config, commondir), its submodules' and worktrees' too: they stay read-only.
    */
   gitFiles: string[];
@@ -351,6 +353,23 @@ const CLI_HOME: Record<
   },
 };
 
+/** Folders whose contents start programs outside the sandbox: at login, or in every shell. */
+const HOME_AUTOSTART = ['Library/LaunchAgents', 'Library/Services', '.config', '.oh-my-zsh'];
+
+/**
+ * Folders in the home folder a project can never add: secrets, the user's logins, the tools and
+ * settings the user's own shells run, and each coding CLI's own files. Adding one, or a folder
+ * holding one, would make it writable to sandboxed commands.
+ */
+export const PROTECTED_HOME = [
+  ...HOME_SECRETS,
+  ...HOME_TOOLS,
+  ...HOME_AUTOSTART,
+  ...HOME_LOGINS,
+  ...LOGIN_STATE.map(({ folder }) => folder),
+  ...Object.values(CLI_HOME).flatMap((cli) => cli.readable),
+];
+
 export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
   const { home, profile } = input;
   const inHome = (path: string) => join(home, path);
@@ -358,7 +377,8 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
   return {
     home,
     writable: [
-      input.workspaceRoot,
+      input.projectRoot,
+      ...input.addedFolders,
       input.temp,
       input.cache,
       ...(cli?.writable.map(inHome) ?? []),
@@ -379,7 +399,7 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
     ],
     memoryFolders: cli?.memoryFolders?.map(inHome) ?? [],
     readOnly: [
-      join(input.workspaceRoot, '.tippi'),
+      join(input.projectRoot, '.tippi'),
       ...input.gitFiles,
       ...(cli?.readOnly.map(inHome) ?? []),
       ...LOGIN_STATE.flatMap(({ folder, readOnly }) =>
@@ -388,12 +408,17 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
     ],
     fixed: [
       ...new Set([
-        join(input.workspaceRoot, '.tippi'),
-        ...input.gitFiles.flatMap((file) => foldersBetween(input.workspaceRoot, dirname(file))),
-        input.workspaceRoot,
+        join(input.projectRoot, '.tippi'),
+        ...input.gitFiles.flatMap((file) =>
+          [input.projectRoot, ...input.addedFolders].flatMap((root) =>
+            foldersBetween(root, dirname(file)),
+          ),
+        ),
+        input.projectRoot,
+        ...input.addedFolders,
       ]),
     ],
-    denied: [home, input.tippiHome, input.workspacesRoot],
+    denied: [home, input.tippiHome, input.projectsRoot],
     readable: [...HOME_TOOLS, ...HOME_LOGINS, ...(cli?.readable ?? [])]
       .map(inHome)
       .concat(input.engineFiles),

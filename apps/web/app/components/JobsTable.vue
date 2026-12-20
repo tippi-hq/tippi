@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { describeSchedule, formatDay, jobStatus } from '~/composables/schedules';
+import { describeSchedule, formatDay, jobStatus, jobsListed } from '~/composables/schedules';
 
-/** The jobs an agent lists when asked what is scheduled: everyone's, or one agent's. */
-const props = defineProps<{ agentId: string | null; finished: boolean }>();
+/** The jobs an agent lists when asked what is scheduled in its chat's project: everyone's, or one agent's. */
+const props = defineProps<{ projectId: string; agentId: string | null; finished: boolean }>();
 
 const tippi = useTippi();
 const toast = useToast();
@@ -12,11 +12,7 @@ const calendar = useCalendar();
 
 const COLUMNS = 'grid-cols-[minmax(0,1.6fr)_56px_minmax(0,1.1fr)_76px_96px_44px]';
 
-const mine = computed(() =>
-  Object.values(scheduled.jobs.value)
-    .filter((job) => job.status !== 'deleted' && (props.agentId === null || job.agentId === props.agentId))
-    .sort((a, b) => (a.nextRuns[0] ?? Number.MAX_SAFE_INTEGER) - (b.nextRuns[0] ?? Number.MAX_SAFE_INTEGER)),
-);
+const mine = computed(() => jobsListed(Object.values(scheduled.jobs.value), props));
 const shown = computed(() => mine.value.filter((job) => props.finished || job.status !== 'finished'));
 const hidden = computed(() => mine.value.length - shown.value.length);
 const rows = computed(() =>
@@ -32,7 +28,11 @@ async function act(action: () => Promise<unknown>) {
 }
 
 // Finished jobs are read too, so the table can say how many it hides.
-onMounted(() => act(() => scheduled.load({ ...(props.agentId && { agentId: props.agentId }), finished: true })));
+onMounted(() =>
+  act(() =>
+    scheduled.load({ projectId: props.projectId, ...(props.agentId && { agentId: props.agentId }), finished: true }),
+  ),
+);
 </script>
 
 <template>

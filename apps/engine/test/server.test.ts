@@ -185,6 +185,50 @@ describe('engine API v1', () => {
     expect((await inject('GET', '/v1/memories')).json()).toEqual([]);
   });
 
+  it('makes, archives and deletes projects, with clear errors for what is refused', async () => {
+    const made = await inject('POST', '/v1/projects', auth, { name: 'Website', icon: 'rocket' });
+    expect(made.statusCode).toBe(201);
+    const project = made.json();
+    expect((await inject('POST', '/v1/projects', auth, { name: 'WEBSITE' })).statusCode).toBe(409);
+    expect((await inject('POST', '/v1/projects', auth, { name: ' ' })).statusCode).toBe(400);
+    for (const icon of ['Rocket', '🚀', 'rocket-', '']) {
+      expect((await inject('POST', '/v1/projects', auth, { name: 'Y', icon })).statusCode).toBe(
+        400,
+      );
+    }
+    expect(
+      (await inject('POST', '/v1/projects', auth, { name: 'X', folders: ['/no/such/folder'] }))
+        .statusCode,
+    ).toBe(400);
+    const listed = (await inject('GET', '/v1/projects')).json();
+    expect(listed.map((each: { name: string }) => each.name)).toContain('Website');
+    const general = listed.find((each: { isDefault: boolean }) => each.isDefault);
+    expect((await inject('DELETE', `/v1/projects/${general.id}`)).statusCode).toBe(409);
+
+    const hired = await inject('POST', '/v1/agents', auth, {
+      roleId: 'content-writer',
+      projectId: project.id,
+    });
+    const chatThere = hired.json().session.id;
+    const archived = await inject('POST', `/v1/projects/${project.id}/archive`);
+    expect(archived.json().archivedAt).toEqual(expect.any(Number));
+    // Its chats are read-only too: not renamed, archived or deleted.
+    expect(
+      (await inject('PATCH', `/v1/sessions/${chatThere}`, auth, { title: 'New' })).statusCode,
+    ).toBe(409);
+    expect((await inject('DELETE', `/v1/sessions/${chatThere}`)).statusCode).toBe(409);
+    expect(
+      (await inject('PATCH', `/v1/projects/${project.id}`, auth, { name: 'Site' })).statusCode,
+    ).toBe(409);
+    expect((await inject('POST', `/v1/projects/${project.id}/unarchive`)).statusCode).toBe(200);
+    expect((await inject('DELETE', `/v1/projects/${project.id}`)).statusCode).toBe(204);
+    expect(
+      (await inject('PATCH', `/v1/projects/${project.id}`, auth, { name: 'Site' })).statusCode,
+    ).toBe(404);
+    expect((await inject('GET', '/v1/search?q=')).statusCode).toBe(400);
+    expect((await inject('GET', '/v1/search?q=website')).statusCode).toBe(200);
+  });
+
   it('validates memory input', async () => {
     const valid = { agentId: null, kind: 'fact', content: 'A fact' };
     expect(
@@ -259,7 +303,7 @@ describe('engine API v1', () => {
     expect(again.json()).toMatchObject({ state: 'downloading' });
   });
 
-  it('shows where workspaces live, the sandbox and snapshot storage, and runs terminal commands sandboxed', async () => {
+  it('shows where projects live, the sandbox and snapshot storage, and runs terminal commands sandboxed', async () => {
     const settings = await inject('GET', '/v1/workspace-settings');
     expect(settings.statusCode).toBe(200);
     expect(settings.json()).toMatchObject({
@@ -270,14 +314,14 @@ describe('engine API v1', () => {
     expect(settings.json().sandbox).toEqual({ available: true, name: 'seatbelt', problem: null });
 
     const hired = await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' });
-    const { workspaceId } = hired.json().agent;
-    const ran = await inject('POST', `/v1/workspaces/${workspaceId}/sandbox/run`, auth, {
+    const { projectId } = hired.json().session;
+    const ran = await inject('POST', `/v1/projects/${projectId}/sandbox/run`, auth, {
       command: `echo hi > made.txt && cat made.txt && ! ls "${engine.config.home}"`,
     });
     expect(ran.json()).toMatchObject({ exitCode: 0, output: expect.stringContaining('hi') });
     // The user's own command can be undone too.
     if (await engine.snapshots.available()) {
-      const [latest] = await engine.snapshots.list(workspaceId);
+      const [latest] = await engine.snapshots.list(projectId);
       expect(latest?.label).toBe(
         `terminal: echo hi > made.txt && cat made.txt && ! ls "${engine.config.home}"`,
       );
@@ -352,7 +396,7 @@ describe('engine shutdown', () => {
   });
 });
 
-/** Engine and workspace folders in a fresh temporary folder, never the user's own. */
+/** Engine and project folders in a fresh temporary folder, never the user's own. */
 function testHome(prefix: string): { TIPPI_HOME: string; HOME: string } {
   const home = mkdtempSync(join(tmpdir(), prefix));
   return { TIPPI_HOME: home, HOME: home };

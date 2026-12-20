@@ -16,6 +16,8 @@ import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { type Tx, transaction } from '../src/db/transaction.js';
 import { lockChat, recordAnswer } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
+import { ProjectFiles } from '../src/projects/files.js';
+import { ProjectStore } from '../src/projects/project-store.js';
 import { jobFromRow } from '../src/queue/job.js';
 import { FIRE_JOB, fireKey, JobStore } from '../src/schedules/job-store.js';
 import { powerNow } from '../src/schedules/power.js';
@@ -33,9 +35,9 @@ import { scheduleTools } from '../src/schedules/tools.js';
 import type { TaskHandlers } from '../src/tasks/runner.js';
 import { setTeamSettings } from '../src/team/settings.js';
 import { toolCatalog } from '../src/tools/catalog.js';
-import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels } from './test-models.js';
 
@@ -119,6 +121,7 @@ function jobModel(state: ModelState) {
 describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
+  let projects: ProjectStore;
   let chat: ChatStore;
   let jobs: JobStore;
   let scheduler: Scheduler;
@@ -151,11 +154,12 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     );
     const { db, events, queue, tasks, runner } = harness;
     chat = new ChatStore(db, clock, events);
-    agents = new AgentStore(db, clock, chat, () => loadRoles(ROLES_DIR), defaultModels);
+    projects = testProjects(db, { clock, events });
+    agents = new AgentStore(db, clock, chat, projects, () => loadRoles(ROLES_DIR), defaultModels);
     jobs = new JobStore({ db, clock, queue, events, zone: () => ZONE });
-    runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs });
+    runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs, projects });
     approvals = new Approvals(db, clock, events, tasks);
-    scheduler = new Scheduler({ db, clock, agents, jobs, runs });
+    scheduler = new Scheduler({ db, clock, agents, projects, jobs, runs });
     ({ fire, retry } = runs);
     const model = jobModel(state);
     const deps = {
@@ -166,13 +170,16 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       runner,
       chat,
       agents,
+      projects,
       models: mockModels(() => model),
-      tools: toolCatalog(scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks })),
+      tools: toolCatalog(
+        scheduleTools({ db, clock, jobs, scheduler, chat, agents, projects, tasks }),
+      ),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(clock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new WorkspaceFiles(db, clock, tmpdir()),
+      files: new ProjectFiles(db, clock, tmpdir()),
       approvals,
       jobs,
     };
@@ -205,7 +212,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     transaction(harness.db, (tx) =>
       jobs.create(tx, {
         tenantId: TENANT,
-        workspaceId: agent.agent.workspaceId,
+        projectId: agent.session.projectId,
         agentId: agent.agent.id,
         sessionId: extra.sessionId ?? agent.session.id,
         createdBy: extra.createdBy ?? null,
@@ -269,7 +276,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         scope,
         budget: {},
         agentId: agent.agent.id,
-        workspaceId: agent.agent.workspaceId,
+        projectId: agent.session.projectId,
         sessionId: agent.session.id,
       }),
     );
@@ -279,7 +286,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         tenantId: TENANT,
         agentId: agent.agent.id,
         taskId: task.id,
-        workspaceId: agent.agent.workspaceId,
+        projectId: agent.session.projectId,
         sessionId: agent.session.id,
         signal: new AbortController().signal,
       },
@@ -293,6 +300,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       scheduler,
       chat,
       agents,
+      projects,
       tasks: harness.tasks,
     }).find((each) => each.name === name);
     if (!found) throw new Error(`no tool ${name}`);
@@ -343,6 +351,66 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     expect(runOf(post)?.finishedAt).not.toBeNull();
     expect((await jobs.view(TENANT, job.id))?.lastRun?.state).toBe('finished');
     expect(await fireJobs(job.id)).toHaveLength(0);
+  });
+
+  it('shows and lets an agent act on only the jobs of the project it works in', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
+    const elsewhere = await projects.create(TENANT, { name: 'Personal' });
+    const there = await transaction(harness.db, (tx) =>
+      chat.createSession(tx, {
+        tenantId: TENANT,
+        projectId: elsewhere.id,
+        agentId: max.agent.id,
+        title: 'Elsewhere',
+      }),
+    );
+    const { context } = await toolContext({ ...max, session: there });
+    const run = (name: string, input: unknown) => {
+      const found = tool(name);
+      return found.run(found.input.parse(input), context);
+    };
+    expect(await run('list_jobs', { show: false })).toEqual({ jobs: [] });
+    await expect(run('show_job', { jobId: job.id })).rejects.toThrow('No such job');
+    await expect(run('run_job_now', { jobId: job.id })).rejects.toThrow('No such job');
+    await expect(run('delete_job', { jobId: job.id })).rejects.toThrow('No such job');
+    expect((await jobs.get(TENANT, job.id))?.status).toBe('active');
+
+    const home = await toolContext(max);
+    const listed = await tool('list_jobs').run({ show: false, finished: false }, home.context);
+    expect(listed).toMatchObject({ jobs: [expect.anything()] });
+  });
+
+  it('starts no run for an agent switched off in the job’s project', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    await projects.update(TENANT, max.session.projectId, { agentIds: [] });
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.lastRun?.state, { timeout: 5000 })
+      .toBe('failed');
+    const [post] = await runPosts(max.session.id);
+    expect(runOf(post)?.error).toContain('switched off in this project');
+    expect(await runTasks()).toHaveLength(0);
+  });
+
+  it('starts no run in a project archived after the job was made, and pauses it till unarchived', async () => {
+    const max = await hire();
+    const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
+    // As a job made while the project was being archived: archiving didn't see it to pause it.
+    await harness.db.kysely
+      .updateTable('projects')
+      .set({ archived_at: clock.now() })
+      .where('id', '=', max.session.projectId)
+      .execute();
+    clock.advance(HOUR);
+    await expect
+      .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
+      .toBe('paused');
+    expect(await runTasks()).toHaveLength(0);
+    expect(await runPosts(max.session.id)).toEqual([]);
+    const stored = await transaction(harness.db, (tx) => jobs.lock(tx, TENANT, job.id));
+    expect(stored?.pausedByArchive).toBe(true);
   });
 
   it('marks the chat unread when a run ends, not when it starts', async () => {
@@ -529,9 +597,9 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const other = await hire();
     const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
     const kept = await createJob(other, { kind: 'cron', cron: '0 * * * *' });
-    const files = new WorkspaceFiles(harness.db, clock, tmpdir());
+    const files = new ProjectFiles(harness.db, clock, tmpdir());
     const folder = `sessions/${max.session.id}`;
-    await files.write(TENANT, max.agent.workspaceId, `${folder}/notes.md`, Buffer.from('Notes'));
+    await files.write(TENANT, max.session.projectId, `${folder}/notes.md`, Buffer.from('Notes'));
     state.mode = 'hang';
     const { reply } = await service.send(TENANT, max.session.id, {
       content: 'Hi',
@@ -570,7 +638,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     expect(await jobs.view(TENANT, job.id)).toBeUndefined();
     expect(await fireJobs(job.id)).toHaveLength(0);
     expect((await jobs.view(TENANT, kept.id))?.status).toBe('active');
-    expect(await files.list(max.agent.workspaceId, 'sessions')).toEqual([]);
+    expect(await files.list(max.session.projectId, 'sessions')).toEqual([]);
     // The reply being written was stopped; the task stays for the agent's usage history.
     expect((await harness.tasks.get(TENANT, taskId))?.state).toBe('discarded');
     expect(deleted).toEqual([{ type: 'session.deleted', sessionId: max.session.id }]);
@@ -579,10 +647,10 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
 
   it('stops work started while a chat is being deleted, before its folder goes', async () => {
     const max = await hire();
-    const files = new WorkspaceFiles(harness.db, clock, tmpdir());
+    const files = new ProjectFiles(harness.db, clock, tmpdir());
     await files.write(
       TENANT,
-      max.agent.workspaceId,
+      max.session.projectId,
       `sessions/${max.session.id}/notes.md`,
       Buffer.from('Notes'),
     );
@@ -614,9 +682,9 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         },
       },
       files: {
-        remove: async (workspaceId: string, path: string) => {
+        remove: async (projectId: string, path: string) => {
           steps.push('folder removed');
-          await files.remove(workspaceId, path);
+          await files.remove(projectId, path);
         },
       },
     };
@@ -624,7 +692,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
     expect((await harness.tasks.get(TENANT, late))?.state).toBe('discarded');
     expect(steps).toEqual(['ended []', `ended [${late}]`, 'folder removed']);
-    expect(await files.list(max.agent.workspaceId, 'sessions')).toEqual([]);
+    expect(await files.list(max.session.projectId, 'sessions')).toEqual([]);
     await expect(
       service.send(TENANT, max.session.id, { content: 'Hi', attachments: [] }),
     ).rejects.toMatchObject({ code: 'not-found' });
@@ -654,7 +722,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       chatService: service,
       runner: harness.runner,
       jobs,
-      files: new WorkspaceFiles(harness.db, clock, tmpdir()),
+      files: new ProjectFiles(harness.db, clock, tmpdir()),
     };
     const deleting = deleteChat(deps, TENANT, sessionId);
     // Long enough for the delete to be waiting on the writer, where it would deadlock or miss
@@ -1104,7 +1172,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const other = await transaction(harness.db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
-        workspaceId: max.agent.workspaceId,
+        projectId: max.session.projectId,
         agentId: max.agent.id,
         title: 'Other chat',
       }),

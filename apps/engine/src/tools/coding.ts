@@ -4,10 +4,10 @@ import { SubscriptionSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
+import { sessionPath } from '../projects/paths.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
-import { sessionPath } from '../workspaces/paths.js';
 import { defineTool, type EngineTool } from './tool.js';
 
 export interface CodingToolDeps {
@@ -26,15 +26,15 @@ const NAMES: Record<CliAgentKind, string> = {
 
 /**
  * Hand a coding job to the user's own coding agent (WS-7, J4). It runs with the user's sign-in
- * and its own tools, inside the workspace's sandbox: it can change files only in the workspace.
- * The workspace is snapshotted first, so the whole job can be undone.
+ * and its own tools, inside the project's sandbox: it can change files only in the project.
+ * The project is snapshotted first, so the whole job can be undone.
  */
 export function codingTool(deps: CodingToolDeps): EngineTool {
   return defineTool({
     name: 'coding_agent',
     group: 'coding',
     description:
-      'Give a self-contained coding job to a coding agent (Claude Code, Codex or Antigravity, with the user’s own subscription). It works on this Mac, sandboxed to this workspace’s folder, and reports back. Describe the goal, the folder (relative to the workspace), and what done means.',
+      'Give a self-contained coding job to a coding agent (Claude Code, Codex or Antigravity, with the user’s own subscription). It works on this Mac, sandboxed to this project’s folder, and reports back. Describe the goal, the folder (relative to the project), and what done means.',
     input: z.object({
       job: z.string().min(1).max(20_000),
       agent: SubscriptionSourceKind.optional(),
@@ -42,8 +42,8 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
     label: ({ agent }) => `Handing the job to ${agent ? NAMES[agent] : 'a coding agent'}`,
     askFirst: { covers: () => [{ key: 'coding_agent', label: 'Coding agent jobs' }] },
     run: async ({ job, agent }, context) => {
-      const { workspaceId } = context;
-      if (!workspaceId) throw new Error('This task has no workspace');
+      const { projectId } = context;
+      if (!projectId) throw new Error('This task has no project');
       const available = await deps.subscriptions(context.tenantId);
       const kind = agent && available.includes(agent) ? agent : available[0];
       if (!kind) {
@@ -51,12 +51,12 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
           'No coding agent is set up. The user can add Claude Code, Codex or Antigravity in Models.',
         );
       }
-      const root = deps.sandbox.root(workspaceId);
+      const root = deps.sandbox.root(projectId);
       const cwd = join(root, context.sessionId ? sessionPath(context.sessionId) : '');
       await mkdir(cwd, { recursive: true });
       const snapshot = await snapshotBefore(
         deps.snapshots,
-        workspaceId,
+        projectId,
         `coding_agent: ${NAMES[kind]}`,
       );
       const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
@@ -69,13 +69,13 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
         modelId: 'default',
         cwd,
         root,
-        sandbox: deps.sandbox.forCli(workspaceId),
+        sandbox: deps.sandbox.forCli(projectId),
         ownTools: true,
         prompt: [
           {
             type: 'text',
             text: [
-              `You are working for tippi on the user’s Mac, in the workspace folder ${root}.`,
+              `You are working for tippi on the user’s Mac, in the project folder ${root}.`,
               'A sandbox lets you change files only inside it. Install project packages locally (npm install, uv venv), not globally.',
               '',
               job,

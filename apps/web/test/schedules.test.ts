@@ -6,6 +6,7 @@ import {
   formatDuration,
   formatNextRuns,
   jobStatus,
+  jobsListed,
   runStatus,
 } from '../app/composables/schedules.js';
 
@@ -62,7 +63,7 @@ describe('a schedule in words', () => {
 
 const job = (change: Partial<ScheduledJob>): ScheduledJob => ({
   id: 'job',
-  workspaceId: 'workspace',
+  projectId: 'project',
   agentId: 'agent',
   sessionId: 'session',
   createdBy: null,
@@ -86,6 +87,21 @@ const lastRun = (state: NonNullable<ScheduledJob['lastRun']>['state'], late = fa
   dueAt: now,
   startedAt: now,
   error: null,
+});
+
+describe('a list of jobs in a chat', () => {
+  it('shows only its project’s, soonest first, for everyone or one agent', () => {
+    const jobs = [
+      job({ id: 'later', nextRuns: [now + 2] }),
+      job({ id: 'sooner', agentId: 'other', nextRuns: [now + 1] }),
+      job({ id: 'elsewhere', projectId: 'another' }),
+      job({ id: 'gone', status: 'deleted' }),
+    ];
+    const ids = (agentId: string | null) =>
+      jobsListed(jobs, { projectId: 'project', agentId }).map((each) => each.id);
+    expect(ids(null)).toEqual(['sooner', 'later']);
+    expect(ids('agent')).toEqual(['later']);
+  });
 });
 
 describe('a job status', () => {

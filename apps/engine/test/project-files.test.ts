@@ -1,35 +1,31 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { systemClock } from '../src/clock.js';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/database.js';
 import { Engine } from '../src/engine.js';
+import { ProjectFileMissingError, ProjectFiles, ProjectPathError } from '../src/projects/files.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
-import {
-  WorkspaceFileMissingError,
-  WorkspaceFiles,
-  WorkspacePathError,
-} from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 
-describe.each(DATABASE_KINDS)('workspace files (%s)', (kind) => {
+describe.each(DATABASE_KINDS)('project files (%s)', (kind) => {
   let db: Db;
-  let files: WorkspaceFiles;
+  let files: ProjectFiles;
 
   beforeAll(async () => {
     db = await freshDatabase(kind);
-    files = new WorkspaceFiles(db, systemClock, mkdtempSync(join(tmpdir(), 'tippi-files-')));
+    files = new ProjectFiles(db, systemClock, mkdtempSync(join(tmpdir(), 'tippi-files-')));
   });
 
   afterAll(() => db.close());
 
-  it('never resolves a path outside the workspace or into engine bookkeeping', () => {
+  it('never resolves a path outside the project or into engine bookkeeping', () => {
     for (const path of ['../x', '/etc/passwd', 'a/../../x', '.tippi/versions/x', './a']) {
-      expect(() => files.resolve('W1', path)).toThrow(WorkspacePathError);
+      expect(() => files.resolve('W1', path)).toThrow(ProjectPathError);
     }
     expect(files.resolve('W1', 'shared/notes.md')).toMatch(/W1\/shared\/notes\.md$/);
   });
@@ -63,15 +59,15 @@ describe.each(DATABASE_KINDS)('workspace files (%s)', (kind) => {
     symlinkSync(join(files.root('W2'), 'artifacts/clip.mp4'), join(files.root('W2'), 'alias.mp4'));
     symlinkSync(outside, join(files.root('W2'), 'away'));
 
-    await expect(files.location('W2', 'link.txt')).rejects.toThrow(WorkspacePathError);
-    await expect(files.location('W2', 'away/secret.txt')).rejects.toThrow(WorkspacePathError);
-    // A link within the workspace is answered with the real file, never the link.
+    await expect(files.location('W2', 'link.txt')).rejects.toThrow(ProjectPathError);
+    await expect(files.location('W2', 'away/secret.txt')).rejects.toThrow(ProjectPathError);
+    // A link within the project is answered with the real file, never the link.
     expect(await files.location('W2', 'alias.mp4')).toBe(located);
-    await expect(files.location('W2', 'artifacts')).rejects.toThrow(WorkspaceFileMissingError);
+    await expect(files.location('W2', 'artifacts')).rejects.toThrow(ProjectFileMissingError);
     await expect(files.location('W2', 'artifacts/gone.mp4')).rejects.toThrow(
-      WorkspaceFileMissingError,
+      ProjectFileMissingError,
     );
-    await expect(files.location('W2', '.tippi/versions')).rejects.toThrow(WorkspacePathError);
+    await expect(files.location('W2', '.tippi/versions')).rejects.toThrow(ProjectPathError);
     rmSync(outside, { recursive: true });
   });
 });
@@ -104,7 +100,7 @@ describe('file routes', () => {
       headers,
       payload: { roleId: 'content-writer' },
     });
-    const { agent, session } = hired.json();
+    const { session } = hired.json();
     const upload = await app.inject({
       method: 'POST',
       url: `/v1/sessions/${session.id}/uploads?name=${encodeURIComponent('../evil page.html')}`,
@@ -117,7 +113,7 @@ describe('file routes', () => {
 
     const served = await app.inject({
       method: 'GET',
-      url: `/v1/workspaces/${agent.workspaceId}/content?path=${encodeURIComponent(attachment.path)}`,
+      url: `/v1/projects/${session.projectId}/content?path=${encodeURIComponent(attachment.path)}`,
       headers,
     });
     expect(served.body).toBe('<script>alert(1)</script>');
@@ -126,7 +122,7 @@ describe('file routes', () => {
 
     const outside = await app.inject({
       method: 'GET',
-      url: `/v1/workspaces/${agent.workspaceId}/content?path=..%2F..%2Fengine.db`,
+      url: `/v1/projects/${session.projectId}/content?path=..%2F..%2Fengine.db`,
       headers,
     });
     expect(outside.statusCode).toBe(400);
@@ -134,15 +130,81 @@ describe('file routes', () => {
     const location = (path: string) =>
       app.inject({
         method: 'GET',
-        url: `/v1/workspaces/${agent.workspaceId}/location?path=${encodeURIComponent(path)}`,
+        url: `/v1/projects/${session.projectId}/location?path=${encodeURIComponent(path)}`,
         headers,
       });
     const found = await location(attachment.path);
     expect(found.statusCode).toBe(200);
     expect(found.json().path).toBe(
-      await realpath(engine.files.resolve(agent.workspaceId, attachment.path)),
+      await realpath(engine.files.resolve(session.projectId, attachment.path)),
     );
     expect((await location('../../engine.db')).statusCode).toBe(400);
     expect((await location('missing.txt')).statusCode).toBe(404);
+  });
+
+  it('takes no upload into an archived project', async () => {
+    const headers = { host, authorization: `Bearer ${engine.config.token}` };
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers,
+      payload: { name: 'Old launch' },
+    });
+    const project = made.json();
+    const hired = await app.inject({
+      method: 'POST',
+      url: '/v1/agents',
+      headers,
+      payload: { roleId: 'content-writer', projectId: project.id },
+    });
+    const { session } = hired.json();
+    await app.inject({ method: 'POST', url: `/v1/projects/${project.id}/archive`, headers });
+
+    const upload = await app.inject({
+      method: 'POST',
+      url: `/v1/sessions/${session.id}/uploads?name=notes.txt`,
+      headers: { ...headers, 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('late'),
+    });
+    expect(upload.statusCode).toBe(409);
+  });
+
+  it('takes back an upload that landed as its chat moved to another project', async () => {
+    const headers = { host, authorization: `Bearer ${engine.config.token}` };
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/projects',
+      headers,
+      payload: { name: 'Moved to' },
+    });
+    const project = made.json();
+    const hired = await app.inject({
+      method: 'POST',
+      url: '/v1/agents',
+      headers,
+      payload: { roleId: 'content-writer' },
+    });
+    const { session } = hired.json();
+    const write = engine.files.write.bind(engine.files);
+    // The move commits after the chat was read and before the file is in.
+    vi.spyOn(engine.files, 'write').mockImplementationOnce(async (...args) => {
+      const written = await write(...args);
+      await engine.db.kysely
+        .updateTable('sessions')
+        .set({ project_id: project.id })
+        .where('id', '=', session.id)
+        .execute();
+      return written;
+    });
+
+    const upload = await app.inject({
+      method: 'POST',
+      url: `/v1/sessions/${session.id}/uploads?name=late.txt`,
+      headers: { ...headers, 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('late'),
+    });
+    expect(upload.statusCode).toBe(409);
+    const left = join(engine.files.root(session.projectId), 'sessions', session.id, 'uploads');
+    expect(existsSync(join(left, 'late.txt'))).toBe(false);
   });
 });

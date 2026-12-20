@@ -12,13 +12,15 @@ import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
+import { ProjectFiles } from '../src/projects/files.js';
+import type { ProjectStore } from '../src/projects/project-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { parseDecision, REQUEST_TASK, requestHandlers } from '../src/team/requests.js';
 import { teamTools } from '../src/team/tools.js';
 import { toolCatalog } from '../src/tools/catalog.js';
-import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels } from './test-models.js';
 
@@ -96,6 +98,7 @@ describe('decisions', () => {
 describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
+  let projects: ProjectStore;
   let chat: ChatStore;
   let service: ChatService;
   const state = { receiverId: '', decision: 'ACCEPT' };
@@ -107,7 +110,8 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
     harness = await createHarness(await freshDatabase(kind), (taskKind) => handlers.get(taskKind));
     chat = new ChatStore(harness.db, systemClock, harness.events);
     const roles = () => loadRoles(ROLES_DIR);
-    agents = new AgentStore(harness.db, systemClock, chat, roles, defaultModels);
+    projects = testProjects(harness.db, { clock: systemClock, events: harness.events });
+    agents = new AgentStore(harness.db, systemClock, chat, projects, roles, defaultModels);
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -116,13 +120,16 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
+      projects,
       models: mockModels(() => model),
-      tools: toolCatalog(teamTools({ db: harness.db, clock: systemClock, agents, roles })),
+      tools: toolCatalog(
+        teamTools({ db: harness.db, clock: systemClock, agents, projects, roles }),
+      ),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
       jobs: { get: async () => undefined },
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
     };
@@ -189,5 +196,42 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       .poll(() => lastMessage(writer.session.id), { timeout: 5000 })
       .toBe('Penny needs you to decide: Which budget should the post assume?');
     expect((await requestTasks()).map((task) => task.state)).toEqual(['done', 'done']);
+  });
+
+  it('teams up only with agents switched on in the same project', async () => {
+    const { writer, receiver } = await team();
+    const projectId = writer.session.projectId;
+    const tools = new Map(
+      teamTools({
+        db: harness.db,
+        clock: systemClock,
+        agents,
+        projects,
+        roles: () => loadRoles(ROLES_DIR),
+      }).map((tool) => [tool.name, tool]),
+    );
+    const context = {
+      tenantId: TENANT,
+      agentId: writer.agent.id,
+      taskId: 'task',
+      projectId,
+      sessionId: writer.session.id,
+      signal: new AbortController().signal,
+      spawn: async () => {
+        throw new Error('nothing should be sent');
+      },
+    };
+    const listTeam = tools.get('list_team');
+    const ask = tools.get('ask_agent');
+    if (!listTeam || !ask) throw new Error('team tools missing');
+    expect(await listTeam.run({}, context)).toEqual([
+      expect.objectContaining({ id: receiver.agent.id }),
+    ]);
+
+    await projects.update(TENANT, projectId, { agentIds: [writer.agent.id] });
+    expect(await listTeam.run({}, context)).toEqual([]);
+    expect(
+      await ask.run({ agentId: receiver.agent.id, question: 'Which keywords?' }, context),
+    ).toMatchObject({ sent: false });
   });
 });

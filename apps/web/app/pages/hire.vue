@@ -6,6 +6,8 @@ const toast = useToast();
 const { refresh } = useAgents();
 const { open: openTab } = useChatTabs();
 const { options, refresh: loadModels } = useModelChoices();
+const { projects } = useProjects();
+const lastProject = useLastProject();
 
 const roles = ref<RoleSummary[]>([]);
 /** The picked role's id as the picker's one-item list; empty when starting from scratch. */
@@ -47,6 +49,8 @@ async function hire() {
       name: name.value,
       jobDescription: form.jobDescription.trim(),
       models: form.models,
+      // Hired from a project, the agent starts out switched on there, with its first chat.
+      projectId: startingProject(projects.value, lastProject.value)?.id,
     });
     await refresh();
     openTab(session.id);

@@ -5,7 +5,7 @@ import {
   releaseReply,
   writeReply,
 } from '../chat/chat-task.js';
-import { conversation, instructionsFor } from '../chat/prompt.js';
+import { conversation, instructionsFor, projectBrief } from '../chat/prompt.js';
 import type { TaskHandlers } from '../tasks/runner.js';
 import type { StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
@@ -67,7 +67,7 @@ async function runPrompt(
   };
   return {
     message: turn,
-    instructions: `${instructionsFor(agent, now)}\n\n${RUN_NOTE}`,
+    instructions: `${instructionsFor(agent, await projectBrief(deps.db, task.tenantId, task.projectId), now)}\n\n${RUN_NOTE}`,
     messages: await conversation(deps, task.tenantId, turn),
   };
 }

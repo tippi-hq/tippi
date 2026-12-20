@@ -13,8 +13,8 @@ export interface ProcessEnvInput {
   lang: string | undefined;
   /** An empty folder: new repositories get no hooks, which the sandbox can't write anyway. */
   gitTemplate: string;
-  /** The folders workspaces live in, as given and real: git looks for no repository there. */
-  workspacesRoot: string[];
+  /** The folders projects live in, as given and real: git looks for no repository there. */
+  projectsRoot: string[];
   /** Proxy and certificate settings the engine was started with. */
   network: Record<string, string>;
 }
@@ -42,8 +42,8 @@ export const CERTIFICATE_ENV = NETWORK_ENV.filter((name) => /CA|CERT/.test(name)
 
 /**
  * The environment of a sandboxed process: only what tools need, never the engine's own (which
- * holds its token). Package managers keep their caches in the workspace's own cache folder, so
- * one workspace can't plant files another runs.
+ * holds its token). Package managers keep their caches in the project's own cache folder, so
+ * one project can't plant files another runs.
  */
 export function processEnv(input: ProcessEnvInput): Record<string, string> {
   const { cache } = input;
@@ -69,8 +69,8 @@ export function processEnv(input: ProcessEnvInput): Record<string, string> {
     GOCACHE: join(cache, 'go-build'),
     DENO_DIR: join(cache, 'deno'),
     GIT_TEMPLATE_DIR: input.gitTemplate,
-    // A repository the user keeps around the workspaces isn't the workspace's, and is denied.
-    GIT_CEILING_DIRECTORIES: input.workspacesRoot.join(':'),
+    // A repository the user keeps around the projects isn't the project's, and is denied.
+    GIT_CEILING_DIRECTORIES: input.projectsRoot.join(':'),
     // clang's default is in the user's cache folder, which the sandbox denies (swift, C builds).
     CLANG_MODULE_CACHE_PATH: join(cache, 'clang'),
     ...(input.sshAgentSocket ? { SSH_AUTH_SOCK: input.sshAgentSocket } : {}),

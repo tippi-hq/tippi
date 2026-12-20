@@ -2,20 +2,20 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// Opens a workspace file on the Mac, for the files, chat attachments and artifacts the page
+/// Opens a project file on the Mac, for the files, chat attachments and artifacts the page
 /// lists. Agents write these files, so only documents whose default app just shows them open
 /// directly. A script, app or executable would run outside the sandbox: it is shown in Finder.
-enum WorkspaceFile {
+enum ProjectFile {
     enum Outcome: String {
         case open = "opened"
         case reveal = "revealed"
     }
 
     struct NotAFile: LocalizedError {
-        var errorDescription: String? { "That isn't a workspace file tippi can open." }
+        var errorDescription: String? { "That isn't a project file tippi can open." }
     }
 
-    /// Where workspace folders are (WS-2): the page may open files there and nowhere else.
+    /// Where project folders are (WS-2): the page may open files there and nowhere else.
     static let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "tippi")
 
     private static let viewable: [UTType] = [.image, .audiovisualContent, .pdf, .plainText, .json, .rtf]
@@ -51,7 +51,7 @@ enum WorkspaceFile {
     /// Opens the file in the default app for its type. The app is picked by type, never by the
     /// file: were the file swapped for a link to an app after the check, a viewer would get it.
     @MainActor
-    static func open(_ file: URL, in folder: URL = WorkspaceFile.folder) async throws -> Outcome {
+    static func open(_ file: URL, in folder: URL = ProjectFile.folder) async throws -> Outcome {
         if try outcome(for: file, in: folder) == .open, let type = contentType(of: file),
             let app = NSWorkspace.shared.urlForApplication(toOpen: type)
         {
@@ -74,7 +74,7 @@ enum WorkspaceFile {
     }
 }
 
-/// Lets the page open a workspace file. It posts the file's absolute path, as the engine located
+/// Lets the page open a project file. It posts the file's absolute path, as the engine located
 /// it, and gets back "opened" or "revealed".
 @MainActor
 final class OpenFileBridge: NSObject, WKScriptMessageHandlerWithReply {
@@ -85,10 +85,10 @@ final class OpenFileBridge: NSObject, WKScriptMessageHandlerWithReply {
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
         guard message.frameInfo.isMainFrame, let path = message.body as? String else {
-            return (nil, WorkspaceFile.NotAFile().localizedDescription)
+            return (nil, ProjectFile.NotAFile().localizedDescription)
         }
         do {
-            return (try await WorkspaceFile.open(URL(filePath: path)).rawValue, nil)
+            return (try await ProjectFile.open(URL(filePath: path)).rawValue, nil)
         } catch {
             return (nil, error.localizedDescription)
         }

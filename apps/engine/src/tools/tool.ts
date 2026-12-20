@@ -8,7 +8,7 @@ export interface ToolContext {
   tenantId: string;
   agentId: string | null;
   taskId: string;
-  workspaceId: string | null;
+  projectId: string | null;
   sessionId: string | null;
   signal: AbortSignal;
   /** Shows a long tool's own steps in the chat, under its call (e.g. a coding agent's run). */

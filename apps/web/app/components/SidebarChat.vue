@@ -2,7 +2,7 @@
 import type { ContextMenuItem } from '@nuxt/ui';
 import type { ChatActivity, Session } from '@tippi/protocol';
 
-/** A chat in the sidebar. Its right-click menu renames it in place, archives or deletes it (TP-279). */
+/** A chat under its project in the sidebar. Its right-click menu renames it in place, archives or deletes it (TP-279). */
 const props = defineProps<{
   session: Session;
   activity?: ChatActivity;
@@ -70,7 +70,7 @@ function confirmDelete() {
   <UContextMenu :items="menu" :disabled="renaming" :content="{ onCloseAutoFocus: onMenuClosed }">
     <div
       v-if="renaming"
-      class="flex h-7 shrink-0 items-center gap-2 rounded-md bg-(--selected) px-2 text-[12px] text-(--strong)"
+      class="flex h-7 shrink-0 items-center gap-2 rounded-md bg-(--selected) ps-2 pe-2 text-[12px] text-(--strong)"
     >
       <ChatActivityIcon :activity="activity" :unread="unread" />
       <input
@@ -87,7 +87,7 @@ function confirmDelete() {
     <NuxtLink
       v-else
       :to="`/chat/${session.id}`"
-      class="tp-c flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-[12px] data-[state=open]:bg-(--hover)"
+      class="tp-c flex h-7 shrink-0 items-center gap-2 rounded-md ps-2 pe-2 text-[12px] data-[state=open]:bg-(--hover)"
       :class="[color, { 'bg-(--selected)': current, 'font-medium': unread }]"
     >
       <ChatActivityIcon :activity="activity" :unread="unread" />

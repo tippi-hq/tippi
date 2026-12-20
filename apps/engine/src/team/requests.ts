@@ -2,7 +2,7 @@ import type { Agent } from '@tippi/protocol';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
 import { type RunAgentDeps, runAgent } from '../agents/run-agent.js';
-import { instructionsFor } from '../chat/prompt.js';
+import { instructionsFor, projectBrief } from '../chat/prompt.js';
 import type { StageHandlers } from '../tasks/runner.js';
 import { recordedStep, type StageContext } from '../tasks/stage-context.js';
 import { isFinal, type StoredTask, type TaskStore } from '../tasks/task-store.js';
@@ -71,7 +71,11 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
       }
       const decision = parseDecision(
         await runAgent(deps, context, receiver, {
-          instructions: instructionsFor(receiver, deps.clock.now()),
+          instructions: instructionsFor(
+            receiver,
+            await projectBrief(deps.db, context.task.tenantId, context.task.projectId),
+            deps.clock.now(),
+          ),
           messages: [{ role: 'user', content: decisionBrief(requester, input) }],
           withTools: false,
         }),
@@ -86,7 +90,11 @@ export function requestHandlers(deps: RequestDeps): StageHandlers {
       if (!receiver || !requester)
         return { kind: 'fail', reason: 'One of the agents is no longer working' };
       const answer = await runAgent(deps, context, receiver, {
-        instructions: instructionsFor(receiver, deps.clock.now()),
+        instructions: instructionsFor(
+          receiver,
+          await projectBrief(deps.db, context.task.tenantId, context.task.projectId),
+          deps.clock.now(),
+        ),
         messages: [
           {
             role: 'user',

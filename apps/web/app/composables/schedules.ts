@@ -205,6 +205,27 @@ export const STATUS_LABEL: Record<StatusWord, string> = {
 export const lastRunWord = (run: NonNullable<ScheduledJob['lastRun']>): StatusWord =>
   run.state === 'finished' && run.late ? 'late' : run.state;
 
+/**
+ * The jobs a list in a chat shows, soonest first: its project's, everyone's or one agent's.
+ * Another project's jobs never show, as an agent there can't see them either.
+ */
+export function jobsListed(
+  jobs: readonly ScheduledJob[],
+  list: { projectId: string; agentId: string | null },
+): ScheduledJob[] {
+  return jobs
+    .filter(
+      (job) =>
+        job.status !== 'deleted' &&
+        job.projectId === list.projectId &&
+        (list.agentId === null || job.agentId === list.agentId),
+    )
+    .sort(
+      (a, b) =>
+        (a.nextRuns[0] ?? Number.MAX_SAFE_INTEGER) - (b.nextRuns[0] ?? Number.MAX_SAFE_INTEGER),
+    );
+}
+
 /** A job's status: what the user did to it first, then how its latest run is going. */
 export function jobStatus(job: ScheduledJob): StatusWord {
   if (job.status !== 'active') return job.status;

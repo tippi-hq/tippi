@@ -10,6 +10,7 @@ import { type CliAgentKind, which } from '../cli-agents/cli-agents.js';
 import type { EngineConfig } from '../config.js';
 import type { Db } from '../db/database.js';
 import type { EngineEvents } from '../events.js';
+import { addedFolders } from '../projects/added-folders.js';
 import { bubblewrapCommand } from './bubblewrap.js';
 import { gitConfigFiles } from './git-config.js';
 import { CERTIFICATE_ENV, NETWORK_ENV, userPath } from './process-env.js';
@@ -19,7 +20,7 @@ import { sshConfigFiles } from './ssh-config.js';
 
 const run = promisify(execFile);
 
-/** The workspace sandboxes on this machine. */
+/** The project sandboxes on this machine. */
 export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents): Sandbox {
   const network = Object.fromEntries(
     NETWORK_ENV.flatMap((name) => {
@@ -35,7 +36,7 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
       home: config.userHome,
       user: userInfo().username,
       tippiHome: config.home,
-      workspaces: config.workspaces,
+      projects: config.projects,
       // The engine's code, and the Codex it downloads with the helpers Codex runs (rg).
       // Certificate files the proxy settings name, too.
       engineFiles: [...engineFiles(), join(config.home, 'tools'), ...certificates],
@@ -49,14 +50,16 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
     sshAgentSocket: process.env.SSH_AUTH_SOCK,
     lang: process.env.LANG,
     network,
-    tenantOf: async (workspaceId) =>
+    tenantOf: async (projectId) =>
       (
         await db.kysely
-          .selectFrom('workspaces')
+          .selectFrom('projects')
           .select('tenant_id')
-          .where('id', '=', workspaceId)
+          .where('id', '=', projectId)
           .executeTakeFirst()
       )?.tenant_id,
+    addedFolders: async (projectId) =>
+      (await addedFolders(db, projectId)).map((folder) => folder.path),
   });
 }
 

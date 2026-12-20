@@ -5,6 +5,10 @@ import { computed, type Ref, ref } from 'vue';
 // The composable uses Nuxt auto-imports; stand in the few it needs.
 const states = new Map<string, Ref<unknown>>();
 const engine = new Map<string, Session>();
+/** Lists that answer late, by project ('' for the latest of all). */
+const slow = new Set<string>();
+/** Chats the latest of all leaves out: only their project's own list has them. */
+const older = new Set<string>();
 vi.stubGlobal('computed', computed);
 vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   if (!states.has(key)) states.set(key, ref(init()));
@@ -12,7 +16,12 @@ vi.stubGlobal('useState', (key: string, init: () => unknown) => {
 });
 vi.stubGlobal('useTippi', () => ({
   sessions: {
-    list: async () => [...engine.values()],
+    list: async (query: { projectId?: string } = {}) => {
+      if (slow.has(query.projectId ?? '')) await new Promise((done) => setTimeout(done, 5));
+      return [...engine.values()].filter((session) =>
+        query.projectId ? session.projectId === query.projectId : !older.has(session.id),
+      );
+    },
     update: async (id: string, change: UpdateSession) => {
       const session = engine.get(id);
       if (!session) throw new Error('Not found');
@@ -34,7 +43,7 @@ const { useSessions } = await import('../app/composables/useSessions.js');
 
 const chat = (id: string, updatedAt: number): Session => ({
   id,
-  workspaceId: 'w',
+  projectId: 'w',
   agentId: 'a',
   title: `Chat ${id}`,
   createdAt: 1,
@@ -70,5 +79,38 @@ describe('sessions', () => {
     expect(sessions.value.map((session) => session.id)).not.toContain('s3');
     forget('s1');
     expect(sessions.value.map((session) => session.id)).toEqual(['s2']);
+  });
+
+  describe('while lists are on their way', () => {
+    const inProject = (id: string, projectId: string, updatedAt: number) => ({
+      ...chat(id, updatedAt),
+      projectId,
+    });
+
+    it('keeps every project’s chats when several load at once', async () => {
+      states.clear();
+      engine.clear();
+      engine.set('g1', inProject('g1', 'general', 1));
+      engine.set('p1', inProject('p1', 'site', 2));
+      slow.add('general');
+      const { listed, loadProject } = useSessions();
+      await Promise.all([loadProject('general'), loadProject('site')]);
+      expect(listed.value.map((session) => session.id)).toEqual(['p1', 'g1']);
+      slow.clear();
+    });
+
+    it('keeps the chats of a project that loaded during a refresh', async () => {
+      states.clear();
+      engine.clear();
+      engine.set('new', inProject('new', 'general', 9));
+      engine.set('old', inProject('old', 'site', 1));
+      older.add('old');
+      slow.add('');
+      const { listed, refresh, loadProject } = useSessions();
+      await Promise.all([refresh(), loadProject('site')]);
+      expect(listed.value.map((session) => session.id)).toEqual(['new', 'old']);
+      slow.clear();
+      older.clear();
+    });
   });
 });

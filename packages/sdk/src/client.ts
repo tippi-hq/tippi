@@ -23,11 +23,15 @@ import {
   Message,
   ModelSource,
   type NewMemory,
+  type NewProject,
   type NewSession,
   NotificationSettings,
   PermissionSettings,
+  Project,
+  ProjectEntry,
   RoleSummary,
   ScheduledJob,
+  SearchHit,
   type SendMessage,
   Session,
   type SetComposioKey,
@@ -37,13 +41,13 @@ import {
   TeamSettings,
   Toolkit,
   type UpdateAgent,
+  type UpdateConnector,
   type UpdateMemory,
+  type UpdateProject,
   type UpdateScheduledJob,
   type UpdateSession,
   type UpdateSettings,
   UpdateStatus,
-  Workspace,
-  WorkspaceEntry,
   WorkspaceSettings,
 } from '@tippi/protocol';
 import { z } from 'zod';
@@ -127,8 +131,9 @@ export class TippiClient {
   };
 
   sessions = {
-    list: (agentId?: string) =>
-      this.#request(z.array(Session), 'GET', `/v1/sessions${query({ agentId })}`),
+    /** The latest 200 chats, of one agent or project if asked. */
+    list: (filter: { agentId?: string; projectId?: string } = {}) =>
+      this.#request(z.array(Session), 'GET', `/v1/sessions${query(filter)}`),
     create: (input: NewSession) => this.#request(Session, 'POST', '/v1/sessions', input),
     /** Rename the chat, or archive it or bring it back. */
     update: (id: string, input: UpdateSession) =>
@@ -146,34 +151,59 @@ export class TippiClient {
     /** Upload a file to attach to the next message (CHAT-3). */
     upload: (id: string, file: Blob, name: string) =>
       this.#request(Attachment, 'POST', `/v1/sessions/${id}/uploads${query({ name })}`, file),
+    /** Move a chat, with its files, to another project, once its reply has finished. */
+    move: (id: string, projectId: string) =>
+      this.#request(NoContent, 'POST', `/v1/sessions/${id}/move`, { projectId }),
   };
 
-  workspaces = {
-    list: () => this.#request(z.array(Workspace), 'GET', '/v1/workspaces'),
+  /** Chats by title and by what was said in them, across every project. */
+  search = (q: string) => this.#request(z.array(SearchHit), 'GET', `/v1/search${query({ q })}`);
+
+  projects = {
+    list: () => this.#request(z.array(Project), 'GET', '/v1/projects'),
+    create: (input: NewProject) => this.#request(Project, 'POST', '/v1/projects', input),
+    update: (id: string, change: UpdateProject) =>
+      this.#request(Project, 'PATCH', `/v1/projects/${id}`, change),
+    /** Delete at once: its chats, folder, memory, jobs and snapshots. Added folders stay. */
+    delete: (id: string) => this.#request(NoContent, 'DELETE', `/v1/projects/${id}`),
+    duplicate: (id: string, name: string) =>
+      this.#request(Project, 'POST', `/v1/projects/${id}/duplicate`, { name }),
+    archive: (id: string) => this.#request(Project, 'POST', `/v1/projects/${id}/archive`),
+    unarchive: (id: string) => this.#request(Project, 'POST', `/v1/projects/${id}/unarchive`),
+    addFolder: (id: string, path: string) =>
+      this.#request(Project, 'POST', `/v1/projects/${id}/folders`, { path }),
+    removeFolder: (id: string, folderId: string) =>
+      this.#request(Project, 'DELETE', `/v1/projects/${id}/folders/${folderId}`),
+    /** Forget what agents learned in it. About you stays. */
+    clearMemory: (id: string) => this.#request(NoContent, 'DELETE', `/v1/projects/${id}/memories`),
     files: (id: string, path = '') =>
-      this.#request(z.array(WorkspaceEntry), 'GET', `/v1/workspaces/${id}/files${query({ path })}`),
+      this.#request(z.array(ProjectEntry), 'GET', `/v1/projects/${id}/files${query({ path })}`),
     /** URL of a file's bytes, for previews and downloads (same-origin, cookie-authenticated). */
     contentUrl: (id: string, path: string) =>
-      new URL(`/v1/workspaces/${id}/content${query({ path })}`, this.baseUrl).toString(),
+      new URL(`/v1/projects/${id}/content${query({ path })}`, this.baseUrl).toString(),
     /** A file's absolute path on the engine's machine, for the Mac app to open it. */
     location: (id: string, path: string) =>
-      this.#request(FileLocation, 'GET', `/v1/workspaces/${id}/location${query({ path })}`),
+      this.#request(FileLocation, 'GET', `/v1/projects/${id}/location${query({ path })}`),
     versions: (id: string, path: string) =>
       this.#request(
         z.array(ArtifactVersion),
         'GET',
-        `/v1/workspaces/${id}/versions${query({ path })}`,
+        `/v1/projects/${id}/versions${query({ path })}`,
       ),
     versionUrl: (id: string, versionId: string) =>
-      new URL(`/v1/workspaces/${id}/versions/${versionId}`, this.baseUrl).toString(),
+      new URL(`/v1/projects/${id}/versions/${versionId}`, this.baseUrl).toString(),
     remove: (id: string, path: string) =>
-      this.#request(NoContent, 'DELETE', `/v1/workspaces/${id}/content${query({ path })}`),
+      this.#request(NoContent, 'DELETE', `/v1/projects/${id}/content${query({ path })}`),
     /** Run a command as the user, from the terminal pane. Output streams as events. */
     run: (id: string, command: string) =>
-      this.#request(RunResult, 'POST', `/v1/workspaces/${id}/sandbox/run`, { command }),
-    /** Where workspace folders are, the sandbox, and what snapshots use. */
+      this.#request(RunResult, 'POST', `/v1/projects/${id}/sandbox/run`, { command }),
+  };
+
+  /** Settings › Workspace. */
+  workspace = {
+    /** Where project folders are, the sandbox, and what snapshots use. */
     settings: () => this.#request(WorkspaceSettings, 'GET', '/v1/workspace-settings'),
-    /** Open the workspaces folder in Finder, on the Mac the engine runs on. */
+    /** Open the projects folder in Finder, on the Mac the engine runs on. */
     showFolder: () => this.#request(NoContent, 'POST', '/v1/workspace-settings/show-folder'),
   };
 
@@ -183,8 +213,11 @@ export class TippiClient {
   };
 
   memories = {
-    /** Newest first, or best match first with `q`. With `agentId`: its own plus shared ones. */
-    list: (filter: { agentId?: string; q?: string; limit?: number } = {}) =>
+    /**
+     * Newest first, or best match first with `q`. With `agentId`: its own plus shared ones; with
+     * `projectId`: those learned in that project.
+     */
+    list: (filter: { agentId?: string; projectId?: string; q?: string; limit?: number } = {}) =>
       this.#request(z.array(Memory), 'GET', `/v1/memories${query(filter)}`),
     add: (input: NewMemory) => this.#request(Memory, 'POST', '/v1/memories', input),
     update: (id: string, change: UpdateMemory) =>
@@ -204,6 +237,9 @@ export class TippiClient {
     /** Check sign-ins in progress; poll this while the user signs in. */
     refresh: () => this.#request(z.array(Connector), 'POST', '/v1/connectors/refresh'),
     remove: (id: string) => this.#request(NoContent, 'DELETE', `/v1/connectors/${id}`),
+    /** Name an account, so it can be told apart from the app's others. */
+    update: (id: string, change: UpdateConnector) =>
+      this.#request(Connector, 'PATCH', `/v1/connectors/${id}`, change),
     composio: () => this.#request(ComposioSetup, 'GET', '/v1/connectors/composio'),
     setComposioKey: (input: SetComposioKey) =>
       this.#request(NoContent, 'PUT', '/v1/connectors/composio/key', input),
@@ -222,7 +258,9 @@ export class TippiClient {
 
   scheduledJobs = {
     /** Finished jobs are left out unless `finished` is set; deleted ones always are. */
-    list: (filter: { agentId?: string; sessionId?: string; finished?: boolean } = {}) =>
+    list: (
+      filter: { agentId?: string; sessionId?: string; projectId?: string; finished?: boolean } = {},
+    ) =>
       this.#request(
         z.array(ScheduledJob),
         'GET',

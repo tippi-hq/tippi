@@ -1,11 +1,15 @@
 import { type RawBuilder, sql } from 'kysely';
 import type { Db } from '../db/database.js';
 
-/** Whose memories a search covers: one agent's (its own plus shared), or the whole tenant's. */
+/** Whose memories a search covers. Each field left out widens it. */
 export interface MemoryScope {
   tenantId: string;
-  /** Undefined: every memory of the tenant (the user's view). */
+  /** One agent's own memories plus those shared with every agent. */
   agentId?: string;
+  /** One project's memories. */
+  projectId?: string;
+  /** With `projectId`: preferences too, which are about the user in every project. */
+  aboutYou?: boolean;
 }
 
 export interface Neighbour {
@@ -37,10 +41,19 @@ export interface MemorySearchSql {
   ): Promise<void>;
 }
 
-const visibleTo = (scope: MemoryScope) =>
-  scope.agentId === undefined
-    ? sql``
-    : sql`and (m.agent_id = ${scope.agentId} or m.agent_id is null)`;
+const visibleTo = (scope: MemoryScope) => {
+  const agent =
+    scope.agentId === undefined
+      ? sql``
+      : sql`and (m.agent_id = ${scope.agentId} or m.agent_id is null)`;
+  const project =
+    scope.projectId === undefined
+      ? sql``
+      : scope.aboutYou
+        ? sql`and (m.project_id = ${scope.projectId} or m.project_id is null)`
+        : sql`and m.project_id = ${scope.projectId}`;
+  return sql`${agent} ${project}`;
+};
 
 export function memorySearchSql(db: Db): MemorySearchSql {
   const sqlite = db.kind === 'sqlite';

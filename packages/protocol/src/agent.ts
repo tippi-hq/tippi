@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
-import { ModelChain, ModelChoice } from './models.js';
+import { ModelChain } from './models.js';
 import { PermissionMode } from './permissions.js';
 
 export const Access = z.object({
@@ -11,17 +11,17 @@ export type Access = z.infer<typeof Access>;
 
 export const AgentStatus = z.enum(['active', 'paused', 'fired']);
 
+/** Agents are hired for the whole app and switched on per project. */
 export const Agent = z.object({
   id: Id,
-  workspaceId: Id,
   roleId: z.string().nullable(),
   roleVersion: z.string().nullable(),
   name: z.string(),
   jobDescription: z.string(),
   access: Access,
   manager: z.string(),
-  /** Empty when every model it had was removed: it then asks for one. */
-  models: z.array(ModelChoice).max(3),
+  /** Empty: it uses its project's models, or asks for one when every model it had was removed. */
+  models: ModelChain,
   /** Null: the app-wide default. A chat's own mode wins over this. */
   permissionMode: PermissionMode.nullable(),
   status: AgentStatus,
@@ -36,6 +36,8 @@ export type Agent = z.infer<typeof Agent>;
  */
 export const HireAgent = z.object({
   roleId: z.string().optional(),
+  /** The project it starts in, and where its greeting chat goes; the default project if left out. */
+  projectId: Id.optional(),
   name: z.string().min(1).max(80).optional(),
   jobDescription: z.string().min(1).max(20_000).optional(),
   access: Access.optional(),
@@ -43,7 +45,7 @@ export const HireAgent = z.object({
 });
 export type HireAgent = z.infer<typeof HireAgent>;
 
-export const UpdateAgent = HireAgent.omit({ roleId: true }).extend({
+export const UpdateAgent = HireAgent.omit({ roleId: true, projectId: true }).extend({
   status: z.enum(['active', 'paused']).optional(),
   permissionMode: PermissionMode.nullable().optional(),
 });

@@ -32,6 +32,7 @@ import { Notifier } from '../src/notifications/notifier.js';
 import { listAnswers } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
 import { permissionTools } from '../src/permissions/tools.js';
+import { ProjectFiles } from '../src/projects/files.js';
 import { readJournal } from '../src/tasks/journal.js';
 import { actionKey, releaseGate } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
@@ -42,9 +43,9 @@ import { toolCatalog } from '../src/tools/catalog.js';
 import { ToolOutput, toolContextOf } from '../src/tools/run-tool.js';
 import { commandAnswers } from '../src/tools/shell.js';
 import { defineTool } from '../src/tools/tool.js';
-import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels } from './test-models.js';
 
@@ -233,10 +234,12 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       { approval: approvalDecided(approvals) },
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
+    const projects = testProjects(harness.db, { clock: systemClock, events: harness.events });
     agents = new AgentStore(
       harness.db,
       systemClock,
       chat,
+      projects,
       () => loadRoles(ROLES_DIR),
       defaultModels,
     );
@@ -252,13 +255,14 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
+      projects,
       models: mockModels(() => model, [], [CLAUDE_CODE.sourceId]),
       tools: toolCatalog([sendNote, runCommand, ...ticketTools, ...permissionTools(harness.db)]),
       grants,
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
       approvals,
       jobs: { get: async () => undefined },
     };

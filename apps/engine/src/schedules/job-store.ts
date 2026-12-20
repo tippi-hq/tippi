@@ -27,7 +27,7 @@ export const FirePayload = z.object({ scheduledJobId: z.string(), dueAt: z.numbe
 
 const IfMissedSchema = z.enum(['run', 'skip']);
 /** What is stored of the latest run; whether it is running or waiting comes from its task. */
-const StoredLastRun = LastRun.extend({
+export const StoredLastRun = LastRun.extend({
   state: z.enum(['started', 'retrying', 'finished', 'failed', 'skipped', 'stopped']),
 });
 export type StoredLastRun = z.infer<typeof StoredLastRun>;
@@ -35,7 +35,7 @@ export type StoredLastRun = z.infer<typeof StoredLastRun>;
 export interface StoredJob {
   id: string;
   tenantId: string;
-  workspaceId: string;
+  projectId: string;
   agentId: string;
   sessionId: string;
   createdBy: string | null;
@@ -51,6 +51,8 @@ export interface StoredJob {
   runTaskId: string | null;
   deletedFrom: ScheduledJobStatus | null;
   runNowKey: string | null;
+  /** Paused because its project was archived: unarchiving resumes it. */
+  pausedByArchive: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -59,7 +61,7 @@ function jobFromRow(row: ScheduledJobRow): StoredJob {
   return {
     id: row.id,
     tenantId: row.tenant_id,
-    workspaceId: row.workspace_id,
+    projectId: row.project_id,
     agentId: row.agent_id,
     sessionId: row.session_id,
     createdBy: row.created_by,
@@ -79,6 +81,7 @@ function jobFromRow(row: ScheduledJobRow): StoredJob {
     runTaskId: row.run_task_id,
     deletedFrom: row.deleted_from === null ? null : ScheduledJobStatus.parse(row.deleted_from),
     runNowKey: row.run_now_key,
+    pausedByArchive: row.paused_by_archive === 1,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -86,7 +89,7 @@ function jobFromRow(row: ScheduledJobRow): StoredJob {
 
 export interface NewScheduledJob {
   tenantId: string;
-  workspaceId: string;
+  projectId: string;
   agentId: string;
   sessionId: string;
   createdBy: string | null;
@@ -103,6 +106,7 @@ export type JobChange = Partial<
   Pick<
     StoredJob,
     | 'agentId'
+    | 'sessionId'
     | 'name'
     | 'instruction'
     | 'rule'
@@ -115,6 +119,7 @@ export type JobChange = Partial<
     | 'runTaskId'
     | 'deletedFrom'
     | 'runNowKey'
+    | 'pausedByArchive'
   >
 >;
 
@@ -156,7 +161,7 @@ export class JobStore {
     const row: ScheduledJobRow = {
       id: newId(),
       tenant_id: job.tenantId,
-      workspace_id: job.workspaceId,
+      project_id: job.projectId,
       agent_id: job.agentId,
       session_id: job.sessionId,
       created_by: job.createdBy,
@@ -173,6 +178,7 @@ export class JobStore {
       run_task_id: null,
       deleted_from: null,
       run_now_key: null,
+      paused_by_archive: 0,
       created_at: now,
       updated_at: now,
     };
@@ -241,6 +247,7 @@ export class JobStore {
       .updateTable('scheduled_jobs')
       .set({
         agent_id: updated.agentId,
+        session_id: updated.sessionId,
         name: updated.name,
         instruction: updated.instruction,
         rule: JSON.stringify(updated.rule),
@@ -253,6 +260,7 @@ export class JobStore {
         run_task_id: updated.runTaskId,
         deleted_from: updated.deletedFrom,
         run_now_key: updated.runNowKey,
+        paused_by_archive: updated.pausedByArchive ? 1 : 0,
         updated_at: updated.updatedAt,
       })
       .where('id', '=', job.id)
@@ -292,7 +300,7 @@ export class JobStore {
 
   async list(
     tenantId: string,
-    filter: { agentId?: string; sessionId?: string; finished?: boolean } = {},
+    filter: { agentId?: string; sessionId?: string; projectId?: string; finished?: boolean } = {},
   ): Promise<ScheduledJob[]> {
     let select = this.#select()
       .where('scheduled_jobs.tenant_id', '=', tenantId)
@@ -301,7 +309,20 @@ export class JobStore {
     if (!filter.finished) select = select.where('scheduled_jobs.status', '!=', 'finished');
     if (filter.agentId) select = select.where('scheduled_jobs.agent_id', '=', filter.agentId);
     if (filter.sessionId) select = select.where('scheduled_jobs.session_id', '=', filter.sessionId);
+    if (filter.projectId) select = select.where('scheduled_jobs.project_id', '=', filter.projectId);
     return Promise.all((await select.execute()).map((row) => this.#view(row)));
+  }
+
+  /** A project's jobs that aren't deleted, each locked like `lock`. */
+  async ofProject(tx: Tx, tenantId: string, projectId: string): Promise<StoredJob[]> {
+    let query = tx.db
+      .selectFrom('scheduled_jobs')
+      .selectAll()
+      .where('tenant_id', '=', tenantId)
+      .where('project_id', '=', projectId)
+      .where('status', '!=', 'deleted');
+    if (this.deps.db.kind === 'postgres') query = query.forUpdate();
+    return (await query.execute()).map(jobFromRow);
   }
 
   /** Every job the zone change moves: active, following the machine's zone. */
@@ -359,7 +380,7 @@ export class JobStore {
         : parseJson(Scope.pick({ connectors: true }), row.agent_access, 'agents.access').connectors;
     return {
       id: job.id,
-      workspaceId: job.workspaceId,
+      projectId: job.projectId,
       agentId: job.agentId,
       sessionId: job.sessionId,
       createdBy: job.createdBy,

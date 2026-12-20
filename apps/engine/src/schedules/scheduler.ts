@@ -3,6 +3,7 @@ import type { AgentStore } from '../agents/agent-store.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { type Tx, transaction } from '../db/transaction.js';
+import type { ProjectStore } from '../projects/project-store.js';
 import { narrowScope } from '../tasks/limits.js';
 import type { JobStore, StoredJob } from './job-store.js';
 import { checkRule } from './rule.js';
@@ -22,6 +23,7 @@ export interface SchedulerDeps {
   db: Db;
   clock: Clock;
   agents: AgentStore;
+  projects: Pick<ProjectStore, 'agentOn' | 'row'>;
   jobs: JobStore;
   runs: Runs;
 }
@@ -39,6 +41,7 @@ export class Scheduler {
       const job = await this.#lockOrThrow(tx, tenantId, id);
       if (job.status === 'deleted') throw new ScheduledJobError('This job was deleted', 'conflict');
       if (key !== undefined && job.runNowKey === key) return;
+      await this.#refuseArchived(tx, job);
       if (await this.deps.runs.inClosedChat(tx, job)) {
         throw new ScheduledJobError('This job’s chat is archived', 'conflict');
       }
@@ -62,15 +65,49 @@ export class Scheduler {
 
   /** Resume a paused job, or bring back a deleted one as it was (Undo). */
   async resume(tenantId: string, id: string): Promise<void> {
-    await this.#change(tenantId, id, (job) => {
+    await transaction(this.deps.db, async (tx) => {
+      const job = await this.#lockOrThrow(tx, tenantId, id);
       if (job.status !== 'paused' && job.status !== 'deleted') {
         throw new ScheduledJobError('This job is not paused or deleted', 'conflict');
       }
       if (job.status === 'deleted' && job.deletedFrom === 'paused') {
-        return { status: 'paused', nextRunAt: null, deletedFrom: null };
+        await this.deps.jobs.update(tx, job, {
+          status: 'paused',
+          nextRunAt: null,
+          deletedFrom: null,
+        });
+        return;
       }
-      return { ...this.#activate(job), deletedFrom: null };
+      await this.#refuseArchived(tx, job);
+      await this.deps.jobs.update(tx, job, {
+        ...this.#activate(job),
+        deletedFrom: null,
+        pausedByArchive: false,
+      });
     });
+  }
+
+  /** Archiving a project pauses its active jobs. */
+  async pauseProject(tx: Tx, tenantId: string, projectId: string): Promise<number> {
+    let paused = 0;
+    for (const job of await this.deps.jobs.ofProject(tx, tenantId, projectId)) {
+      if (job.status !== 'active') continue;
+      await this.deps.jobs.update(tx, job, {
+        status: 'paused',
+        nextRunAt: null,
+        pausedByArchive: true,
+      });
+      paused += 1;
+    }
+    return paused;
+  }
+
+  /** Unarchiving resumes the jobs archiving paused; those the user paused stay paused. */
+  async resumeProject(tx: Tx, tenantId: string, projectId: string): Promise<void> {
+    for (const job of await this.deps.jobs.ofProject(tx, tenantId, projectId)) {
+      if (job.status !== 'paused' || !job.pausedByArchive) continue;
+      await this.deps.jobs.update(tx, job, { ...this.#activate(job), pausedByArchive: false });
+    }
   }
 
   async remove(tenantId: string, id: string): Promise<void> {
@@ -94,10 +131,15 @@ export class Scheduler {
     await transaction(this.deps.db, async (tx) => {
       const job = await this.#lockOrThrow(tx, tenantId, id);
       if (job.status === 'deleted') throw new ScheduledJobError('This job was deleted', 'conflict');
+      // Archived is read-only: an edit could also start a finished job again.
+      await this.#refuseArchived(tx, job);
       const moved = change.agentId !== undefined && change.agentId !== job.agentId;
       if (change.agentId && moved) {
         const agent = await this.deps.agents.get(tenantId, change.agentId, tx);
-        if (agent?.status !== 'active' || agent.workspaceId !== job.workspaceId) {
+        if (
+          agent?.status !== 'active' ||
+          !(await this.deps.projects.agentOn(tenantId, job.projectId, agent.id, tx))
+        ) {
           throw new ScheduledJobError('That agent is not on this team', 'invalid');
         }
       }
@@ -169,6 +211,16 @@ export class Scheduler {
       const job = await this.#lockOrThrow(tx, tenantId, id);
       await this.deps.jobs.update(tx, job, change(job));
     });
+  }
+
+  async #refuseArchived(tx: Tx, job: StoredJob): Promise<void> {
+    const project = await this.deps.projects.row(job.tenantId, job.projectId, tx);
+    if (project.archived_at !== null) {
+      throw new ScheduledJobError(
+        `${project.name} is archived. Unarchive it to change or run its jobs.`,
+        'conflict',
+      );
+    }
   }
 
   async #lockOrThrow(tx: Tx, tenantId: string, id: string): Promise<StoredJob> {

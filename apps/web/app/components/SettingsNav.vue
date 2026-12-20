@@ -10,6 +10,7 @@ defineShortcuts({ escape: back });
 const before = [
   { label: 'General', icon: 'i-tabler-adjustments-horizontal', to: '/settings' },
   { label: 'Workspace', icon: 'i-tabler-folder', to: '/settings/workspace' },
+  { label: 'Projects', icon: 'i-tabler-folders', to: '/settings/projects' },
   { label: 'Memory', icon: 'i-tabler-brain', to: '/settings/memory' },
   { label: 'Agents', icon: 'i-tabler-users', to: '/settings/agents' },
 ];

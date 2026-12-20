@@ -63,8 +63,11 @@ export type AddModelSource = z.infer<typeof AddModelSource>;
 export const ModelChoice = z.object({ sourceId: Id, modelId: ModelId });
 export type ModelChoice = z.infer<typeof ModelChoice>;
 
-/** An agent's models: the primary first, then up to two backups, tried in order (AGT-3). */
-export const ModelChain = z.array(ModelChoice).min(1).max(3);
+/**
+ * Models in order: the primary first, then up to two backups, tried in turn (AGT-3). An agent's
+ * empty chain uses its project's; a project's empty chain uses the app's default.
+ */
+export const ModelChain = z.array(ModelChoice).max(3);
 
 export const AvailableModel = z.object({ id: z.string(), name: z.string() });
 export type AvailableModel = z.infer<typeof AvailableModel>;

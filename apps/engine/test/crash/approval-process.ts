@@ -19,11 +19,12 @@ import { CodexInstall } from '../../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../../src/cli-agents/tool-grants.js';
 import { systemClock } from '../../src/clock.js';
 import { openDatabase } from '../../src/db/database.js';
+import { ProjectFiles } from '../../src/projects/files.js';
 import type { StageHandlers } from '../../src/tasks/runner.js';
 import { toolCatalog } from '../../src/tools/catalog.js';
 import { defineTool } from '../../src/tools/tool.js';
-import { WorkspaceFiles } from '../../src/workspaces/files.js';
 import { createHarness } from '../harness.js';
+import { testProjects } from '../projects-harness.js';
 import { sandboxDeps } from '../sandbox-harness.js';
 import { defaultModels, mockModels } from '../test-models.js';
 
@@ -100,7 +101,15 @@ const harness = await createHarness(db, (kind) => (kind === CHAT_TASK ? handlers
 approvals = new Approvals(db, systemClock, harness.events, harness.tasks);
 const chat = new ChatStore(db, systemClock, harness.events);
 const rolesDir = fileURLToPath(new URL('../../../../roles', import.meta.url));
-const agents = new AgentStore(db, systemClock, chat, () => loadRoles(rolesDir), defaultModels);
+const projects = testProjects(db, { clock: systemClock, events: harness.events });
+const agents = new AgentStore(
+  db,
+  systemClock,
+  chat,
+  projects,
+  () => loadRoles(rolesDir),
+  defaultModels,
+);
 const deps = {
   db,
   clock: systemClock,
@@ -109,13 +118,14 @@ const deps = {
   runner: harness.runner,
   chat,
   agents,
+  projects,
   models: mockModels(() => model),
   tools: toolCatalog([sendNote]),
   grants: new ToolGrants(() => 'http://127.0.0.1:1'),
   codex: new CodexInstall(join(dir, 'codex')),
   ...sandboxDeps(systemClock),
   namer: { name: async () => {}, stop: async () => {} },
-  files: new WorkspaceFiles(db, systemClock, dir),
+  files: new ProjectFiles(db, systemClock, dir),
   jobs: { get: async () => undefined },
   approvals,
 };

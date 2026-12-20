@@ -2,15 +2,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
 import { log } from '../log.js';
+import type { ProjectFiles } from '../projects/files.js';
+import { sessionPath } from '../projects/paths.js';
 import type { JobStore } from '../schedules/job-store.js';
 import type { TaskRunner } from '../tasks/runner.js';
-import type { WorkspaceFiles } from '../workspaces/files.js';
-import { sessionPath } from '../workspaces/paths.js';
 import type { ChatStore } from './chat-store.js';
 import type { ChatService } from './chat-task.js';
 
 /** Longer than a sandboxed command is given to exit once told to stop. */
-const STOP_WAIT_MS = 15_000;
+export const STOP_WAIT_MS = 15_000;
 
 export interface DeleteChatDeps {
   db: Db;
@@ -18,7 +18,7 @@ export interface DeleteChatDeps {
   chatService: Pick<ChatService, 'stopTasks'>;
   runner: Pick<TaskRunner, 'ended'>;
   jobs: Pick<JobStore, 'removeForSession'>;
-  files: Pick<WorkspaceFiles, 'remove'>;
+  files: Pick<ProjectFiles, 'remove'>;
 }
 
 /**
@@ -54,12 +54,12 @@ export async function deleteChat(
   // job, so it is found now; nothing can start once they are gone.
   await stop();
   try {
-    await deps.files.remove(session.workspaceId, sessionPath(sessionId));
+    await deps.files.remove(session.projectId, sessionPath(sessionId));
   } catch (error) {
     // The chat is already gone from every app: a folder left behind is reported, not the delete.
     log.error('chat.folder_remove_failed', error, {
       sessionId,
-      workspaceId: session.workspaceId,
+      projectId: session.projectId,
     });
   }
   return true;

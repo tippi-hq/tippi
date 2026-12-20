@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Approval, Message, ReplyStep, Session } from './chat.js';
 import { Id } from './ids.js';
+import { Project } from './project.js';
 import { ScheduledJob } from './schedules.js';
 import { Task } from './task.js';
 import { UpdateStatus } from './updates.js';
@@ -27,14 +28,17 @@ export const ServerEvent = z.discriminatedUnion('type', [
     seq: z.number().int(),
     step: ReplyStep,
   }),
-  /** Terminal output from a workspace sandbox, for the workspace pane (WS-4). */
+  /** Terminal output from a project sandbox, for the project pane (WS-4). */
   z.object({
     type: z.literal('sandbox.output'),
-    workspaceId: Id,
+    projectId: Id,
     stream: z.enum(['command', 'stdout', 'stderr', 'exit']),
     data: z.string(),
   }),
   z.object({ type: z.literal('approval'), approval: Approval }),
+  z.object({ type: z.literal('project'), project: Project }),
+  /** Gone with its chats, which every app drops too. */
+  z.object({ type: z.literal('project.deleted'), projectId: Id }),
   z.object({ type: z.literal('scheduled-job'), job: ScheduledJob }),
   z.object({ type: z.literal('updates'), status: UpdateStatus }),
 ]);

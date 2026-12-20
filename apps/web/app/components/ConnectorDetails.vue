@@ -73,7 +73,7 @@ watch(
   <aside :aria-label="`${connector.name} connector`" class="flex min-w-0 flex-col">
     <div class="flex h-11 shrink-0 items-center gap-2 border-b border-(--border) ps-3.5 pe-2.5">
       <BrandLogo :brand="connectorBrand(connector)" :name="connector.name" class="size-4.5 rounded-sm text-[10px]" />
-      <h2 class="truncate text-[13px] font-semibold text-(--strong)">{{ connector.name }}</h2>
+      <h2 class="truncate text-[13px] font-semibold text-(--strong)">{{ accountName(connector) }}</h2>
       <UBadge v-if="connector.status === 'active'" label="Connected" />
       <ConnectorStatusLabel v-else :status="connector.status" />
       <span class="flex-1" />
@@ -123,6 +123,9 @@ watch(
 
       <section aria-labelledby="agents">
         <h3 id="agents" class="mb-1 text-[12px] font-medium text-(--text-3)">Agents that may use it</h3>
+        <p class="mb-1.5 text-[12px] text-(--text-3)">
+          Access is to {{ connector.name }}: an agent may use each {{ connector.name }} account switched on in its project.
+        </p>
         <p v-if="agents.length === 0" class="text-[12.5px] text-(--text-3)">No agents hired yet.</p>
         <label
           v-for="agent in agents"

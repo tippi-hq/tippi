@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CliSandbox } from '../src/cli-agents/acp-run.js';
 import type { Clock } from '../src/clock.js';
+import type { Db } from '../src/db/database.js';
 import { EngineEvents } from '../src/events.js';
+import { addedFolder, addedFolders, snapshotKept } from '../src/projects/added-folders.js';
+import { projectDir } from '../src/projects/paths.js';
 import { userPath } from '../src/sandbox/process-env.js';
 import { Sandbox } from '../src/sandbox/sandbox.js';
 import { findGit } from '../src/snapshots/find-git.js';
 import { Snapshots } from '../src/snapshots/snapshots.js';
-import { workspaceDir } from '../src/workspaces/paths.js';
 
 /** Found once: reading the user's PATH starts a login shell. */
 let gitPath: Promise<string | undefined> | undefined;
@@ -21,17 +23,23 @@ export const unsandboxed: CliSandbox = async (_cli, argv, env) => {
 
 /**
  * Sandbox and snapshots in a fresh temporary folder. Commands run unwrapped: for tests that
- * aren't about the sandbox, so they run anywhere.
+ * aren't about the sandbox, so they run anywhere. With `db`, projects' added folders are found
+ * there, as the engine finds them.
  */
-export function testSandbox(clock: Clock, options: { events?: EngineEvents; dir?: string } = {}) {
+export function testSandbox(
+  clock: Clock,
+  options: { events?: EngineEvents; dir?: string; db?: Db } = {},
+) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'tippi-sandbox-'));
-  const workspaces = join(dir, 'workspaces');
+  const projects = join(dir, 'projects');
+  const { db } = options;
+  const added = async (projectId: string) => (db ? addedFolders(db, projectId) : []);
   const sandbox = new Sandbox({
     folders: {
       home: join(dir, 'home'),
       user: 'tester',
       tippiHome: join(dir, 'tippi-home'),
-      workspaces,
+      projects,
       engineFiles: [],
       userFiles: async () => [],
       sshFiles: async () => [],
@@ -43,14 +51,17 @@ export function testSandbox(clock: Clock, options: { events?: EngineEvents; dir?
     lang: undefined,
     network: {},
     tenantOf: async () => undefined,
+    addedFolders: async (projectId) => (await added(projectId)).map((folder) => folder.path),
   });
   const snapshots = new Snapshots({
     store: join(dir, 'snapshots'),
-    root: (workspaceId) => workspaceDir(workspaces, workspaceId),
+    root: async (key) => (db && (await addedFolder(db, key))) ?? projectDir(projects, key),
+    known: async (key) => (db ? snapshotKept(db, key) : true),
+    folders: added,
     clock,
     git: () => (gitPath ??= userPath().then(({ path }) => findGit(path))),
   });
-  return { dir, workspaces, sandbox, snapshots };
+  return { dir, projects, sandbox, snapshots };
 }
 
 /** What chat and agent runs need of the sandbox, for tests that don't use it. */

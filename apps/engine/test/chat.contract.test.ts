@@ -22,15 +22,17 @@ import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
+import { ProjectFiles } from '../src/projects/files.js';
+import type { ProjectStore } from '../src/projects/project-store.js';
 import { readJournal } from '../src/tasks/journal.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { createStageContext } from '../src/tasks/stage-context.js';
 import { StepGate } from '../src/tasks/step-gate.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { defineTool } from '../src/tools/tool.js';
-import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels, TEST_MODEL } from './test-models.js';
 
@@ -90,6 +92,7 @@ function chatModel() {
 describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
+  let projects: ProjectStore;
   let chat: ChatStore;
   let service: ChatService;
   let mock: ReturnType<typeof chatModel>;
@@ -107,10 +110,12 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       taskKind === CHAT_TASK ? handlers : undefined,
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
+    projects = testProjects(harness.db, { events: harness.events });
     agents = new AgentStore(
       harness.db,
       systemClock,
       chat,
+      projects,
       () => loadRoles(ROLES_DIR),
       defaultModels,
     );
@@ -122,6 +127,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       runner: harness.runner,
       chat,
       agents,
+      projects,
       models: mockModels(
         (choice) => (choice.modelId === BROKEN ? brokenModel : mock.model),
         [REMOVED_SOURCE],
@@ -131,7 +137,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       grants,
       codex,
       ...sandboxDeps(systemClock),
-      files: new WorkspaceFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
       jobs: { get: async () => undefined },
       namer: {
@@ -202,11 +208,11 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   });
 
   it('names a new chat after its first message', async () => {
-    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const { agent, session: greeting } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const session = await transaction(harness.db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
-        workspaceId: agent.workspaceId,
+        projectId: greeting.projectId,
         agentId: agent.id,
         title: UNTITLED,
       }),
@@ -224,17 +230,37 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     });
     // Its agent is asked for a better name once, for the first message only.
     expect(namings).toEqual([
-      [TENANT, expect.objectContaining({ id: agent.id }), session.id, sent.message.content],
+      [
+        TENANT,
+        expect.objectContaining({ id: agent.id }),
+        session.projectId,
+        session.id,
+        sent.message.content,
+      ],
     ]);
   });
 
+  it('keeps an archived project read-only, and an agent to the projects it is on in', async () => {
+    const { agent, session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const send = () => service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+    await projects.update(TENANT, session.projectId, { agentIds: [] });
+    await expect(send()).rejects.toThrow('switched off');
+    await projects.update(TENANT, session.projectId, { agentIds: [agent.id] });
+    await harness.db.kysely
+      .updateTable('projects')
+      .set({ archived_at: 1 })
+      .where('id', '=', session.projectId)
+      .execute();
+    await expect(send()).rejects.toThrow('archived');
+  });
+
   it('asks for no name for a chat that already has one, or a message with no words', async () => {
-    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const { agent, session: greeting } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const create = (title: string) =>
       transaction(harness.db, (tx) =>
         chat.createSession(tx, {
           tenantId: TENANT,
-          workspaceId: agent.workspaceId,
+          projectId: greeting.projectId,
           agentId: agent.id,
           title,
         }),
@@ -286,7 +312,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   it('marks a chat unread for news in the same millisecond the user last saw it', async () => {
     const frozen = new ChatStore(harness.db, { now: () => 1000 }, harness.events);
     const session = await transaction(harness.db, (tx) =>
-      frozen.createSession(tx, { tenantId: TENANT, workspaceId: 'w', agentId: 'a', title: 'Chat' }),
+      frozen.createSession(tx, { tenantId: TENANT, projectId: 'w', agentId: 'a', title: 'Chat' }),
     );
     await transaction(harness.db, (tx) =>
       frozen.insertMessage(tx, {
@@ -307,7 +333,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   it('leaves a chat as read or unread as it was when a reply or run starts empty', async () => {
     const frozen = new ChatStore(harness.db, { now: () => 1000 }, harness.events);
     const session = await transaction(harness.db, (tx) =>
-      frozen.createSession(tx, { tenantId: TENANT, workspaceId: 'w', agentId: 'a', title: 'Chat' }),
+      frozen.createSession(tx, { tenantId: TENANT, projectId: 'w', agentId: 'a', title: 'Chat' }),
     );
     const post = (status: 'complete' | 'streaming', quiet: boolean) =>
       transaction(harness.db, (tx) =>
@@ -339,7 +365,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
 
   it("never changes another tenant's chat", async () => {
     const session = await transaction(harness.db, (tx) =>
-      chat.createSession(tx, { tenantId: TENANT, workspaceId: 'w', agentId: 'a', title: 'Chat' }),
+      chat.createSession(tx, { tenantId: TENANT, projectId: 'w', agentId: 'a', title: 'Chat' }),
     );
     const before = await chat.getSession(TENANT, session.id);
     await transaction(harness.db, (tx) =>
@@ -400,11 +426,11 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   });
 
   it('takes messages sent to one chat at the same moment, one after the other', async () => {
-    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const { agent, session: first } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const session = await transaction(harness.db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
-        workspaceId: agent.workspaceId,
+        projectId: first.projectId,
         agentId: agent.id,
         title: UNTITLED,
       }),
@@ -421,11 +447,11 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   });
 
   it('renames and archives a chat, leaving its place and read state as they were', async () => {
-    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const { agent, session: first } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const session = await transaction(harness.db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
-        workspaceId: agent.workspaceId,
+        projectId: first.projectId,
         agentId: agent.id,
         title: UNTITLED,
       }),
@@ -463,7 +489,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const row = (index: number, archived: boolean) => ({
       id: newId(),
       tenant_id: TENANT,
-      workspace_id: 'w',
+      project_id: 'w',
       agent_id: 'a',
       title: `Chat ${index}`,
       created_at: index,
@@ -485,7 +511,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     // Newest first in each part, and an agent's chats only when asked for.
     expect(listed.at(0)?.title).toBe(`Chat ${LIST_LIMIT - 1}`);
     expect(listed.at(-2)?.title).toBe(`Chat ${LIST_LIMIT + 1}`);
-    expect(await chat.listSessions(TENANT, 'another-agent')).toEqual([]);
+    expect(await chat.listSessions(TENANT, { agentId: 'another-agent' })).toEqual([]);
   });
 
   it('lets running work finish in an archived chat, but takes no new messages or retries', async () => {
@@ -851,7 +877,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       const { replies } = await converse('Fix the build');
       expect((await calls()).at(-1)?.ownTools).toBe(false);
       const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
-      if (!task?.workspaceId) throw new Error('no reply');
+      if (!task?.projectId) throw new Error('no reply');
       const { sandbox, snapshots } = sandboxDeps(systemClock);
       const shell = defineTool({
         name: 'run_command',
@@ -888,7 +914,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         onUsage: async () => {},
       });
       expect((await calls()).at(-1)?.ownTools).toBe(true);
-      expect((await snapshots.list(task.workspaceId)).map((each) => each.label)).toEqual([
+      expect((await snapshots.list(task.projectId)).map((each) => each.label)).toEqual([
         'claude-code reply',
       ]);
     });
@@ -896,9 +922,9 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     it('fails over to the next model, saying why, when its sandbox refuses to run', async () => {
       const { replies } = await converse('Fix the build');
       const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
-      if (!task?.workspaceId) throw new Error('no reply');
+      if (!task?.projectId) throw new Error('no reply');
       const { sandbox, snapshots } = sandboxDeps(systemClock);
-      const root = sandbox.root(task.workspaceId);
+      const root = sandbox.root(task.projectId);
       mkdirSync(root, { recursive: true });
       symlinkSync(tmpdir(), join(root, '.tippi'));
       const reply = cliReply({

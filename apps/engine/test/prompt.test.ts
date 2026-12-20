@@ -12,7 +12,7 @@ import { freshDatabase } from './databases.js';
 
 const SESSION: Session = {
   id: '01M9X77ST2TPEE8NYBYXEC5VQW',
-  workspaceId: '01M9WD39CRTSBHD1VZ6EGBJGFW',
+  projectId: '01M9WD39CRTSBHD1VZ6EGBJGFW',
   agentId: '01M9WD39CRTSBHD1VZ6EGBJGFX',
   title: 'Chat',
   createdAt: 1,
@@ -59,7 +59,7 @@ const deps: Omit<ConversationDeps, 'db'> = {
   },
   jobs: { get: async () => undefined },
   files: {
-    read: async (_workspaceId, path) => {
+    read: async (_projectId, path) => {
       const file = files[path];
       if (!file) throw new Error(`missing ${path}`);
       return file;

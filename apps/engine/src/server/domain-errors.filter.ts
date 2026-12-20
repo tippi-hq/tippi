@@ -9,10 +9,11 @@ import { ConnectorError } from '../connectors/connectors.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
+import { ProjectFileMissingError, ProjectPathError } from '../projects/files.js';
+import { ProjectError } from '../projects/project-error.js';
 import { SandboxError } from '../sandbox/sandbox.js';
 import { ScheduleError } from '../schedules/rule.js';
 import { ScheduledJobError } from '../schedules/scheduler.js';
-import { WorkspaceFileMissingError, WorkspacePathError } from '../workspaces/files.js';
 
 /** Maps domain errors to HTTP statuses, so domain code never imports Nest. */
 @Catch()
@@ -34,9 +35,12 @@ function statusFor(error: unknown): number | undefined {
   if (error instanceof MissingSourceError) return 404;
   if (error instanceof SourceAuthError || error instanceof CliMissingError) return 400;
   if (error instanceof UnknownModelError) return 400;
-  if (error instanceof WorkspacePathError) return 400;
+  if (error instanceof ProjectPathError) return 400;
   if (error instanceof SandboxError) return 503;
-  if (error instanceof WorkspaceFileMissingError) return 404;
+  if (error instanceof ProjectFileMissingError) return 404;
+  if (error instanceof ProjectError) {
+    return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
+  }
   if (error instanceof ConnectorError) {
     return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
   }

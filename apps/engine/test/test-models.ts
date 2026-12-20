@@ -23,6 +23,7 @@ export function mockModels(
   };
   return {
     target,
+    defaultChain: defaultModels,
     resolve: async (tenantId: string, choice: ModelChoice) => ({
       ...(await target(tenantId, choice)),
       model: model(choice),

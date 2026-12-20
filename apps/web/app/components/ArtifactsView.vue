@@ -2,7 +2,7 @@
 import type { ArtifactVersion, Attachment } from '@tippi/protocol';
 
 /** What this chat's agents wrote, with every version kept (CHAT-3, WS-8). Newest first. */
-const props = defineProps<{ workspaceId: string; artifacts: Attachment[] }>();
+const props = defineProps<{ projectId: string; artifacts: Attachment[] }>();
 
 const tippi = useTippi();
 const toast = useToast();
@@ -21,7 +21,7 @@ const selected = computed(() => props.artifacts.find((artifact) => artifact.path
 const history = computed(() => (selectedPath.value ? (versions.value[selectedPath.value] ?? []) : []));
 const version = computed(() => history.value.find((each) => each.id === selectedVersion.value));
 const url = computed(() =>
-  version.value && tippi.workspaces.versionUrl(props.workspaceId, version.value.id),
+  version.value && tippi.projects.versionUrl(props.projectId, version.value.id),
 );
 /** The Mac app opens the file on disk, which is the newest version: older ones only preview here. */
 const opensOnMac = computed(
@@ -47,7 +47,7 @@ async function loadVersions() {
   const entries = await Promise.all(
     props.artifacts.map(async (artifact) => [
       artifact.path,
-      await tippi.workspaces.versions(props.workspaceId, artifact.path),
+      await tippi.projects.versions(props.projectId, artifact.path),
     ] as const),
   );
   versions.value = Object.fromEntries(entries);
@@ -132,7 +132,7 @@ watch(url, () => loadText().catch(report));
           aria-label="Open"
           class="size-6.5"
           :ui="{ leadingIcon: 'size-3.5' }"
-          @click="openFile.open(workspaceId, selected.path)"
+          @click="openFile.open(projectId, selected.path)"
         />
         <UButton
           v-else-if="url && !openFile.inMacApp"

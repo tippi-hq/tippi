@@ -21,6 +21,8 @@ import { parseInput } from './validation.js';
 const ListMemories = z.object({
   /** One agent's view: its own memories plus shared ones. Absent: every memory. */
   agentId: Id.optional(),
+  /** One project's memories, without About you. Absent: every project's, and About you. */
+  projectId: Id.optional(),
   q: z.string().max(500).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -32,17 +34,23 @@ export class MemoryController {
 
   @Get('memories')
   list(@Query() query: unknown): Promise<Memory[]> {
-    const { agentId, q, limit } = parseInput(ListMemories, query);
-    return this.engine.memory.search(this.engine.tenantId, agentId, q ?? '', limit);
+    const { agentId, projectId, q, limit } = parseInput(ListMemories, query);
+    const scope = { tenantId: this.engine.tenantId, agentId, projectId };
+    return this.engine.memory.search(scope, q ?? '', limit);
   }
 
   @Post('memories')
   async add(@Body() body: unknown): Promise<Memory> {
     const input = parseInput(NewMemory, body);
     await this.#requireAgent(input.agentId);
+    const tenantId = this.engine.tenantId;
+    const projectId = input.projectId
+      ? (await this.engine.projects.row(tenantId, input.projectId)).id
+      : await this.engine.projects.defaultProject(tenantId);
     return this.engine.memory.remember({
       ...input,
-      tenantId: this.engine.tenantId,
+      projectId,
+      tenantId,
       source: { userEdited: true },
     });
   }
@@ -51,10 +59,13 @@ export class MemoryController {
   async update(@Param('id') id: string, @Body() body: unknown): Promise<Memory> {
     const change = parseInput(UpdateMemory, body);
     if (change.agentId) await this.#requireAgent(change.agentId);
+    const tenantId = this.engine.tenantId;
+    if (change.projectId) await this.engine.projects.row(tenantId, change.projectId);
     const memory = await this.engine.memory.update(
-      this.engine.tenantId,
+      tenantId,
       parseInput(Id, id),
       change,
+      await this.engine.projects.defaultProject(tenantId),
     );
     if (!memory) throw new NotFoundException();
     return memory;

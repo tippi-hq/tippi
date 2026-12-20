@@ -33,7 +33,7 @@ import { permissionSettings, setPermissionSettings } from '../permissions/modes.
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
 
-const ListSessions = z.object({ agentId: Id.optional() });
+const ListSessions = z.object({ agentId: Id.optional(), projectId: Id.optional() });
 
 /**
  * Sessions, messages, approvals and permission modes (CHAT-1, CHAT-2, SAFE-2). Replies stream
@@ -45,19 +45,19 @@ export class ChatController {
 
   @Get('sessions')
   sessions(@Query() query: unknown): Promise<Session[]> {
-    const { agentId } = parseInput(ListSessions, query);
-    return this.engine.chat.listSessions(this.engine.tenantId, agentId);
+    return this.engine.chat.listSessions(this.engine.tenantId, parseInput(ListSessions, query));
   }
 
   @Post('sessions')
   async createSession(@Body() body: unknown): Promise<Session> {
     const input = parseInput(NewSession, body);
-    const agent = await this.engine.agents.get(this.engine.tenantId, input.agentId);
+    const tenantId = this.engine.tenantId;
+    const agent = await this.engine.agents.get(tenantId, input.agentId);
     if (!agent || agent.status === 'fired') throw new NotFoundException();
-    return transaction(this.engine.db, (tx) =>
+    return transaction(this.engine.db, async (tx) =>
       this.engine.chat.createSession(tx, {
-        tenantId: this.engine.tenantId,
-        workspaceId: agent.workspaceId,
+        tenantId,
+        projectId: await this.engine.projects.projectForChat(tenantId, input.projectId, agent, tx),
         agentId: agent.id,
         title: input.title ?? UNTITLED,
       }),
@@ -67,6 +67,7 @@ export class ChatController {
   /** Rename the chat, or archive it or bring it back. */
   @Patch('sessions/:id')
   async updateSession(@Param('id') id: string, @Body() body: unknown): Promise<Session> {
+    await this.#refuseArchivedProject(parseInput(Id, id));
     const session = await this.engine.chat.updateSession(
       this.engine.tenantId,
       parseInput(Id, id),
@@ -80,6 +81,7 @@ export class ChatController {
   @Delete('sessions/:id')
   @HttpCode(204)
   async deleteSession(@Param('id') id: string): Promise<void> {
+    await this.#refuseArchivedProject(parseInput(Id, id));
     const deleted = await deleteChat(this.engine, this.engine.tenantId, parseInput(Id, id));
     if (!deleted) throw new NotFoundException();
   }
@@ -166,5 +168,12 @@ export class ChatController {
   async setPermissions(@Body() body: unknown): Promise<void> {
     const settings = parseInput(PermissionSettings, body);
     await setPermissionSettings(this.engine.db, this.engine.clock, this.engine.tenantId, settings);
+  }
+
+  /** A chat in an archived project can be read, not changed: it is read-only. */
+  async #refuseArchivedProject(sessionId: string): Promise<void> {
+    const session = await this.engine.chat.getSession(this.engine.tenantId, sessionId);
+    if (session)
+      await this.engine.projects.row(this.engine.tenantId, session.projectId, undefined, true);
   }
 }

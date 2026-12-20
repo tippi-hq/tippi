@@ -7,6 +7,9 @@ import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
 import { modeFor } from '../permissions/modes.js';
+import type { ProjectFiles } from '../projects/files.js';
+import { mediaTypeOf } from '../projects/media-types.js';
+import type { ProjectStore } from '../projects/project-store.js';
 import type { StageHandlers, TaskRunner } from '../tasks/runner.js';
 import {
   ApprovalWait,
@@ -17,12 +20,16 @@ import {
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { TaskStore } from '../tasks/task-store.js';
 import { requestOutcomes } from '../team/requests.js';
-import type { WorkspaceFiles } from '../workspaces/files.js';
-import { mediaTypeOf } from '../workspaces/media-types.js';
 import { type ChatStore, titleFrom, UNTITLED } from './chat-store.js';
 import type { ChatNamer } from './chat-title.js';
 import { priorCliSession } from './cli-sessions.js';
-import { type ConversationDeps, conversation, instructionsFor, modelMessages } from './prompt.js';
+import {
+  type ConversationDeps,
+  conversation,
+  instructionsFor,
+  modelMessages,
+  projectBrief,
+} from './prompt.js';
 import { ChatInput, ReplyInput, ReplyMessages } from './reply-messages.js';
 
 export const CHAT_TASK = 'chat';
@@ -53,9 +60,10 @@ export interface ChatDeps extends RunAgentDeps {
   runner: TaskRunner;
   chat: ChatStore;
   agents: AgentStore;
-  files: WorkspaceFiles;
+  files: ProjectFiles;
   jobs: ConversationDeps['jobs'];
   namer: Pick<ChatNamer, 'name' | 'stop'>;
+  projects: Pick<ProjectStore, 'row' | 'agentOn'>;
 }
 
 /** Sending, stopping and retrying chat messages. Each user message is one task (CHAT-1). */
@@ -78,6 +86,7 @@ export class ChatService {
       if (agent?.status !== 'active') {
         throw new ChatError('This agent is paused or no longer hired', 'conflict');
       }
+      await this.#checkProject(tx, tenantId, session.projectId, agent);
       // The first message names the chat: its first line now, the agent's summary soon after.
       if (session.title === UNTITLED && titleFrom(input.content) !== UNTITLED) named = agent;
       const message = await chat.insertMessage(tx, {
@@ -91,12 +100,21 @@ export class ChatService {
         attachments: input.attachments,
         status: 'complete',
       });
-      const reply = await this.#startReply(tx, tenantId, agent, message, newId());
-      return { message, reply };
+      const reply = await this.#startReply(
+        tx,
+        tenantId,
+        agent,
+        session.projectId,
+        message,
+        newId(),
+      );
+      return { message, reply, projectId: session.projectId };
     });
     // Alongside the reply, not before it: naming never holds the conversation up.
-    if (named) void this.deps.namer.name(tenantId, named, sessionId, input.content);
-    return sent;
+    if (named) {
+      void this.deps.namer.name(tenantId, named, sent.projectId, sessionId, input.content);
+    }
+    return { message: sent.message, reply: sent.reply };
   }
 
   /** Stop the work that runs outside tasks, before the engine shuts down. */
@@ -160,14 +178,26 @@ export class ChatService {
       const message =
         reply.replyTo && (await this.deps.chat.getMessage(tenantId, reply.replyTo, tx));
       const agent = reply.agentId && (await this.deps.agents.get(tenantId, reply.agentId, tx));
-      if (!message || !agent || agent.status !== 'active') {
+      const session = await this.deps.chat.getSession(tenantId, reply.sessionId, tx);
+      if (!message || !agent || agent.status !== 'active' || !session) {
         throw new ChatError('This reply can no longer be retried', 'conflict');
       }
-      const restarted = await this.#startReply(tx, tenantId, agent, message, reply.id);
+      await this.#checkProject(tx, tenantId, session.projectId, agent);
+      const restarted = await this.#startReply(
+        tx,
+        tenantId,
+        agent,
+        session.projectId,
+        message,
+        reply.id,
+      );
       // Held last, after its messages as a reply finishing holds them, so a delete can't
       // deadlock with it: a chat deleted meanwhile undoes the retry.
-      if (!(await this.deps.chat.lockSession(tx, tenantId, reply.sessionId))) {
-        throw new ChatError('Session not found', 'not-found');
+      const held = await this.deps.chat.lockSession(tx, tenantId, reply.sessionId);
+      if (!held) throw new ChatError('Session not found', 'not-found');
+      // Moved to another project meanwhile: the reply would have started in the old one.
+      if (held.projectId !== session.projectId) {
+        throw new ChatError('This chat just moved. Retry the reply again.', 'conflict');
       }
       return restarted;
     });
@@ -179,11 +209,26 @@ export class ChatService {
     return reply;
   }
 
+  /**
+   * An archived project is read-only, and an agent switched off there can't work in it. The
+   * project is held until the reply's task is in, so archiving it finds and stops that task.
+   */
+  async #checkProject(tx: Tx, tenantId: string, projectId: string, agent: Agent): Promise<void> {
+    const project = await this.deps.projects.row(tenantId, projectId, tx, true);
+    if (!(await this.deps.projects.agentOn(tenantId, projectId, agent.id, tx))) {
+      throw new ChatError(
+        `${agent.name} is switched off in ${project.name}. Switch it on there to carry on.`,
+        'conflict',
+      );
+    }
+  }
+
   /** Create the task, then the reply it fills (new, or reset for a retry). */
   async #startReply(
     tx: Tx,
     tenantId: string,
     agent: Agent,
+    projectId: string,
     message: Message,
     replyId: string,
   ): Promise<Message> {
@@ -205,7 +250,7 @@ export class ChatService {
       },
       budget: {},
       agentId: agent.id,
-      workspaceId: agent.workspaceId,
+      projectId,
       sessionId: message.sessionId,
     });
     const existing = await this.deps.chat.getMessage(tenantId, replyId, tx);
@@ -267,7 +312,11 @@ async function replyPrompt(
   if (!message) return undefined;
   return {
     message,
-    instructions: instructionsFor(agent, deps.clock.now()),
+    instructions: instructionsFor(
+      agent,
+      await projectBrief(deps.db, task.tenantId, task.projectId),
+      deps.clock.now(),
+    ),
     messages: await conversation(deps, task.tenantId, message),
     cliResume: async () => {
       const prior = await priorCliSession(deps, task, message);

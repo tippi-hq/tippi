@@ -19,9 +19,9 @@ import { parseJson } from '../db/json.js';
 import type { AgentRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
+import type { ProjectStore } from '../projects/project-store.js';
 import type { Role } from './roles.js';
 
-const DEFAULT_WORKSPACE = 'Home';
 const Models = z.array(ModelChoice);
 
 /** A hire request that can't be filled: an unknown role, or missing fields with no role. */
@@ -35,7 +35,6 @@ export class HireError extends Error {
 export function agentFromRow(row: AgentRow): Agent {
   return {
     id: row.id,
-    workspaceId: row.workspace_id,
     roleId: row.role_id,
     roleVersion: row.role_version,
     name: row.name,
@@ -56,14 +55,16 @@ export class AgentStore {
     private readonly db: Db,
     private readonly clock: Clock,
     private readonly chat: ChatStore,
+    private readonly projects: ProjectStore,
     private readonly roles: () => Promise<readonly Role[]>,
     /** Models for a hire that names none. */
     private readonly defaultModels: (tenantId: string) => Promise<ModelChoice[]>,
   ) {}
 
   /**
-   * Hire from a role (or from scratch). Every field defaults from the role. The agent opens a
-   * session with its greeting, so the user lands in a conversation (J2).
+   * Hire from a role (or from scratch). Every field defaults from the role. The agent is switched
+   * on in the project it was hired from and opens a chat there with its greeting, so the user
+   * lands in a conversation (J2).
    */
   async hire(tenantId: string, input: HireAgent): Promise<{ agent: Agent; session: Session }> {
     const role = input.roleId ? await this.#role(input.roleId) : undefined;
@@ -75,11 +76,10 @@ export class AgentStore {
     const models = input.models ?? (await this.defaultModels(tenantId));
     const now = this.clock.now();
     return transaction(this.db, async (tx) => {
-      const workspaceId = await this.#defaultWorkspace(tx, tenantId);
+      const projectId = (await this.projects.openProject(tenantId, input.projectId, tx)).id;
       const row: AgentRow = {
         id: newId(),
         tenant_id: tenantId,
-        workspace_id: workspaceId,
         role_id: role?.id ?? null,
         role_version: role?.version ?? null,
         name,
@@ -93,9 +93,10 @@ export class AgentStore {
         updated_at: now,
       };
       await tx.db.insertInto('agents').values(row).execute();
+      await this.projects.enableAgent(tx, tenantId, projectId, row.id);
       const session = await this.chat.createSession(tx, {
         tenantId,
-        workspaceId,
+        projectId,
         agentId: row.id,
         title: `Getting started with ${name}`,
       });
@@ -204,28 +205,5 @@ export class AgentStore {
     const role = (await this.roles()).find((candidate) => candidate.id === roleId);
     if (!role) throw new HireError(`No role "${roleId}"`);
     return role;
-  }
-
-  async #defaultWorkspace(tx: Tx, tenantId: string): Promise<string> {
-    const existing = await tx.db
-      .selectFrom('workspaces')
-      .select('id')
-      .where('tenant_id', '=', tenantId)
-      .orderBy('created_at')
-      .executeTakeFirst();
-    if (existing) return existing.id;
-    const now = this.clock.now();
-    const id = newId();
-    await tx.db
-      .insertInto('workspaces')
-      .values({
-        id,
-        tenant_id: tenantId,
-        name: DEFAULT_WORKSPACE,
-        created_at: now,
-        updated_at: now,
-      })
-      .execute();
-    return id;
   }
 }

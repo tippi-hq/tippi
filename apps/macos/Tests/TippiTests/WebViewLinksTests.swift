@@ -8,7 +8,7 @@ struct WebViewLinksTests {
     private let origin = URL(string: "http://127.0.0.1:4100/?token=abc")!
 
     @Test(arguments: [
-        "http://127.0.0.1:4100/v1/workspaces/W1/content?path=artifacts%2Fafter.mp4",
+        "http://127.0.0.1:4100/v1/projects/W1/content?path=artifacts%2Fafter.mp4",
         "http://127.0.0.1:4100/chat/S1",
     ])
     func keepsEngineURLsInTheApp(link: String) throws {

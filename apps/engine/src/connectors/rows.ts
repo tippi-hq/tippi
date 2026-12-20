@@ -32,6 +32,7 @@ export function connectorFromRow(row: ConnectorRow): Connector {
     key: row.key,
     kind,
     name: row.name,
+    label: row.label,
     status: ConnectorStatus.parse(row.status),
     detail,
     permissions: ConnectorPermissions.parse(

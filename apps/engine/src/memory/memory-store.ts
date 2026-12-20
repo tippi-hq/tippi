@@ -22,15 +22,22 @@ const MAX_DISTANCE = 0.8;
 const EMBED_WAIT_MS = 3000;
 const BACKFILL_BATCH = 32;
 
-export interface RememberInput extends NewMemory {
+export interface RememberInput extends Omit<NewMemory, 'projectId'> {
   tenantId: string;
+  /** Where it was learned. Preferences are kept for every project instead. */
+  projectId: string;
   source: MemorySource;
 }
+
+/** Preferences are about the user wherever they work; the rest belongs to one project. */
+const projectOf = (kind: Memory['kind'], projectId: string | null) =>
+  kind === 'preference' ? null : projectId;
 
 function memoryFromRow(row: MemoryRow): Memory {
   return {
     id: row.id,
     agentId: row.agent_id,
+    projectId: row.project_id,
     kind: MemoryKind.parse(row.kind),
     subject: row.subject,
     content: row.content,
@@ -66,14 +73,19 @@ export class MemoryStore {
     this.#sql = memorySearchSql(db);
   }
 
-  /** Save a memory. Saving the same text again for the same agent returns the existing one. */
+  /**
+   * Save a memory. Saving the same text again for the same agent, in the same project, returns
+   * the existing one.
+   */
   async remember(input: RememberInput): Promise<Memory> {
+    const projectId = projectOf(input.kind, input.projectId);
     const memory = await transaction(this.db, async (tx) => {
       const existing = await tx.db
         .selectFrom('memories')
         .selectAll()
         .where('tenant_id', '=', input.tenantId)
         .where('agent_id', input.agentId === null ? 'is' : '=', input.agentId)
+        .where('project_id', projectId === null ? 'is' : '=', projectId)
         .where('content', '=', input.content)
         .executeTakeFirst();
       if (existing) return memoryFromRow(existing);
@@ -82,6 +94,7 @@ export class MemoryStore {
         id: newId(),
         tenant_id: input.tenantId,
         agent_id: input.agentId,
+        project_id: projectId,
         kind: input.kind,
         subject: input.subject ?? null,
         content: input.content,
@@ -96,21 +109,38 @@ export class MemoryStore {
     return memory;
   }
 
-  /** Newest first. With `agentId`, that agent's memories plus shared ones. */
-  async list(tenantId: string, agentId: string | undefined, limit: number): Promise<Memory[]> {
+  /** Newest first, within the scope. */
+  async list(scope: MemoryScope, limit: number): Promise<Memory[]> {
     let select = this.db.kysely
       .selectFrom('memories')
       .selectAll()
-      .where('tenant_id', '=', tenantId)
+      .where('tenant_id', '=', scope.tenantId)
       .orderBy('updated_at', 'desc')
       .orderBy('id', 'desc')
       .limit(limit);
+    const { agentId, projectId } = scope;
     if (agentId !== undefined) {
       select = select.where((eb) =>
         eb.or([eb('agent_id', '=', agentId), eb('agent_id', 'is', null)]),
       );
     }
+    if (projectId !== undefined) {
+      select = select.where((eb) =>
+        scope.aboutYou
+          ? eb.or([eb('project_id', '=', projectId), eb('project_id', 'is', null)])
+          : eb('project_id', '=', projectId),
+      );
+    }
     return (await select.execute()).map(memoryFromRow);
+  }
+
+  /** Forget everything learned in a project. Preferences, about the user, stay. */
+  async clearProject(tenantId: string, projectId: string): Promise<void> {
+    await this.db.kysely
+      .deleteFrom('memories')
+      .where('tenant_id', '=', tenantId)
+      .where('project_id', '=', projectId)
+      .execute();
   }
 
   async get(tenantId: string, id: string): Promise<Memory | undefined> {
@@ -123,14 +153,24 @@ export class MemoryStore {
     return row ? memoryFromRow(row) : undefined;
   }
 
-  /** Apply the user's change (MEM-2). Agents only add memories; edits are always the user's. */
-  async update(tenantId: string, id: string, change: UpdateMemory): Promise<Memory | undefined> {
+  /**
+   * Apply the user's change (MEM-2). Agents only add memories; edits are always the user's.
+   * `fallbackProject` is where a preference goes when it becomes a fact and names no project.
+   */
+  async update(
+    tenantId: string,
+    id: string,
+    change: UpdateMemory,
+    fallbackProject: string,
+  ): Promise<Memory | undefined> {
     const current = await this.get(tenantId, id);
     if (!current) return undefined;
+    const kind = change.kind ?? current.kind;
     const updated: Memory = {
       ...current,
       agentId: change.agentId === undefined ? current.agentId : change.agentId,
-      kind: change.kind ?? current.kind,
+      projectId: projectOf(kind, change.projectId ?? current.projectId ?? fallbackProject),
+      kind,
       subject: change.subject === undefined ? current.subject : change.subject,
       content: change.content ?? current.content,
       source: { ...current.source, userEdited: true },
@@ -142,6 +182,7 @@ export class MemoryStore {
         .updateTable('memories')
         .set({
           agent_id: updated.agentId,
+          project_id: updated.projectId,
           kind: updated.kind,
           subject: updated.subject,
           content: updated.content,
@@ -170,18 +211,13 @@ export class MemoryStore {
   }
 
   /**
-   * Hybrid search (MEM-3): keyword hits and nearest vectors, merged by reciprocal rank fusion.
-   * With `agentId`, only that agent's memories plus shared ones. An empty query lists.
+   * Hybrid search (MEM-3): keyword hits and nearest vectors, merged by reciprocal rank fusion,
+   * within the scope. An empty query lists.
    */
-  async search(
-    tenantId: string,
-    agentId: string | undefined,
-    query: string,
-    limit: number,
-  ): Promise<Memory[]> {
+  async search(scope: MemoryScope, query: string, limit: number): Promise<Memory[]> {
     const words = searchWords(query);
-    if (words.length === 0) return this.list(tenantId, agentId, limit);
-    const scope = { tenantId, agentId };
+    if (words.length === 0) return this.list(scope, limit);
+    const { tenantId } = scope;
     const pool = limit * 4;
     const [keywordIds, vectorIds] = await Promise.all([
       this.#sql.keyword(scope, words, pool),

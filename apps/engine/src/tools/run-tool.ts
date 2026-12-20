@@ -54,7 +54,7 @@ export function toolContextOf(
     tenantId: task.tenantId,
     agentId: task.agentId,
     taskId: task.id,
-    workspaceId: task.workspaceId,
+    projectId: task.projectId,
     sessionId: task.sessionId,
     signal: context.signal,
   };

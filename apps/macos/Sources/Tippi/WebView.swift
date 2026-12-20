@@ -30,6 +30,9 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(
             OpenFileBridge(), contentWorld: .page, name: OpenFileBridge.name
         )
+        configuration.userContentController.addScriptMessageHandler(
+            PickFolderBridge(), contentWorld: .page, name: PickFolderBridge.name
+        )
         let view = WKWebView(frame: .zero, configuration: configuration)
         notifications.webView = view
         view.navigationDelegate = context.coordinator
@@ -106,7 +109,7 @@ struct WebView: NSViewRepresentable {
         }
 
         /// Web and mail links open in their apps. The engine's own pages never do: a browser
-        /// has no token for its API, and workspace files open through OpenFileBridge instead.
+        /// has no token for its API, and project files open through OpenFileBridge instead.
         nonisolated static func opensOutside(_ url: URL, origin: URL) -> Bool {
             !isEngine(url, origin: origin) && ["http", "https", "mailto"].contains(url.scheme)
         }

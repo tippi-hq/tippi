@@ -21,6 +21,7 @@ import * as chatReadState from './migrations/0017-chat-read-state.js';
 import * as replySteps from './migrations/0018-reply-steps.js';
 import * as permissionModes from './migrations/0019-permission-modes.js';
 import * as archivedChats from './migrations/0020-archived-chats.js';
+import * as projects from './migrations/0021-projects.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -57,6 +58,7 @@ export const migrations: Record<string, Migration> = {
   '0018-reply-steps': replySteps,
   '0019-permission-modes': permissionModes,
   '0020-archived-chats': archivedChats,
+  '0021-projects': projects,
 };
 
 const INT8_OID = 20;

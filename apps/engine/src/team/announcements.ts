@@ -8,13 +8,14 @@ const NEWS_LIMIT = 5;
 
 export async function announce(
   tx: Tx,
-  item: { tenantId: string; agentId: string; text: string; at: number },
+  item: { tenantId: string; projectId: string; agentId: string; text: string; at: number },
 ): Promise<void> {
   await tx.db
     .insertInto('announcements')
     .values({
       id: newId(),
       tenant_id: item.tenantId,
+      project_id: item.projectId,
       agent_id: item.agentId,
       text: item.text,
       created_at: item.at,
@@ -22,18 +23,24 @@ export async function announce(
     .execute();
 }
 
-/** Recent announcements by the agent's teammates, for its instructions; empty if none. */
+/**
+ * Recent announcements by the agent's teammates in this project, for its instructions; empty if
+ * none.
+ */
 export async function teamNews(
   db: Db,
   tenantId: string,
+  projectId: string | null,
   agentId: string,
   now: number,
 ): Promise<string> {
+  if (!projectId) return '';
   const rows = await db.kysely
     .selectFrom('announcements')
     .innerJoin('agents', 'agents.id', 'announcements.agent_id')
     .select(['agents.name', 'announcements.text', 'announcements.created_at'])
     .where('announcements.tenant_id', '=', tenantId)
+    .where('announcements.project_id', '=', projectId)
     .where('announcements.agent_id', '!=', agentId)
     .where('announcements.created_at', '>=', now - NEWS_MS)
     .orderBy('announcements.created_at', 'desc')

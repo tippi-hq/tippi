@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { snapshotBefore } from '../src/snapshots/before.js';
 import { gitFinder } from '../src/snapshots/find-git.js';
 import { RETENTION_MS, Snapshots } from '../src/snapshots/snapshots.js';
 
@@ -38,11 +39,13 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'tippi-snapshots-'));
-    root = join(dir, 'workspace');
+    root = join(dir, 'project');
     now = 1_000_000;
     snapshots = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: () => root,
+      root: async () => root,
+      known: async () => true,
+      folders: async () => [],
       clock: { now: () => now },
       git: async () => git,
     });
@@ -91,7 +94,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(read('other.txt')).toBe('o2');
   });
 
-  it('keeps the files of a repository cloned into the workspace, under its own ignores', async () => {
+  it('keeps the files of a repository cloned into the project, under its own ignores', async () => {
     write('repo/src/main.ts', 'main v1');
     write('repo/.gitignore', 'out.log\n');
     write('repo/out.log', 'ignored');
@@ -142,7 +145,9 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
   it('over the cap, drops the oldest snapshots, never the newest or the one asked for', async () => {
     const small = new Snapshots({
       store: join(dir, 'capped'),
-      root: () => root,
+      root: async () => root,
+      known: async () => true,
+      folders: async () => [],
       clock: { now: () => now },
       git: async () => git,
       maxStoreBytes: 150_000,
@@ -175,7 +180,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(existsSync(join(root, 'big.bin'))).toBe(true);
   });
 
-  it('never touches tippi’s own files, whatever the workspace’s .gitignore says', async () => {
+  it('never touches tippi’s own files, whatever the project’s .gitignore says', async () => {
     write('a.txt', 'one');
     const taken = await snapshots.take('w1', 'before');
     write('.gitignore', '!/.tippi/\n!node_modules/\n');
@@ -197,7 +202,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(await snapshots.list('w1')).toHaveLength(1);
   });
 
-  it('never writes outside the workspace through a symlink made after the snapshot', async () => {
+  it('never writes outside the project through a symlink made after the snapshot', async () => {
     write('dir/secret.txt', 'snapshot');
     const taken = await snapshots.take('w1', 'before');
     const outside = join(dir, 'outside');
@@ -220,7 +225,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(read('.env')).toBe('SECRET=1');
   });
 
-  it('puts files back byte for byte, whatever the workspace’s .gitattributes says', async () => {
+  it('puts files back byte for byte, whatever the project’s .gitattributes says', async () => {
     write('.gitattributes', '*.sh text eol=lf\n* ident\n');
     write('build.sh', 'echo one\r\n# $Id$\r\n');
     const taken = await snapshots.take('w1', 'before');
@@ -229,7 +234,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(read('build.sh')).toBe('echo one\r\n# $Id$\r\n');
   });
 
-  it('counts storage across workspaces, past stray files in the store folder', async () => {
+  it('counts storage across projects, past stray files in the store folder', async () => {
     write('a.txt', 'one');
     await snapshots.take('w1', 'before');
     writeFileSync(join(dir, 'snapshots', '.DS_Store'), 'Finder was here');
@@ -253,7 +258,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(read('a.txt')).toBe('two');
   });
 
-  it('still cleans up the snapshots of a workspace folder the user deleted', async () => {
+  it('still cleans up the snapshots of a project folder the user deleted', async () => {
     write('a.txt', 'one');
     await snapshots.take('w1', 'before');
     rmSync(root, { recursive: true, force: true });
@@ -264,10 +269,104 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(existsSync(join(dir, 'snapshots', 'w1'))).toBe(false);
   });
 
+  it('keeps the snapshots of a folder that is only out of reach, and drops those tippi forgot', async () => {
+    let reachable = true;
+    let known = true;
+    const added = new Snapshots({
+      store: join(dir, 'snapshots'),
+      root: async () => (reachable ? root : undefined),
+      known: async () => known,
+      folders: async () => [],
+      clock: { now: () => now },
+      git: async () => git,
+    });
+    write('a.txt', 'one');
+    await added.take('f1', 'before');
+
+    reachable = false;
+    await added.prune('f1');
+    expect(existsSync(join(dir, 'snapshots', 'f1'))).toBe(true);
+
+    known = false;
+    await added.prune('f1');
+    expect(existsSync(join(dir, 'snapshots', 'f1'))).toBe(false);
+  });
+
+  it('leaves out an added folder too big to keep, telling the agent, and keeps the rest', async () => {
+    const big = join(dir, 'code');
+    mkdirSync(big);
+    writeFileSync(join(big, 'data.bin'), randomBytes(200_000));
+    const capped = new Snapshots({
+      store: join(dir, 'snapshots'),
+      root: async (key) => (key === 'f1' ? big : root),
+      known: async () => true,
+      folders: async () => [{ id: 'f1', path: big }],
+      clock: { now: () => now },
+      git: async () => git,
+      maxStoreBytes: 150_000,
+    });
+    write('a.txt', 'one');
+
+    expect(await capped.takeProject('w1', 'run_command: ls')).toEqual([big]);
+    expect(await capped.list('w1')).toHaveLength(1);
+    expect(await capped.list('f1')).toEqual([]);
+    expect(await snapshotBefore(capped, 'w1', 'write_file', 'f1')).toEqual({
+      notCoveredByUndo: [big],
+    });
+  });
+
+  it('still restores a folder grown too big to keep, and keeps added folders of a big project', async () => {
+    const small = join(dir, 'site');
+    mkdirSync(small);
+    writeFileSync(join(small, 'index.html'), 'v1');
+    const capped = new Snapshots({
+      store: join(dir, 'snapshots'),
+      root: async (key) => (key === 'f1' ? small : root),
+      known: async () => true,
+      folders: async () => [{ id: 'f1', path: small }],
+      clock: { now: () => now },
+      git: async () => git,
+      maxStoreBytes: 150_000,
+    });
+    write('a.txt', 'one');
+    const taken = await capped.take('w1', 'before');
+    write('download.bin', randomBytes(200_000).toString('hex'));
+
+    // Undo is for exactly this: the restore goes ahead, only without a snapshot of its own.
+    expect(await capped.restore('w1', taken?.id ?? '')).toMatchObject({ before: undefined });
+    expect(existsSync(join(root, 'download.bin'))).toBe(false);
+
+    write('download.bin', randomBytes(200_000).toString('hex'));
+    expect(await capped.takeProject('w1', 'run_command: ls')).toEqual([root]);
+    expect(await capped.list('f1')).toHaveLength(1);
+  });
+
+  it('keeps the added folders when the project’s own store fails, and says what it couldn’t keep', async () => {
+    const site = join(dir, 'site');
+    mkdirSync(site);
+    writeFileSync(join(site, 'index.html'), 'v1');
+    // Not a folder: git can't keep it.
+    const broken = join(dir, 'not-a-folder');
+    writeFileSync(broken, '');
+    const failing = new Snapshots({
+      store: join(dir, 'snapshots'),
+      root: async (key) => (key === 'f1' ? site : broken),
+      known: async () => true,
+      folders: async () => [{ id: 'f1', path: site }],
+      clock: { now: () => now },
+      git: async () => git,
+    });
+
+    expect(await failing.takeProject('w1', 'run_command: ls')).toEqual([broken]);
+    expect(await failing.list('f1')).toHaveLength(1);
+  });
+
   it('takes none without git', async () => {
     const without = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: () => root,
+      root: async () => root,
+      known: async () => true,
+      folders: async () => [],
       clock: { now: () => now },
       git: async () => undefined,
     });

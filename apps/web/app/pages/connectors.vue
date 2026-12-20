@@ -76,9 +76,35 @@ function agentsWith(connector: Connector) {
 function rowActions(connector: Connector): DropdownMenuItem[] {
   return [
     { label: 'Details', icon: 'i-tabler-adjustments', onSelect: () => (selectedId.value = connector.id) },
-    { label: 'Disconnect', icon: 'i-tabler-plug-connected-x', color: 'error', onSelect: () => remove(connector) },
+    { label: 'Rename account', icon: 'i-tabler-pencil', onSelect: () => startRename(connector) },
+    ...(connector.kind === 'composio'
+      ? [
+          {
+            label: 'Connect another account',
+            icon: 'i-tabler-plus',
+            onSelect: () => connect({ slug: connector.key, name: connector.name, description: '' }),
+          },
+        ]
+      : []),
+    { label: 'Disconnect', icon: 'i-tabler-plug-connected-x', color: 'error' as const, onSelect: () => remove(connector) },
   ];
 }
+
+/** Telling an app's accounts apart, e.g. "work" and "personal": agents see these names too. */
+const renaming = ref<Connector>();
+const label = ref('');
+function startRename(connector: Connector) {
+  renaming.value = connector;
+  label.value = connector.label;
+}
+const saveLabel = () =>
+  run(async () => {
+    const connector = renaming.value;
+    if (!connector) return;
+    await tippi.connectors.update(connector.id, { label: label.value });
+    renaming.value = undefined;
+    connectors.value = await tippi.connectors.list();
+  }, 'Could not rename the account');
 
 async function run(action: () => Promise<unknown>, failure: string) {
   busy.value = true;
@@ -227,7 +253,7 @@ onMounted(() =>
                     @click="selectedId = connector.id"
                   >
                     <BrandLogo :brand="connectorBrand(connector)" :name="connector.name" class="size-4 rounded-sm text-[9.5px]" />
-                    <span class="truncate">{{ connector.name }}</span>
+                    <span class="truncate">{{ accountName(connector) }}</span>
                   </button>
                   <span
                     class="truncate text-(--text-2)"
@@ -307,6 +333,22 @@ onMounted(() =>
       >
         <template #body>
           <ComposioKeyForm @saved="keySaved" />
+        </template>
+      </UModal>
+      <UModal
+        :open="renaming !== undefined"
+        title="Rename account"
+        description="A short name, such as work or personal, so you and your agents can tell accounts apart."
+        @update:open="(open: boolean) => { if (!open) renaming = undefined; }"
+      >
+        <template #body>
+          <form id="account-label" @submit.prevent="saveLabel">
+            <UInput v-model="label" maxlength="40" placeholder="work" aria-label="Account name" class="w-full" />
+          </form>
+        </template>
+        <template #footer>
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="renaming = undefined" />
+          <UButton label="Save" type="submit" form="account-label" :loading="busy" />
         </template>
       </UModal>
       <UModal v-model:open="mcpOpen" title="Add an MCP server">

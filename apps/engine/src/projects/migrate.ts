@@ -6,11 +6,11 @@ import { log } from '../log.js';
 const MOVED = '.tippi-moved';
 
 /**
- * Move workspace folders from tippi's data folder to `~/tippi`, where the user can find them
+ * Move project folders from tippi's data folder to `~/tippi`, where the user can find them
  * (WS-2). Runs at every start; once moved there is nothing left to do. A folder whose name is
  * already taken at the new place stays where it was.
  */
-export async function moveWorkspaces(tippiHome: string, workspaces: string): Promise<void> {
+export async function moveProjectFolders(tippiHome: string, projects: string): Promise<void> {
   const old = join(tippiHome, 'workspaces');
   let names: string[];
   try {
@@ -19,11 +19,11 @@ export async function moveWorkspaces(tippiHome: string, workspaces: string): Pro
     if (isMissing(error)) return;
     throw error;
   }
-  await mkdir(workspaces, { recursive: true });
+  await mkdir(projects, { recursive: true });
   let left = 0;
   for (const name of names) {
     const from = join(old, name);
-    const to = join(workspaces, name);
+    const to = join(projects, name);
     if (await exists(join(to, MOVED))) {
       // A copy to another volume finished, but the app quit before the old folder went.
       await rm(from, { recursive: true, force: true });
@@ -31,16 +31,16 @@ export async function moveWorkspaces(tippiHome: string, workspaces: string): Pro
       continue;
     }
     if (await exists(to)) {
-      log.warn('workspaces.move_skipped', { workspaceId: name });
+      log.warn('projects.move_skipped', { projectId: name });
       left += 1;
       continue;
     }
     try {
       await move(from, to);
-      log.info('workspaces.moved', { workspaceId: name });
+      log.info('projects.moved', { projectId: name });
     } catch (error) {
       // One folder that cannot move must not keep the engine from starting; it stays where it was.
-      log.error('workspaces.move_failed', error, { workspaceId: name });
+      log.error('projects.move_failed', error, { projectId: name });
       left += 1;
     }
   }

@@ -7,15 +7,24 @@ const toast = useToast();
 const { agents, loaded, refresh: refreshAgents } = useAgents();
 const { listed, upsert } = useSessions();
 const { open: openTab } = useChatTabs();
+const { projects, loaded: projectsLoaded, refresh: refreshProjects } = useProjects();
+const lastProject = useLastProject();
 
 const prompt = ref('');
 const files = ref<File[]>([]);
 const sending = ref(false);
 const agentId = ref<string>();
 
+const project = computed(() => startingProject(projects.value, lastProject.value));
+const projectChoices = computed(() =>
+  projects.value
+    .filter((each) => each.archivedAt === null)
+    .map((each) => ({ label: each.name, value: each.id, projectIcon: each.icon })),
+);
+// Only agents switched on in the project can work in it.
 const choices = computed(() =>
   agents.value
-    .filter((agent) => agent.status === 'active')
+    .filter((agent) => agent.status === 'active' && (!project.value || project.value.agentIds.includes(agent.id)))
     .map((agent) => ({
       label: agent.name,
       value: agent.id,
@@ -38,7 +47,7 @@ async function send() {
   if (!content || !agentId.value) return;
   sending.value = true;
   try {
-    const session = await tippi.sessions.create({ agentId: agentId.value });
+    const session = await tippi.sessions.create({ agentId: agentId.value, projectId: project.value?.id });
     upsert(session);
     const attachments: Attachment[] = [];
     for (const file of files.value) attachments.push(await tippi.sessions.upload(session.id, file, file.name));
@@ -55,10 +64,12 @@ async function send() {
 onMounted(async () => {
   if ((await tippi.models.sources()).length === 0) return navigateTo('/welcome', { replace: true });
   if (!loaded.value) await refreshAgents();
+  if (!projectsLoaded.value) await refreshProjects();
   agentId.value ??= defaultAgent();
 });
-watch(choices, () => {
-  agentId.value ??= defaultAgent();
+// A project without the chosen agent switched on starts with one it has.
+watch(choices, (offered) => {
+  if (!offered.some((choice) => choice.value === agentId.value)) agentId.value = defaultAgent();
 });
 </script>
 
@@ -73,7 +84,7 @@ watch(choices, () => {
         </UDashboardNavbar>
       </Teleport>
       <div class="tp-stagger mx-auto flex h-full w-full max-w-174 flex-col justify-center gap-6 pb-24">
-        <template v-if="loaded && choices.length === 0">
+        <template v-if="loaded && agents.every((agent) => agent.status !== 'active')">
           <div class="flex flex-col gap-2">
             <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-(--strong)">Hire your first agent</h1>
             <p class="text-[13.5px] leading-[21px] text-(--text-2)">
@@ -85,13 +96,38 @@ watch(choices, () => {
           </div>
         </template>
         <template v-else>
-          <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-(--strong)">What should we work on?</h1>
+          <div class="flex flex-col gap-1.5">
+            <h1 class="flex flex-wrap items-center gap-x-2 text-[20px] leading-7 font-semibold tracking-[-0.015em] text-(--strong)">
+              New chat
+              <span class="text-(--text-3)">in</span>
+              <USelectMenu
+                :model-value="project?.id"
+                :items="projectChoices"
+                value-key="value"
+                :search-input="false"
+                variant="ghost"
+                aria-label="Project"
+                :ui="{ base: 'text-[20px] font-semibold text-(--strong)', content: 'w-60' }"
+                @update:model-value="(id: string) => (lastProject = id)"
+              >
+                <template #leading="{ ui }">
+                  <TablerIcon v-if="project" :name="project.icon" :class="ui.leadingIcon()" />
+                </template>
+                <template #item-leading="{ item, ui }">
+                  <TablerIcon :name="item.projectIcon" :class="ui.itemLeadingIcon()" />
+                </template>
+              </USelectMenu>
+            </h1>
+            <p class="text-[12.5px] text-(--text-3)">
+              New chats start in the project you were last in. Agents here can only see this project's chats, files and memory.
+            </p>
+          </div>
           <ChatComposer
             v-model="prompt"
             v-model:files="files"
             :status="sending ? 'submitted' : 'ready'"
             :disabled="!agentId"
-            placeholder="Ask, or attach files"
+            :placeholder="choices.length ? 'Ask, or attach files' : `No agent is switched on in ${project?.name ?? 'this project'}`"
             focus-on-open
             @submit="send"
           >

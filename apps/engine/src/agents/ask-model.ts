@@ -7,13 +7,14 @@ import { newId } from '../ids.js';
 import { estimateCost } from '../models/catalog.js';
 import { MissingSourceError, type ModelStore, type ModelTarget } from '../models/model-store.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
+import { modelChain } from './model-chain.js';
 
 const TIMEOUT_MS = 60_000;
 
 export interface AskModelDeps {
   db: Db;
   clock: Clock;
-  models: Pick<ModelStore, 'resolve' | 'target'>;
+  models: Pick<ModelStore, 'resolve' | 'target' | 'defaultChain'>;
   sandbox: Sandbox;
   codex: CodexInstall;
 }
@@ -32,8 +33,8 @@ interface Answer {
 }
 
 /**
- * Ask the agent's primary model one question without tools, moving to each backup in turn when
- * one is not set up or fails. A subscription answers through its own CLI, anything else through
+ * Ask the agent's primary model in a project one question without tools, moving to each backup
+ * in turn when one is not set up or fails. A subscription answers through its own CLI, anything else through
  * the AI SDK. Usage is recorded against the agent, outside any task. Once `signal` aborts, no
  * other model is tried.
  */
@@ -41,11 +42,12 @@ export async function askModel(
   deps: AskModelDeps,
   tenantId: string,
   agent: Agent,
+  projectId: string,
   prompt: string,
   signal?: AbortSignal,
 ): Promise<string> {
   let lastError: unknown;
-  for (const choice of agent.models) {
+  for (const choice of await modelChain(deps, tenantId, agent, projectId)) {
     signal?.throwIfAborted();
     let target: ModelTarget;
     try {
@@ -56,7 +58,7 @@ export async function askModel(
     }
     let answer: Answer;
     try {
-      answer = await ask(deps, tenantId, agent, target, prompt, signal);
+      answer = await ask(deps, tenantId, projectId, target, prompt, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
       lastError = error;
@@ -72,7 +74,7 @@ export async function askModel(
 async function ask(
   deps: AskModelDeps,
   tenantId: string,
-  agent: Agent,
+  projectId: string,
   target: ModelTarget,
   prompt: string,
   signal: AbortSignal | undefined,
@@ -82,14 +84,14 @@ async function ask(
   const subscription = SubscriptionSourceKind.safeParse(target.kind);
   if (subscription.success) {
     const { runAcpPrompt } = await import('../cli-agents/acp-run.js');
-    const cwd = deps.sandbox.root(agent.workspaceId);
+    const cwd = deps.sandbox.root(projectId);
     await mkdir(cwd, { recursive: true });
     const result = await runAcpPrompt({
       kind: subscription.data,
       modelId: target.modelId,
       cwd,
       root: cwd,
-      sandbox: deps.sandbox.forCli(agent.workspaceId),
+      sandbox: deps.sandbox.forCli(projectId),
       ownTools: false,
       prompt: [{ type: 'text', text: prompt }],
       mcpServers: [],

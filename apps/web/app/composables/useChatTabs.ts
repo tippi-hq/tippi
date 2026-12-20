@@ -1,4 +1,19 @@
 const TABS_KEY = 'tippi.tabs';
+const PROJECT_TAB = 'project:';
+
+/** A project page's tab, beside the chats' own. */
+export const projectTab = (projectId: string) => `${PROJECT_TAB}${projectId}`;
+
+/** The page a tab shows: a chat, or a project's page. */
+export function tabPath(tab: string): string {
+  return tab.startsWith(PROJECT_TAB)
+    ? `/projects/${tab.slice(PROJECT_TAB.length)}`
+    : `/chat/${tab}`;
+}
+
+/** The project a tab is the page of, if it is one. */
+export const tabProject = (tab: string) =>
+  tab.startsWith(PROJECT_TAB) ? tab.slice(PROJECT_TAB.length) : undefined;
 
 function readTabs(): string[] {
   try {
@@ -10,7 +25,7 @@ function readTabs(): string[] {
   }
 }
 
-/** Chats open as tabs, in order. Kept in this browser, like a browser's own tabs. */
+/** Chats and project pages open as tabs, in order. Kept in this browser, like a browser's own tabs. */
 export function useChatTabs() {
   const tabs = useState<string[]>('chat-tabs', readTabs);
 
@@ -19,24 +34,24 @@ export function useChatTabs() {
     localStorage.setItem(TABS_KEY, JSON.stringify(next));
   }
 
-  const open = (sessionId: string) => {
-    if (!tabs.value.includes(sessionId)) save([...tabs.value, sessionId]);
+  const open = (tab: string) => {
+    if (!tabs.value.includes(tab)) save([...tabs.value, tab]);
   };
 
   /** Closes a tab; closing the one in view moves to its neighbour, or to a new chat. */
-  async function close(sessionId: string, current: string | undefined) {
-    const index = tabs.value.indexOf(sessionId);
+  async function close(tab: string, current: string | undefined) {
+    const index = tabs.value.indexOf(tab);
     // Already closed, as a deleted chat's tab is both on the event and when its page can't load.
     if (index === -1) return;
-    const next = tabs.value.filter((id) => id !== sessionId);
+    const next = tabs.value.filter((id) => id !== tab);
     save(next);
-    if (sessionId !== current) return;
+    if (tab !== current) return;
     const neighbour = next[Math.min(index, next.length - 1)];
-    await navigateTo(neighbour ? `/chat/${neighbour}` : '/');
+    await navigateTo(neighbour ? tabPath(neighbour) : '/');
   }
 
-  /** Drops tabs whose chats no longer exist. */
-  const keep = (sessionIds: string[]) => save(tabs.value.filter((id) => sessionIds.includes(id)));
+  /** Drops tabs whose chat or project is gone, e.g. with a deleted project. */
+  const drop = (gone: (tab: string) => boolean) => save(tabs.value.filter((tab) => !gone(tab)));
 
-  return { tabs, open, close, keep };
+  return { tabs, open, close, drop };
 }

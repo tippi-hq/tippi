@@ -17,7 +17,7 @@ const TOOLS = [
   { id: 'memory', label: 'Memory', help: 'Saves and recalls what it learns.' },
   { id: 'web', label: 'Web', help: 'Reads web pages.' },
   { id: 'files', label: 'Files', help: 'Reads and writes the chat’s files, and undoes changes.' },
-  { id: 'shell', label: 'Shell', help: 'Runs commands sandboxed to the workspace folder.' },
+  { id: 'shell', label: 'Shell', help: 'Runs commands sandboxed to the project folder.' },
   { id: 'coding', label: 'Coding', help: 'Hands coding jobs to a coding agent.' },
 ];
 
@@ -26,6 +26,8 @@ const agentId = computed(() => String(route.params.id));
 const tippi = useTippi();
 const toast = useToast();
 const { refresh: refreshAgents } = useAgents();
+const { projects, loaded: projectsLoaded, refresh: refreshProjects } = useProjects();
+const lastProject = useLastProject();
 const { roleOf, load: loadRoles } = useRoles();
 const { sources, options, refresh: loadModels } = useModelChoices();
 const appMode = usePermissionMode();
@@ -40,7 +42,16 @@ const role = computed(() => (agent.value ? roleOf(agent.value)?.name : undefined
 const hired = computed(() =>
   agent.value ? new Date(agent.value.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '',
 );
-const connected = computed(() => connectors.value.filter((connector) => connector.status === 'active'));
+/** One row per app: access is to the app, so to each of its accounts a project switches on. */
+const connected = computed(() => {
+  const apps = new Map<string, { connector: Connector; accounts: number }>();
+  for (const connector of connectors.value.filter((each) => each.status === 'active')) {
+    const app = apps.get(connector.key);
+    if (app) app.accounts += 1;
+    else apps.set(connector.key, { connector, accounts: 1 });
+  }
+  return [...apps.values()];
+});
 /** `default` stands for the app-wide mode, which the agent then follows. */
 const modeItems = computed(() => [
   { label: `App default (${PERMISSION_MODES.find((each) => each.value === appMode.mode.value)?.label ?? 'Manual'})`, value: 'default' },
@@ -111,6 +122,13 @@ const backupRows = computed(() =>
 function setModels(models: ModelChoice[]) {
   return update({ models });
 }
+/** With no models of its own, the agent uses each project's, else the app's default. */
+const usesProject = computed(() => agent.value?.models.length === 0);
+function setUsesProject(on: boolean) {
+  if (on) return setModels([]);
+  const first = options.value[0] && choiceFrom(options.value[0].value);
+  if (first) return setModels([first]);
+}
 function setPrimary(value: string) {
   const choice = choiceFrom(value);
   if (choice) return setModels([choice, ...backups.value]);
@@ -150,9 +168,23 @@ function toggleAccess(list: 'connectors' | 'tools', key: string, on: boolean) {
 
 const setStatus = (status: 'active' | 'paused') => update({ status });
 
+/** In the project last worked in, or the default, of those the agent is switched on in. */
 async function newChat() {
-  const session = await tippi.sessions.create({ agentId: agentId.value });
-  await navigateTo(`/chat/${session.id}`);
+  try {
+    if (!projectsLoaded.value) await refreshProjects();
+    const project = startingProject(
+      projects.value.filter((each) => each.agentIds.includes(agentId.value)),
+      lastProject.value,
+    );
+    if (!project) {
+      const name = agent.value?.name ?? 'This agent';
+      throw new Error(`${name} is switched off in every open project. Switch it on in one first.`);
+    }
+    const session = await tippi.sessions.create({ agentId: agentId.value, projectId: project.id });
+    await navigateTo(`/chat/${session.id}`);
+  } catch (error) {
+    toast.add({ title: 'Couldn’t start a chat', description: errorMessage(error), color: 'error' });
+  }
 }
 
 async function fire() {
@@ -233,10 +265,18 @@ onMounted(load);
     </SettingsSection>
 
     <SettingsSection title="Model">
-      <SettingsRow label="Use the workspace models" :description="`Turn off to give ${agent.name} its own primary and backups.`" soon>
-        <USwitch :model-value="false" aria-label="Use the workspace models" />
+      <SettingsRow
+        label="Use the project models"
+        :description="usesProject ? `${agent.name} uses each project's model, or the app's default.` : `Turn off to give ${agent.name} its own primary and backups.`"
+      >
+        <USwitch
+          :model-value="usesProject"
+          :disabled="!usesProject && options.length === 0"
+          aria-label="Use the project models"
+          @update:model-value="setUsesProject"
+        />
       </SettingsRow>
-      <SettingsRow label="Primary model">
+      <SettingsRow v-if="!usesProject" label="Primary model">
         <USelect
           :model-value="primary ? choiceValue(primary) : undefined"
           :items="options"
@@ -246,7 +286,7 @@ onMounted(load);
           @update:model-value="setPrimary"
         />
       </SettingsRow>
-      <div class="flex flex-col gap-2 px-3.5 pt-2.5 pb-3">
+      <div v-if="!usesProject" class="flex flex-col gap-2 px-3.5 pt-2.5 pb-3">
         <div class="flex items-center gap-3">
           <span class="flex flex-1 flex-col gap-px">
             <span class="text-[13px] leading-[18px] font-medium text-(--strong)">Backup models</span>
@@ -309,9 +349,12 @@ onMounted(load);
             <li v-if="connected.length === 0" class="flex h-8.5 items-center px-2.5 text-[12.5px] text-(--text-3)">
               No apps connected yet.
             </li>
-            <li v-for="connector in connected" :key="connector.id" class="flex h-8.5 items-center gap-2.5 px-2.5">
+            <li v-for="{ connector, accounts } in connected" :key="connector.key" class="flex h-8.5 items-center gap-2.5 px-2.5">
               <BrandLogo :brand="connectorBrand(connector)" :name="connector.name" class="size-4 rounded-sm text-[9px]" />
-              <span class="flex-1 truncate text-[12.5px] text-(--text)">{{ connector.name }}</span>
+              <span class="flex-1 truncate text-[12.5px] text-(--text)">
+                {{ connector.name }}
+                <span v-if="accounts > 1" class="text-(--text-3)">· all {{ accounts }} accounts</span>
+              </span>
               <USwitch
                 :model-value="agent.access.connectors.includes(connector.key)"
                 :aria-label="connector.name"

@@ -34,6 +34,8 @@ export const Connector = z.object({
   key: z.string(),
   kind: ConnectorKind,
   name: z.string(),
+  /** Tells accounts of one app apart, e.g. "work". Empty for an app's only account. */
+  label: z.string(),
   status: ConnectorStatus,
   /** What it reaches: the toolkit, the server URL, or the command it runs on this Mac. */
   detail: z.string(),
@@ -58,12 +60,16 @@ export const Toolkit = z.object({
 });
 export type Toolkit = z.infer<typeof Toolkit>;
 
-export const ConnectToolkit = z.object({ toolkit: ToolkitSlug });
+/** Connected from a project's page: switched on there, as well as wherever the app had no account. */
+export const ConnectToolkit = z.object({ toolkit: ToolkitSlug, projectId: Id.optional() });
 export type ConnectToolkit = z.infer<typeof ConnectToolkit>;
 
 /** Open `redirectUrl` in the browser to sign in; the connector turns active once that is done. */
 export const ConnectStarted = z.object({ connector: Connector, redirectUrl: z.url() });
 export type ConnectStarted = z.infer<typeof ConnectStarted>;
+
+export const UpdateConnector = z.object({ label: z.string().trim().max(40) });
+export type UpdateConnector = z.infer<typeof UpdateConnector>;
 
 const ServerName = z.string().trim().min(1).max(60);
 const HeaderName = z.string().regex(/^[A-Za-z0-9-]{1,100}$/, 'expected a header name');

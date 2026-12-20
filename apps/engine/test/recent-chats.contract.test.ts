@@ -12,6 +12,7 @@ import { type Tx, transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
+import { testProjects } from './projects-harness.js';
 import { defaultModels } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
@@ -22,7 +23,7 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
   let chat: ChatStore;
   let approvals: Approvals;
   let recent: RecentChats;
-  let agent: { id: string; workspaceId: string };
+  let agent: { id: string; projectId: string };
 
   beforeEach(async () => {
     // No worker runs: tasks stay as each test leaves them.
@@ -30,14 +31,17 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
     chat = new ChatStore(harness.db, systemClock, harness.events);
     approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
     recent = new RecentChats({ db: harness.db, events: harness.events, approvals });
+    const projects = testProjects(harness.db, { clock: systemClock, events: harness.events });
     const agents = new AgentStore(
       harness.db,
       systemClock,
       chat,
+      projects,
       () => loadRoles(ROLES_DIR),
       defaultModels,
     );
-    ({ agent } = await agents.hire(TENANT, { roleId: 'content-writer', name: 'Ada' }));
+    const hired = await agents.hire(TENANT, { roleId: 'content-writer', name: 'Ada' });
+    agent = { id: hired.agent.id, projectId: hired.session.projectId };
     // Only the chats each test makes are listed.
     await harness.db.kysely.deleteFrom('sessions').execute();
   });
@@ -51,7 +55,7 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
     const session = await transaction(harness.db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
-        workspaceId: agent.workspaceId,
+        projectId: agent.projectId,
         agentId: agent.id,
         title,
       }),
@@ -82,7 +86,7 @@ describe.each(DATABASE_KINDS)('recent chats (%s)', (kind) => {
         scope: { tools: [], connectors: [] },
         budget: {},
         agentId: agent.id,
-        workspaceId: agent.workspaceId,
+        projectId: agent.projectId,
         sessionId,
       });
       await reply(tx, sessionId, task.id, replyId);

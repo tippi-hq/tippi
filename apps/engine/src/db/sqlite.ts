@@ -36,6 +36,10 @@ class NodeSqliteDriver implements Driver {
     db.loadExtension(getLoadablePath());
     db.enableLoadExtension(false);
     db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma foreign_keys = on;');
+    // SQLite's own lower() folds only ASCII: search folds every letter, as Postgres's does.
+    db.function('fold', { deterministic: true }, (text) =>
+      typeof text === 'string' ? text.toLowerCase() : text,
+    );
     this.#db = db;
     this.#connection = new NodeSqliteConnection(db);
   }

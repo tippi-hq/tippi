@@ -57,7 +57,7 @@ describe('ACP updates as steps', () => {
     });
   });
 
-  it('shows paths relative to where it works, else its workspace, and output Antigravity sends as content', () => {
+  it('shows paths relative to where it works, else its project, and output Antigravity sends as content', () => {
     const { acp, last } = steps();
     const path = `${ROOT}/notes/a.txt`;
     acp.update({

@@ -11,36 +11,36 @@ function handler(): OpenFileHandler | undefined {
 }
 
 /**
- * Open a workspace file. The Mac app opens the file itself, with its default app or shown in
+ * Open a project file. The Mac app opens the file itself, with its default app or shown in
  * Finder: a browser would get the engine's API URL, without the token it needs. Elsewhere the
  * file opens in a new tab, where the page's session reaches the engine.
  */
-export async function openWorkspaceFile(
+export async function openProjectFile(
   mac: OpenFileHandler | undefined,
-  workspaces: Pick<TippiClient['workspaces'], 'location' | 'contentUrl'>,
-  workspaceId: string,
+  projects: Pick<TippiClient['projects'], 'location' | 'contentUrl'>,
+  projectId: string,
   path: string,
   openTab: (url: string) => void,
 ): Promise<void> {
   if (!mac) {
-    openTab(workspaces.contentUrl(workspaceId, path));
+    openTab(projects.contentUrl(projectId, path));
     return;
   }
-  const location = await workspaces.location(workspaceId, path);
+  const location = await projects.location(projectId, path);
   const reply = await mac.postMessage(location.path);
   if (reply !== 'opened' && reply !== 'revealed') {
     throw new Error('The Mac app sent an unexpected answer.');
   }
 }
 
-/** Opens workspace files, and says so when one can't be opened. */
+/** Opens project files, and says so when one can't be opened. */
 export function useOpenFile() {
   const tippi = useTippi();
   const toast = useToast();
   const inMacApp = handler() !== undefined;
 
-  function open(workspaceId: string, path: string) {
-    openWorkspaceFile(handler(), tippi.workspaces, workspaceId, path, (url) =>
+  function open(projectId: string, path: string) {
+    openProjectFile(handler(), tippi.projects, projectId, path, (url) =>
       window.open(url, '_blank', 'noopener'),
     ).catch((error: unknown) =>
       toast.add({

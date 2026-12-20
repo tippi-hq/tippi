@@ -11,6 +11,7 @@ import { HealthController } from './health.controller.js';
 import { MemoryController } from './memory.controller.js';
 import { ModelsController } from './models.controller.js';
 import { NotificationsController } from './notifications.controller.js';
+import { ProjectsController } from './projects.controller.js';
 import { SandboxController } from './sandbox.controller.js';
 import { ScheduledJobsController } from './scheduled-jobs.controller.js';
 import { TasksController } from './tasks.controller.js';
@@ -29,6 +30,7 @@ export function appModule(engine: Engine): DynamicModule {
       AgentsController,
       ModelsController,
       ChatController,
+      ProjectsController,
       FilesController,
       SandboxController,
       MemoryController,

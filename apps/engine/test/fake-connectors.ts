@@ -37,7 +37,12 @@ interface Executed {
 
 /** Composio's v3 API, as far as the engine uses it, answering an injected `fetch`. */
 export function fakeComposio() {
-  const state = { accountStatus: 'INITIATED', executed: [] as Executed[], keys: [] as string[] };
+  const state = {
+    accountStatus: 'INITIATED',
+    executed: [] as Executed[],
+    keys: [] as string[],
+    deleted: [] as string[],
+  };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -74,7 +79,10 @@ export function fakeComposio() {
     if (route === 'GET /connected_accounts/ca_1') {
       return json({ id: 'ca_1', status: state.accountStatus, toolkit: { slug: 'gmail' } });
     }
-    if (route === 'DELETE /connected_accounts/ca_1') return json({ success: true });
+    if (route === 'DELETE /connected_accounts/ca_1') {
+      state.deleted.push('ca_1');
+      return json({ success: true });
+    }
     if (route === 'GET /tools' && url.searchParams.get('toolkit_slug') === 'gmail') {
       return json({ items: gmailTools, next_cursor: null });
     }

@@ -13,6 +13,8 @@ import { parseJson } from '../db/json.js';
 import type { ConnectorRow } from '../db/schema.js';
 import { transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
+import { log } from '../log.js';
+import type { ProjectStore } from '../projects/project-store.js';
 import type { Vault } from '../secrets/vault.js';
 import type { EngineTool } from '../tools/tool.js';
 import { ComposioClient, ComposioError } from './composio.js';
@@ -24,6 +26,9 @@ import {
 } from './connector-tools.js';
 import { McpClients, type McpTarget } from './mcp-clients.js';
 import { ComposioConfig, connectorFromRow, McpConfig } from './rows.js';
+
+/** How long a sign-in in progress is left to finish before a new one may take its place. */
+const SIGN_IN_WINDOW_MS = 10 * 60_000;
 
 const COMPOSIO_SETTING = 'composio';
 /** The key's vault entry, and this install's Composio user, kept when the key is replaced. */
@@ -45,16 +50,36 @@ export interface ConnectorDeps {
   db: Db;
   vault: Pick<Vault, 'put' | 'get' | 'delete'>;
   clock: Clock;
+  projects: Pick<ProjectStore, 'enableConnector'>;
   /** Composio's API, or later the relay standing in for it (CON-1, CON-2). */
   composioUrl: string;
   /** Tests pass a fake Composio. */
   fetch?: typeof fetch;
 }
 
+/** What an agent calls an account: its label, or its place among the app's accounts. */
+/**
+ * What an agent calls each of an app's accounts in a project: its label, else "account N". A
+ * label can match another's name, as "Account 2" an unlabelled second account's: a later one
+ * gets a number, so a call always reaches the account the agent named.
+ */
+export function accountNames(labels: readonly string[]): string[] {
+  const names: string[] = [];
+  const taken = (name: string) => names.some((each) => each.toLowerCase() === name.toLowerCase());
+  for (const [index, label] of labels.entries()) {
+    const base = label || `account ${index + 1}`;
+    let name = base;
+    for (let n = 2; taken(name); n += 1) name = `${base} (${n})`;
+    names.push(name);
+  }
+  return names;
+}
+
 /**
  * Connectors (J8): Composio toolkits signed in through Composio, and MCP servers added by URL
  * or command. Each declares its tools (CON-4); agents get the tools of the connectors in their
- * `access.connectors`, and only those.
+ * `access.connectors`, and only those, through the accounts switched on in their project. An
+ * app can be connected more than once, as accounts told apart by a label (TP-280).
  */
 export class Connectors {
   readonly #mcp = new McpClients();
@@ -90,39 +115,81 @@ export class Connectors {
     return (await this.#composio(tenantId)).client.toolkits(search);
   }
 
-  /** Start signing in to a toolkit. The connector is pending until `refresh` sees it active. */
-  async connect(tenantId: string, toolkit: string): Promise<ConnectStarted> {
+  /**
+   * Start signing in to a toolkit, as a new account of it. The connector is pending until
+   * `refresh` sees it active. It is switched on in `projectId`, and wherever the app had none.
+   */
+  async connect(tenantId: string, toolkit: string, projectId?: string): Promise<ConnectStarted> {
     const { client, userId } = await this.#composio(tenantId);
-    const existing = await this.#rows(tenantId).where('key', '=', toolkit).executeTakeFirst();
-    if (existing?.status === 'active') {
-      throw new ConnectorError(`${existing.name} is already connected`, 'conflict');
-    }
+    const accounts = await this.#rows(tenantId)
+      .where('key', '=', toolkit)
+      .orderBy('created_at')
+      .execute();
+    const now = this.deps.clock.now();
+    // A sign-in that failed or was left is tried again in place, so tries don't pile up. One
+    // still in progress, perhaps in another window, keeps its row and gets to finish.
+    const retry = accounts.find(
+      (row) =>
+        row.status !== 'active' &&
+        (row.status !== 'pending' || now - row.updated_at > SIGN_IN_WINDOW_MS),
+    );
     const name = await client.toolkitName(toolkit);
     const link = await client.link(await client.authConfig(toolkit), userId);
-    const now = this.deps.clock.now();
     const row: ConnectorRow = {
-      id: existing?.id ?? newId(),
+      id: retry?.id ?? newId(),
       tenant_id: tenantId,
       kind: 'composio',
       key: toolkit,
       name,
+      label: retry?.label ?? freeLabel(accounts.map((account) => account.label)),
       status: 'pending',
       config: JSON.stringify({ toolkit, accountId: link.accountId }),
       secret_id: null,
       permissions: JSON.stringify({ tools: [], scopes: [] }),
-      created_at: existing?.created_at ?? now,
+      created_at: retry?.created_at ?? now,
       updated_at: now,
     };
-    await this.deps.db.kysely
-      .insertInto('connectors')
-      .values(row)
-      .onConflict((conflict) =>
-        conflict
-          .columns(['tenant_id', 'key'])
-          .doUpdateSet({ status: row.status, config: row.config, name, updated_at: now }),
-      )
-      .execute();
+    await transaction(this.deps.db, async (tx) => {
+      if (retry) {
+        await tx.db
+          .updateTable('connectors')
+          .set({ status: row.status, config: row.config, name, updated_at: now })
+          .where('id', '=', retry.id)
+          .execute();
+      } else {
+        await tx.db.insertInto('connectors').values(row).execute();
+      }
+      await this.deps.projects.enableConnector(tx, tenantId, row, projectId);
+    });
+    // The sign-in it replaces never finished: its half-made account goes on Composio's side too.
+    if (retry) {
+      const { accountId } = parseJson(ComposioConfig, retry.config, 'connectors.config');
+      await client.deleteAccount(accountId).catch((error: unknown) => {
+        if (error instanceof ComposioError && error.status === 404) return;
+        log.warn('connectors.stale_account_left', { connectorId: retry.id, error: String(error) });
+      });
+    }
     return { connector: connectorFromRow(row), redirectUrl: link.redirectUrl };
+  }
+
+  /** Name an account, e.g. "work", so the user and agents can tell an app's accounts apart. */
+  async setLabel(tenantId: string, id: string, label: string): Promise<Connector> {
+    const row = await this.#rows(tenantId).where('id', '=', id).executeTakeFirst();
+    if (!row) throw new ConnectorError('Connector not found', 'not-found');
+    const siblings = await this.#rows(tenantId)
+      .where('key', '=', row.key)
+      .where('id', '!=', id)
+      .execute();
+    if (label && siblings.some((other) => other.label.toLowerCase() === label.toLowerCase())) {
+      throw new ConnectorError(`Another ${row.name} account is called ${label}`, 'conflict');
+    }
+    await this.deps.db.kysely
+      .updateTable('connectors')
+      .set({ label, updated_at: this.deps.clock.now() })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .execute();
+    return connectorFromRow({ ...row, label });
   }
 
   /** Check sign-ins in progress. A finished one declares its tools (CON-4). */
@@ -147,7 +214,10 @@ export class Connectors {
     return this.list(tenantId);
   }
 
-  /** Add an MCP server and read its tools. Header and environment values go in the vault. */
+  /**
+   * Add an MCP server and read its tools. Header and environment values go in the vault. It is
+   * switched on in every project, as no project has it yet.
+   */
   async addMcpServer(tenantId: string, input: AddMcpServer): Promise<Connector> {
     const values = (input.transport === 'http' ? input.headers : input.env) ?? {};
     const target: McpTarget =
@@ -168,6 +238,7 @@ export class Connectors {
         kind: 'mcp',
         key: `mcp:${id}`,
         name: input.name,
+        label: '',
         status: 'active',
         config: JSON.stringify(
           target.transport === 'http'
@@ -180,6 +251,7 @@ export class Connectors {
         updated_at: now,
       };
       await tx.db.insertInto('connectors').values(row).execute();
+      await this.deps.projects.enableConnector(tx, tenantId, row, undefined);
       return connectorFromRow(row);
     });
   }
@@ -208,33 +280,53 @@ export class Connectors {
         .where('tenant_id', '=', tenantId)
         .where('id', '=', id)
         .execute();
+      await tx.db.deleteFrom('project_connectors').where('connector_id', '=', id).execute();
       if (row.secret_id) await this.deps.vault.delete(tx, tenantId, row.secret_id);
     });
   }
 
-  /** The tools of these connectors, as declared when they were added. */
-  async toolsFor(tenantId: string, keys: readonly string[]): Promise<EngineTool[]> {
+  /**
+   * The tools of these apps, as declared when they were added, through the accounts switched on
+   * in the project. Several accounts of one app share one set of tools that names the account.
+   */
+  async toolsFor(
+    tenantId: string,
+    projectId: string,
+    keys: readonly string[],
+  ): Promise<EngineTool[]> {
     if (keys.length === 0) return [];
     const rows = await this.#rows(tenantId)
       .where('key', 'in', keys)
       .where('status', '=', 'active')
+      .where('id', 'in', (eb) =>
+        eb
+          .selectFrom('project_connectors')
+          .select('connector_id')
+          .where('project_id', '=', projectId),
+      )
       .orderBy('created_at')
       .execute();
-    return rows.flatMap((row) => this.#toolsOf(tenantId, row));
+    const byApp = new Map<string, ConnectorRow[]>();
+    for (const row of rows) byApp.set(row.key, [...(byApp.get(row.key) ?? []), row]);
+    return [...byApp.values()].flatMap((accounts) => this.#toolsOf(tenantId, accounts));
   }
 
   close(): Promise<void> {
     return this.#mcp.closeAll();
   }
 
-  #toolsOf(tenantId: string, row: ConnectorRow): EngineTool[] {
+  #toolsOf(tenantId: string, accounts: readonly ConnectorRow[]): EngineTool[] {
+    const [row] = accounts;
+    if (!row) return [];
     const permissions = parseJson(StoredPermissions, row.permissions, 'connectors.permissions');
     if (row.kind === 'composio') {
-      const { accountId } = parseJson(ComposioConfig, row.config, 'connectors.config');
+      const names = accountNames(accounts.map((account) => account.label));
       return connectorTools(
-        { group: `connector:${row.key}`, name: row.name },
+        { group: `connector:${row.key}`, name: row.name, accounts: names },
         permissions,
-        async (tool, input, signal) => {
+        async (tool, input, signal, account) => {
+          const chosen = accounts[account === undefined ? 0 : names.indexOf(account)] ?? row;
+          const { accountId } = parseJson(ComposioConfig, chosen.config, 'connectors.config');
           const { client, userId } = await this.#composio(tenantId);
           const call = { userId, accountId, version: tool.version, input };
           return client.execute(tool.remote, call, signal);
@@ -292,4 +384,16 @@ export class Connectors {
   #client(apiKey: string): ComposioClient {
     return new ComposioClient({ baseUrl: this.deps.composioUrl, apiKey, fetch: this.deps.fetch });
   }
+}
+
+/**
+ * A new account's label: none for an app's first, then the first "Account N" not in use, so
+ * agents can always tell accounts apart.
+ */
+export function freeLabel(taken: readonly string[]): string {
+  if (taken.length === 0) return '';
+  const used = new Set(taken.map((label) => label.toLowerCase()));
+  let n = 2;
+  while (used.has(`account ${n}`)) n += 1;
+  return `Account ${n}`;
 }

@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type PermissionScope, WorkspacePath } from '@tippi/protocol';
+import { type PermissionScope, ProjectPath } from '@tippi/protocol';
 import { z } from 'zod';
+import type { ProjectFiles } from '../projects/files.js';
+import { sessionPath } from '../projects/paths.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
-import type { WorkspaceFiles } from '../workspaces/files.js';
-import { sessionPath } from '../workspaces/paths.js';
 import { defineTool, type EngineTool } from './tool.js';
 
 /** The tool group that may run commands: also what gives a CLI agent its own tools. */
@@ -153,20 +153,20 @@ export const commandAnswers = {
   refusedBy: ({ command }: { command: string }) => commandWords(command),
 };
 
-/** A shell in the workspace's sandbox, and a way to stop what it left running (group `shell`). */
+/** A shell in the project's sandbox, and a way to stop what it left running (group `shell`). */
 export function shellTools(deps: {
   sandbox: Sandbox;
   snapshots: Snapshots;
-  files: WorkspaceFiles;
+  files: ProjectFiles;
 }): EngineTool[] {
   const run = defineTool({
     name: 'run_command',
     group: SHELL_GROUP,
     description:
-      'Run a bash command on the user’s Mac, sandboxed to this workspace’s folder: it can change files only there, and holds no credentials. The network is open. You start in this conversation’s folder; `cwd` is relative to the workspace. Install project packages locally (npm install, uv venv), not globally. Background processes keep running until the app quits, the workspace is restored from a snapshot, or you call stop_background_processes; a later command can’t see or stop them itself. Tools that sandbox themselves need that turned off, since a sandbox can’t start inside this one (swift build --disable-sandbox).',
+      'Run a bash command on the user’s Mac, sandboxed to this project’s folder: it can change files only there, and holds no credentials. The network is open. You start in this conversation’s folder; `cwd` is relative to the project. Install project packages locally (npm install, uv venv), not globally. Background processes keep running until the app quits, the project is restored from a snapshot, or you call stop_background_processes; a later command can’t see or stop them itself. Tools that sandbox themselves need that turned off, since a sandbox can’t start inside this one (swift build --disable-sandbox).',
     input: z.object({
       command: z.string().min(1).max(20_000),
-      cwd: WorkspacePath.optional(),
+      cwd: ProjectPath.optional(),
     }),
     label: ({ command }) => `Running ${command.split('\n')[0]?.slice(0, 80) ?? 'a command'}`,
     askFirst: {
@@ -174,17 +174,17 @@ export function shellTools(deps: {
       refusedBy: (input) => commandAnswers.refusedBy(input),
     },
     run: async ({ command, cwd }, context) => {
-      const { workspaceId } = context;
-      if (!workspaceId) throw new Error('This task has no workspace');
+      const { projectId } = context;
+      if (!projectId) throw new Error('This task has no project');
       // Commands start in the session's own folder (WS-2).
       const folder = cwd ?? (context.sessionId ? sessionPath(context.sessionId) : '');
-      const directory = await deps.files.folder(workspaceId, folder);
+      const directory = await deps.files.folder(projectId, folder);
       const snapshot = await snapshotBefore(
         deps.snapshots,
-        workspaceId,
+        projectId,
         `run_command: ${command.split('\n')[0] ?? ''}`,
       );
-      const result = await deps.sandbox.run(workspaceId, {
+      const result = await deps.sandbox.run(projectId, {
         argv: ['/bin/bash', '-c', command],
         cwd: directory,
         signal: context.signal,
@@ -197,12 +197,12 @@ export function shellTools(deps: {
     name: 'stop_background_processes',
     group: SHELL_GROUP,
     description:
-      'Stop everything this workspace’s commands left running in the background (dev servers, watchers), for example before starting one again. Returns once they have stopped.',
+      'Stop everything this project’s commands left running in the background (dev servers, watchers), for example before starting one again. Returns once they have stopped.',
     input: z.object({}),
     label: () => 'Stopping background processes',
     run: async (_input, context) => {
-      if (!context.workspaceId) throw new Error('This task has no workspace');
-      await deps.sandbox.stop(context.workspaceId);
+      if (!context.projectId) throw new Error('This task has no project');
+      await deps.sandbox.stop(context.projectId);
       return { stopped: true };
     },
   });

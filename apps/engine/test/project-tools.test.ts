@@ -1,13 +1,15 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/database.js';
+import { ProjectFiles } from '../src/projects/files.js';
 import { nextMidnight } from '../src/snapshots/cleanup.js';
 import { snapshotTools } from '../src/snapshots/tools.js';
 import { fileTools } from '../src/tools/files.js';
 import { shellTools } from '../src/tools/shell.js';
 import type { EngineTool, ToolContext } from '../src/tools/tool.js';
-import { WorkspaceFiles } from '../src/workspaces/files.js';
 import { freshDatabase } from './databases.js';
 import { testSandbox } from './sandbox-harness.js';
 
@@ -19,7 +21,7 @@ describe('undo through the agent’s tools (WS-11)', () => {
     tenantId: 'T1',
     agentId: 'A1',
     taskId: 'K1',
-    workspaceId: 'W1',
+    projectId: 'W1',
     sessionId: 'S1',
     signal: new AbortController().signal,
   };
@@ -33,13 +35,13 @@ describe('undo through the agent’s tools (WS-11)', () => {
     db = await freshDatabase('sqlite');
     let now = 1_000;
     const clock = { now: () => (now += 1_000) };
-    const { sandbox, snapshots, workspaces } = testSandbox(clock);
-    const files = new WorkspaceFiles(db, clock, workspaces);
+    const { sandbox, snapshots, projects } = testSandbox(clock, { db });
+    const files = new ProjectFiles(db, clock, projects);
     root = files.root('W1');
     tools = new Map(
       [
         ...shellTools({ sandbox, snapshots, files }),
-        ...fileTools(files, snapshots),
+        ...fileTools(db, files, snapshots),
         ...snapshotTools(snapshots, sandbox),
       ].map((tool) => [tool.name, tool]),
     );
@@ -86,7 +88,34 @@ describe('undo through the agent’s tools (WS-11)', () => {
     expect(() => process.kill(background, 0)).toThrow();
   });
 
-  it('refuses a working folder outside the workspace', async () => {
+  it('reads and writes a folder the project added, by its full path, and undoes the write', async () => {
+    const site = await realpath(mkdtempSync(join(tmpdir(), 'tippi-site-')));
+    writeFileSync(join(site, 'index.html'), 'old');
+    await db.kysely
+      .insertInto('project_folders')
+      .values({ id: 'F1', tenant_id: 'T1', project_id: 'W1', path: site, created_at: 1 })
+      .execute();
+    const page = join(site, 'index.html');
+    expect(await call('read_file', { path: page })).toMatchObject({ content: 'old' });
+    await call('write_file', { path: page, content: 'new' });
+    expect(readFileSync(page, 'utf8')).toBe('new');
+    expect(await call('list_files', { path: site })).toEqual([
+      expect.objectContaining({ path: page, kind: 'file' }),
+    ]);
+    await expect(call('read_file', { path: '/etc/hosts' })).rejects.toThrow(site);
+    await expect(call('read_file', { path: join(site, '../escape') })).rejects.toThrow();
+
+    const listed = (await call('list_snapshots', {})) as {
+      snapshots: { id: string; before: string }[];
+    };
+    const beforeWrite = listed.snapshots.find(
+      (snapshot) => snapshot.before === `write_file: ${page}`,
+    );
+    await call('restore_snapshot', { id: beforeWrite?.id });
+    expect(readFileSync(page, 'utf8')).toBe('old');
+  });
+
+  it('refuses a working folder outside the project', async () => {
     await expect(call('run_command', { command: 'pwd', cwd: '../W2' })).rejects.toThrow();
   });
 });

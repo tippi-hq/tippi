@@ -46,6 +46,7 @@ describe('TippiClient', () => {
       key: 'gmail',
       kind: 'composio',
       name: 'Gmail',
+      label: '',
       status: 'pending',
       detail: 'Composio · gmail',
       permissions: { tools: [], scopes: [] },

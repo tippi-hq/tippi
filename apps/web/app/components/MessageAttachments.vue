@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import type { Attachment } from '@tippi/protocol';
 
-const props = defineProps<{ workspaceId: string; attachments: Attachment[] }>();
+const props = defineProps<{ projectId: string; attachments: Attachment[] }>();
 const tippi = useTippi();
 const openFile = useOpenFile();
 
-const url = (file: Attachment) => tippi.workspaces.contentUrl(props.workspaceId, file.path);
+const url = (file: Attachment) => tippi.projects.contentUrl(props.projectId, file.path);
 const isImage = (file: Attachment) => file.mediaType.startsWith('image/');
 
 /** In a browser the link opens the file; the Mac app opens it on disk instead. */
 function open(event: MouseEvent, file: Attachment) {
   if (!openFile.inMacApp) return;
   event.preventDefault();
-  openFile.open(props.workspaceId, file.path);
+  openFile.open(props.projectId, file.path);
 }
 </script>
 

@@ -33,7 +33,7 @@ export interface NewTask {
   scope: Scope;
   budget: Budget;
   agentId?: string | null;
-  workspaceId?: string | null;
+  projectId?: string | null;
   sessionId?: string | null;
   expiresAt?: number | null;
   /** Creates a child (same agent) or, with `delegated`, a task for another agent. */
@@ -50,7 +50,7 @@ export function taskFromRow(row: TaskRow): Task & { tenantId: string; bounces: B
     kind: row.kind,
     input: parseJson(TaskInput, row.input, 'tasks.input'),
     agentId: row.agent_id,
-    workspaceId: row.workspace_id,
+    projectId: row.project_id,
     sessionId: row.session_id,
     parentId: row.parent_id,
     rootId: row.root_id,
@@ -101,7 +101,7 @@ export class TaskStore {
       id,
       tenant_id: task.tenantId,
       agent_id: task.agentId ?? parent?.agentId ?? null,
-      workspace_id: task.workspaceId ?? parent?.workspaceId ?? null,
+      project_id: task.projectId ?? parent?.projectId ?? null,
       session_id: task.sessionId ?? parent?.sessionId ?? null,
       parent_id: parent?.id ?? null,
       root_id: parent?.rootId ?? id,

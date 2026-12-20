@@ -46,7 +46,7 @@ export type LastRun = z.infer<typeof LastRun>;
  */
 export const ScheduledJob = z.object({
   id: Id,
-  workspaceId: Id,
+  projectId: Id,
   agentId: Id,
   sessionId: Id,
   /** The agent that set it up, or null when the user asked for it. */
@@ -71,6 +71,7 @@ export type ScheduledJob = z.infer<typeof ScheduledJob>;
 export const ScheduledJobsQuery = z.object({
   agentId: Id.optional(),
   sessionId: Id.optional(),
+  projectId: Id.optional(),
   /** Finished jobs are left out unless asked for; deleted ones always are. */
   finished: z
     .enum(['true', 'false'])

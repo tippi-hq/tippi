@@ -18,7 +18,7 @@ import type { CodexInstall, DownloadProgress } from './codex-install.js';
 import { GRANT_SERVER_NAME } from './tool-grants.js';
 
 /**
- * Wraps a CLI's command in its workspace's sandbox, with that CLI's own files readable. `cwd`
+ * Wraps a CLI's command in its project's sandbox, with that CLI's own files readable. `cwd`
  * is where it runs: a CLI's state about that project is writable.
  */
 export type CliSandbox = (
@@ -32,11 +32,11 @@ export type CliSandbox = (
 export interface AcpRunOptions {
   kind: CliAgentKind;
   modelId: string;
-  /** Host folder the agent works in, inside its workspace. */
+  /** Host folder the agent works in, inside its project. */
   cwd: string;
-  /** The workspace folder: steps show paths relative to `cwd`, or else to it. */
+  /** The project folder: steps show paths relative to `cwd`, or else to it. */
   root: string;
-  /** Every CLI runs in its workspace's sandbox (WS-7). */
+  /** Every CLI runs in its project's sandbox (WS-7). */
   sandbox: CliSandbox;
   /**
    * Whether the CLI may use its own tools (shell, file edits), for agents allowed to run
@@ -82,7 +82,7 @@ const CANCEL_GRACE_MS = 2000;
 
 /**
  * Run one prompt through a CLI agent over ACP and stream its reply. The agent runs in its
- * workspace's sandbox with its own tools, plus the engine's tools lent to it over MCP.
+ * project's sandbox with its own tools, plus the engine's tools lent to it over MCP.
  */
 export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult> {
   const { client, ndJsonStream, PROTOCOL_VERSION } = await import('@agentclientprotocol/sdk');

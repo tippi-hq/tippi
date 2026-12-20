@@ -71,7 +71,7 @@ export async function which(binary: string): Promise<string | undefined> {
 
 /**
  * How to start each CLI as an ACP agent speaking over stdio, lending it `mcpServers`. The engine
- * runs it in the workspace's sandbox, which bounds everything it does (WS-7). With `ownTools`
+ * runs it in the project's sandbox, which bounds everything it does (WS-7). With `ownTools`
  * its own tools are on, without its own sandbox or permission prompts; without, its own tools
  * ask, and are refused. `codexPath` finds or downloads the Codex CLI, which the app doesn't ship.
  */

@@ -25,7 +25,7 @@ v1 is chat with agents:
 - **Connectors** through Composio and MCP servers.
 - **Approvals in the chat:** an action the agent asks about waits for the user's Deny or Always in this chat, in the chat that asked for it. How often agents ask is set by the permission mode, Auto or Manual (SAFE-5).
 - **Mac notifications** when an agent needs approval, hits an error or finishes, so the user can leave tippi in the menu bar (APP-1).
-- Agents working together, workspaces and sandboxes, coding agents and memory, as specified below.
+- Agents working together, projects and sandboxes, coding agents and memory, as specified below.
 
 Deferred after v1, and removed from the code: playbooks and schedules (J5, PB-1..6), proactive watching (J6, PRO-1..7), the approval inbox, trust levels and the shadow week, per-agent budgets and monthly limits, the "pause all agents" switch and the task views. Requirements below that cover them are marked *(Deferred after v1.)* The engine still runs every message as a task (TASK-1..6, 10, 11).
 
@@ -79,7 +79,7 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | Engine ready after launch | < 1 s local, < 2 s cloud |
 | First command in the sandbox | < 1 s |
 | Crash recovery | Resumes from the last committed step, with zero duplicate external actions |
-| Local → cloud move, typical workspace (< 1 GB) | < 10 min in total, < 2 min of agent pause |
+| Local → cloud move, typical project (< 1 GB) | < 10 min in total, < 2 min of agent pause |
 | Mac idle footprint (shell + engine, no sandbox) | < 300 MB RAM (target to validate) |
 
 ---
@@ -90,13 +90,13 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | --- | --- |
 | **Agent** | A hired worker, defined by a job description, access, authority, a manager (the user) and a budget |
 | **Role** | A ready-made agent template (like a theme). 30+ at launch |
-| **Workspace** | A project space holding agents, sessions and files, in its own folder |
-| **Session** | One conversation or stream of work inside a workspace, with its own folder |
+| **Project** | One area of work: its own chats, files, memory and instructions, with the agents and connector accounts switched on in it, in its own folder |
+| **Session** | One conversation or stream of work inside a project, with its own folder |
 | **Task** | Any unit of work. Runs Frame → Work → Check → Release |
 | **Playbook** | Plain-English recurring work (steps, triggers, checkpoints) that an agent follows |
 | **Standing goal** | Something an agent watches for continuously ("no invoice overdue more than 7 days") |
 | **Connector** | Access to an outside system (Gmail, GitHub…) |
-| **Sandbox** | The OS sandbox every command and coding agent runs in: it can change files only in its workspace folder |
+| **Sandbox** | The OS sandbox every command and coding agent runs in: it can change files only in its project's folders |
 | **Approval** | A human decision a task waits on before releasing an external effect |
 | **Proactivity ladder** | Per action type: Notice → Suggest → Draft → Do then tell → Do quietly |
 | **Artifact** | A versioned output an agent produced |
@@ -137,12 +137,12 @@ Each journey lists its acceptance criteria.
 
 ### J4. Heavy work in the sandbox
 1. Mid-chat, the agent needs a shell or a coding agent.
-2. It runs at once, sandboxed to the workspace folder, without the user doing anything, and a workspace pane opens beside the chat: terminal and files.
+2. It runs at once, sandboxed to the project's folders, without the user doing anything, and a project pane opens beside the chat: terminal and files.
 3. For coding, the agent hands the work to Claude Code, Codex or Antigravity, using the user's own login, and their progress streams into the chat.
 4. If the user doesn't like a change, they ask the agent to undo it.
 
 - The conversation never restarts during the transition.
-- Packages installed in the workspace folder stay there.
+- Packages installed in the project folder stay there.
 
 ### J5. Recurring work *(deferred after v1)*
 1. The user says "Every Monday at 9, summarise last week's GitHub activity and email it to me."
@@ -189,7 +189,7 @@ Each journey lists its acceptance criteria.
 
 ### J10. Move to the cloud and back
 1. The user chooses "Move to cloud" and creates an account, the first time an account is needed.
-2. A preflight check shows what moves, its size, and what won't work in the cloud (local models, desktop computer use, folders outside the workspace, CLI logins).
+2. A preflight check shows what moves, its size, and what won't work in the cloud (local models, desktop computer use, folders outside the project, CLI logins).
 3. Upload runs in the background while the user keeps working.
 4. Agents pause at a checkpoint, the remaining changes upload, and ownership switches to the cloud.
 5. Agents resume in the cloud and re-check stale data. The local copy stays read-only as a rollback.
@@ -234,18 +234,18 @@ Each journey lists its acceptance criteria.
 - **CHAT-2** Streaming replies, visible tool activity, stop and retry.
 - **CHAT-3** File attachments. Artifacts preview inline.
 
-### Workspaces, sandboxes and files
-- **WS-1** A workspace holds agents, sessions and files. Several agents can share a workspace.
-- **WS-2** Each workspace has its own folder, `~/tippi/<workspace id>`. Each session has its own folder in it. `shared/` holds project files, and `artifacts/` holds versioned outputs.
-- **WS-3** Every command and coding agent runs sandboxed to its workspace folder: it can change files only there and can't read the rest of the Mac. Nothing to start or pause. Without a working sandbox, nothing runs.
-- **WS-4** The workspace pane shows a terminal and a file browser.
-- **WS-5** Packages are installed into the workspace folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
+### Projects, sandboxes and files
+- **WS-1** A project holds chats, files, memory and instructions. Agents and connector accounts are added once for the app and switched on per project. *(Changed 2026-12-20, TP-280: workspaces became projects.)*
+- **WS-2** Each project has its own folder, `~/tippi/<project id>`. Each session has its own folder in it. `shared/` holds project files, and `artifacts/` holds versioned outputs. A project can also add existing folders, which its agents reach by their full path.
+- **WS-3** Every command and coding agent runs sandboxed to its project's folders: it can change files only there and can't read the rest of the Mac. Nothing to start or pause. Without a working sandbox, nothing runs.
+- **WS-4** The project pane shows a terminal and a file browser.
+- **WS-5** Packages are installed into the project folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
 - **WS-6** *(Removed 2026-12-19, TP-272: no registered services. A background process runs until the app quits.)*
 - **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.
 - **WS-8** Upload and download files. Each artifact has a version history.
 - **WS-9** tippi's own secrets (connector and model credentials) never enter the sandbox. The user's own command-line logins (Keychain, `gh`, `gcloud`, `az`, `aws` and the like) work in it, read-only. A coding agent's sign-in folder is reachable only in that agent's runs. *(Changed 2026-12-19, TP-272.)*
 - **WS-10 (Mac)** Desktop computer use: an agent can drive the user's own browser and apps, after an explicit permission prompt, with a visible "agent is in control" indicator and a stop control.
-- **WS-11** Undo: the workspace is snapshotted before each command, file write and coding agent run. The user asks the agent to put files back. Snapshots are kept for 14 days, up to 1 GB per workspace.
+- **WS-11** Undo: the project, and each folder it added, is snapshotted before each command, file write and coding agent run. The user asks the agent to put files back. Snapshots are kept for 14 days, up to 1 GB per folder.
 
 ### Memory
 - **MEM-1** Agents remember facts about the user, the business and its people across sessions.
@@ -295,7 +295,7 @@ Each journey lists its acceptance criteria.
 - **MA-5** Conflicts go to the user, with both positions side by side.
 
 ### Approvals and safety
-- **SAFE-1** Approvals happen in the chat that asked for them, in one tap: Deny, or Always in this chat. There is no one-time approval. The answer holds for the rest of the chat, for what the action covers: one connector action or MCP tool (Gmail send doesn't cover Outlook send or Gmail delete), one command name for a command (`rm`), or the tool for file writes and coding jobs. A command line that can't be read by name (one that runs other commands inside it) is answered only for that exact line, and a Deny of a command name also holds wherever that name appears in a later or waiting command. Answers cover tippi's own tools, not a coding CLI's built-in ones, which the workspace sandbox holds instead. Questions already waiting that the answer covers are answered with it. After a Deny the agent tries another way. The user reviews answers and takes them back by asking the agent in the chat; there is no screen for it in v1. Taking back an Always just means the agent asks again. Taking back a Deny loosens what the user decided, so the chat asks them to confirm it with one more tap (Allow or Keep refusing), which holds for that one question. "Always in this project" comes with projects.
+- **SAFE-1** Approvals happen in the chat that asked for them, in one tap: Deny, or Always in this chat. There is no one-time approval. The answer holds for the rest of the chat, for what the action covers: one connector action or MCP tool (Gmail send doesn't cover Outlook send or Gmail delete), one command name for a command (`rm`), or the tool for file writes and coding jobs. A command line that can't be read by name (one that runs other commands inside it) is answered only for that exact line, and a Deny of a command name also holds wherever that name appears in a later or waiting command. Answers cover tippi's own tools, not a coding CLI's built-in ones, which the project's sandbox holds instead. Questions already waiting that the answer covers are answered with it. After a Deny the agent tries another way. The user reviews answers and takes them back by asking the agent in the chat; there is no screen for it in v1. Taking back an Always just means the agent asks again. Taking back a Deny loosens what the user decided, so the chat asks them to confirm it with one more tap (Allow or Keep refusing), which holds for that one question. "Always in this project" was left out when projects came (TP-280, 2026-12-20).
 - **SAFE-2** What asks before it runs (decided 2026-12-19, TP-263, replacing "external effects always need approval"):
   - In both modes, any call the agent flags `ask_first`: a connector action, an MCP tool, a command, a file write or a coding job it judges could break something, lose work, cost money, reach people, or can't be undone.
   - In Manual, also the first use in a chat of each connector action or MCP tool that changes something.
@@ -379,7 +379,7 @@ Each journey lists its acceptance criteria.
 | --- | --- | --- |
 | **M0: Foundations** | Engine skeleton, data layer (SQLite + Postgres), queue and scheduler, task journal, versioned API | Contract tests pass on both databases. A task survives a forced crash |
 | **M1: Local chat agent** | Mac shell, web UI, model setup (keys, local models, subscriptions), hire flow, chat, task view | J1–J3 pass on a clean Mac |
-| **M2: Sandbox and coding** | Workspaces, Seatbelt sandbox (bubblewrap on Linux), workspace pane, coding agents, undo | J4 passes. The coding agent completes a real repo task |
+| **M2: Sandbox and coding** | Projects, Seatbelt sandbox (bubblewrap on Linux), project pane, coding agents, undo | J4 passes. The coding agent completes a real repo task |
 | **M3: Connectors** | Relay (Composio proxy), connector permissions, MCP servers. Playbooks and schedules are deferred | J8 passes |
 | **M4: Teamwork** | Multi-agent, approvals in the chat. Proactivity, the trust ladder and budgets are deferred | J7 passes |
 | **M5: iPhone** | iOS shell, QR pairing, WebRTC, push via relay | J9 passes |
@@ -390,7 +390,7 @@ Each journey lists its acceptance criteria.
 
 ## 11. Open questions
 
-1. **Unit of a move:** account, agent or workspace. Proposed: workspace.
+1. **Unit of a move:** account, agent or project. Proposed: project.
 2. **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
 3. **Relay limits:** free-tier limits on the Composio proxy, and who pays for heavy local users.
 4. **Phone-to-Mac signaling:** through our relay (proposed) or user-run only.

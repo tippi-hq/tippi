@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { Id, Timestamp } from './ids.js';
 import { PermissionMode, PermissionScope } from './permissions.js';
+import { ChatMovedPart, InstructionsPart, ProjectCreatedPart, ProjectsPart } from './project.js';
 import { JobPart, JobsPart, RunPart } from './schedules.js';
 
 export const Session = z.object({
   id: Id,
-  workspaceId: Id,
+  projectId: Id,
   agentId: Id,
   title: z.string(),
   createdAt: Timestamp,
@@ -72,8 +73,16 @@ export const TextStep = z.object({ type: z.literal('text'), ...StepBase, text: z
 export const ReplyStep = z.discriminatedUnion('type', [ToolStep, ThoughtStep, PlanStep, TextStep]);
 export type ReplyStep = z.infer<typeof ReplyStep>;
 
-/** What a message shows besides its text and steps: scheduled jobs and their runs. */
-export const MessagePart = z.discriminatedUnion('type', [JobPart, JobsPart, RunPart]);
+/** What a message shows besides its text and steps: cards for jobs, runs and projects. */
+export const MessagePart = z.discriminatedUnion('type', [
+  JobPart,
+  JobsPart,
+  RunPart,
+  ProjectCreatedPart,
+  ProjectsPart,
+  InstructionsPart,
+  ChatMovedPart,
+]);
 export type MessagePart = z.infer<typeof MessagePart>;
 
 export const Attachment = z.object({
@@ -145,7 +154,12 @@ export type Approval = z.infer<typeof Approval>;
 export const DecideApproval = z.object({ decision: z.enum(['approve', 'decline']) });
 export type DecideApproval = z.infer<typeof DecideApproval>;
 
-export const NewSession = z.object({ agentId: Id, title: z.string().max(200).optional() });
+/** Without `projectId`, the chat starts in the default project. */
+export const NewSession = z.object({
+  agentId: Id,
+  projectId: Id.optional(),
+  title: z.string().max(200).optional(),
+});
 export type NewSession = z.infer<typeof NewSession>;
 
 /** Rename a chat, or archive it or bring it back. */

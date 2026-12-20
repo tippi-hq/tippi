@@ -64,9 +64,35 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
     const chosen = await models.addSource(TENANT, key({ defaultModelId: 'small' }));
     expect(await models.defaultChain(TENANT)).toEqual([{ sourceId: chosen.id, modelId: 'small' }]);
 
+    const kept = await models.listSources(TENANT);
+    const other = kept.find((source) => source.id !== chosen.id)?.id ?? '';
+    const project = (chain: unknown) =>
+      db.kysely
+        .insertInto('projects')
+        .values({
+          id: 'p1',
+          tenant_id: TENANT,
+          name: 'Site',
+          icon: 'folder',
+          instructions: '',
+          models: JSON.stringify(chain),
+          is_default: 0,
+          archived_at: null,
+          created_at: 1,
+          updated_at: 1,
+        })
+        .execute();
+    await project([
+      { sourceId: chosen.id, modelId: 'small' },
+      { sourceId: other, modelId: 'large' },
+    ]);
+
     await models.removeSource(TENANT, chosen.id);
     const [first] = await models.listSources(TENANT);
     expect(await models.defaultChain(TENANT)).toEqual([{ sourceId: first?.id, modelId: 'large' }]);
+    // A project's chain moves on to its backup too.
+    const row = await db.kysely.selectFrom('projects').select('models').executeTakeFirst();
+    expect(JSON.parse(row?.models ?? '')).toEqual([{ sourceId: other, modelId: 'large' }]);
   });
 
   it('refuses a default model the source does not offer', async () => {

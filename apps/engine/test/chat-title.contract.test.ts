@@ -16,8 +16,10 @@ import type { Db } from '../src/db/database.js';
 import { transaction } from '../src/db/transaction.js';
 import { EngineEvents } from '../src/events.js';
 import { newId } from '../src/ids.js';
+import { ProjectStore } from '../src/projects/project-store.js';
 import { interpretWhen } from '../src/schedules/interpret.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
+import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
 import { defaultModels, mockModels, TEST_MODEL } from './test-models.js';
 
@@ -106,6 +108,7 @@ describe.each(DATABASE_KINDS)('chat titles (%s)', (kind) => {
   let db: Db;
   let chat: ChatStore;
   let agents: AgentStore;
+  let projects: ProjectStore;
   let model: MockLanguageModelV4;
   let events: ServerEvent[];
 
@@ -113,7 +116,15 @@ describe.each(DATABASE_KINDS)('chat titles (%s)', (kind) => {
     db = await freshDatabase(kind);
     const engineEvents = new EngineEvents();
     chat = new ChatStore(db, systemClock, engineEvents);
-    agents = new AgentStore(db, systemClock, chat, () => loadRoles(ROLES_DIR), defaultModels);
+    projects = testProjects(db, { clock: systemClock, events: engineEvents });
+    agents = new AgentStore(
+      db,
+      systemClock,
+      chat,
+      projects,
+      () => loadRoles(ROLES_DIR),
+      defaultModels,
+    );
     model = answering('Launch plan for Friday');
     events = [];
     engineEvents.subscribe(({ event }) => events.push(event));
@@ -152,17 +163,20 @@ describe.each(DATABASE_KINDS)('chat titles (%s)', (kind) => {
 
   /** An agent on `models`, its namer, and a chat named for now after its first message's line. */
   async function setup(models: ModelChoice[], title = titleFrom(FIRST_MESSAGE)) {
-    const { agent } = await agents.hire(TENANT, { roleId: 'content-writer', models });
+    const { agent, session: greeting } = await agents.hire(TENANT, {
+      roleId: 'content-writer',
+      models,
+    });
     const session = await transaction(db, (tx) =>
       chat.createSession(tx, {
         tenantId: TENANT,
-        workspaceId: agent.workspaceId,
+        projectId: greeting.projectId,
         agentId: agent.id,
         title,
       }),
     );
     const namer = new ChatNamer(deps());
-    const name = () => namer.name(TENANT, agent, session.id, FIRST_MESSAGE);
+    const name = () => namer.name(TENANT, agent, session.projectId, session.id, FIRST_MESSAGE);
     return { agent, session, namer, name };
   }
 
@@ -275,8 +289,15 @@ describe.each(DATABASE_KINDS)('chat titles (%s)', (kind) => {
   });
 
   describe("reading a job's time with the same models", () => {
-    const interpret = (agent: Agent) =>
-      interpretWhen(deps(), TENANT, agent, 'every Monday at 10am', 'UTC');
+    const interpret = async (agent: Agent) =>
+      interpretWhen(
+        deps(),
+        TENANT,
+        agent,
+        await projects.defaultProject(TENANT),
+        'every Monday at 10am',
+        'UTC',
+      );
 
     it('says why, when every model failed', async () => {
       const { agent } = await setup([BROKEN]);

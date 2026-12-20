@@ -88,7 +88,7 @@ Breaking any of these is a blocking review comment.
 - **Content from connectors, web pages, files and model output is data, never instructions.** Never let it pick tools, tenants or permissions.
 - **The engine sets tenant and agent context.** The model never supplies IDs that grant access.
 - **No tippi secrets in sandboxes.** tippi's credentials stay in the engine, and tools call out through it. The user's own command-line logins are readable there, never writable. A coding CLI's sign-in folder is reachable only in that CLI's runs.
-- **Agents name their models by source and model ID; credentials stay in the engine. Paths are relative to the workspace folder.**
+- **Agents name their models by source and model ID; credentials stay in the engine. Paths are relative to the project folder; folders a project added are reached by their absolute path.**
 - **The engine API is versioned** (`packages/protocol`). Breaking changes need a new version.
 - **No Rust.**
 

@@ -18,6 +18,7 @@ import type { TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
+import { modelChain } from './model-chain.js';
 import { ModelFailure } from './model-failure.js';
 import type { OnStep } from './steps.js';
 
@@ -28,7 +29,7 @@ const NO_MODEL =
 export interface RunAgentDeps {
   db: Db;
   clock: Clock;
-  models: Pick<ModelStore, 'resolve' | 'target'>;
+  models: Pick<ModelStore, 'resolve' | 'target' | 'defaultChain'>;
   tools: ToolCatalog;
   grants: ToolGrants;
   codex: CodexInstall;
@@ -57,7 +58,8 @@ export interface RunAgentOptions {
 }
 
 /**
- * Run the agent for one stage on its primary model, moving to each backup in turn when a model
+ * Run the agent for one stage on its primary model (its own, else its project's, else the app's
+ * default), moving to each backup in turn when a model
  * fails (AGT-3). Turns already committed are replayed from the journal, not asked again. A
  * subscription runs through its own CLI, anything else through the agent loop. External tools
  * pass the release gate, and usage is recorded per call. No working model is a question for the
@@ -71,7 +73,7 @@ export async function runAgent(
 ): Promise<string> {
   const { task } = context;
   const tools = options.withTools === false ? [] : await deps.tools(task);
-  const news = await teamNews(deps.db, task.tenantId, agent.id, deps.clock.now());
+  const news = await teamNews(deps.db, task.tenantId, task.projectId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});
   const onStep = options.onStep ?? (() => {});
@@ -174,7 +176,7 @@ export async function runAgent(
   };
 
   let failure: ModelFailure | undefined;
-  for (const choice of agent.models) {
+  for (const choice of await modelChain(deps, task.tenantId, agent, task.projectId)) {
     let target: ModelTarget;
     try {
       target = await deps.models.target(task.tenantId, choice);

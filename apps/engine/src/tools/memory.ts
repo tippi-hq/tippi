@@ -10,9 +10,15 @@ function requireAgent(context: ToolContext): string {
   return context.agentId;
 }
 
+function requireProject(context: ToolContext): string {
+  if (!context.projectId) throw new Error('Memory is kept per project, and this task has none');
+  return context.projectId;
+}
+
 /**
  * `remember` and `recall` (MEM-1). Agents save to their own memory; sharing a memory with every
- * agent is the user's call (MEM-2), so one agent can't plant text in another's context.
+ * agent is the user's call (MEM-2), so one agent can't plant text in another's context. What an
+ * agent learns stays in its project, except preferences, which are about the user everywhere.
  */
 export function memoryTools(memory: Pick<MemoryStore, 'remember' | 'search'>): EngineTool[] {
   return [
@@ -28,7 +34,9 @@ export function memoryTools(memory: Pick<MemoryStore, 'remember' | 'search'>): E
           .min(1)
           .max(1000)
           .describe('The fact, e.g. "Prefers calls before 10am"'),
-        kind: MemoryKind.describe('fact, preference, person or business'),
+        kind: MemoryKind.describe(
+          'fact, preference, person or business. Preferences are about the user and kept in every project; the rest stays in this project.',
+        ),
         subject: z
           .string()
           .trim()
@@ -42,6 +50,7 @@ export function memoryTools(memory: Pick<MemoryStore, 'remember' | 'search'>): E
         const saved = await memory.remember({
           tenantId: context.tenantId,
           agentId: requireAgent(context),
+          projectId: requireProject(context),
           kind: input.kind,
           subject: input.subject ?? null,
           content: input.content,
@@ -58,12 +67,13 @@ export function memoryTools(memory: Pick<MemoryStore, 'remember' | 'search'>): E
       input: z.object({ query: z.string().trim().min(1).max(500) }),
       label: () => 'Searching memory',
       async run({ query }, context) {
-        const found = await memory.search(
-          context.tenantId,
-          requireAgent(context),
-          query,
-          RECALL_LIMIT,
-        );
+        const scope = {
+          tenantId: context.tenantId,
+          agentId: requireAgent(context),
+          projectId: requireProject(context),
+          aboutYou: true,
+        };
+        const found = await memory.search(scope, query, RECALL_LIMIT);
         return {
           memories: found.map((item) => ({
             kind: item.kind,

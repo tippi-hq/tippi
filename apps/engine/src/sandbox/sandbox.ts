@@ -1,14 +1,15 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { lstat, mkdir, readdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readlink, realpath } from 'node:fs/promises';
 import { uptime } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { CliSandbox } from '../cli-agents/acp-run.js';
 import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
-import { workspaceDir } from '../workspaces/paths.js';
+import { projectDir } from '../projects/paths.js';
+import { enclosingRepository, globalHookFolders, hookFolders } from './git-config.js';
 import {
   cliProjectFolders,
   GIT_PROTECTED,
@@ -40,10 +41,10 @@ export interface SandboxFolders {
   /** The user's home folder. */
   home: string;
   user: string;
-  /** tippi's data folder: denied inside every sandbox, except each workspace's scratch. */
+  /** tippi's data folder: denied inside every sandbox, except each project's scratch. */
   tippiHome: string;
-  /** Where workspace folders live (`~/tippi`). */
-  workspaces: string;
+  /** Where project folders live (`~/tippi`). */
+  projects: string;
   /** Code sandboxed CLI adapters run from: the engine and its Node runtime. */
   engineFiles: string[];
   /** Other files of the user's that tools read: what their git config includes. */
@@ -54,7 +55,7 @@ export interface SandboxFolders {
 
 export interface RunOptions {
   argv: string[];
-  /** Host folder inside the workspace. */
+  /** Host folder inside the project. */
   cwd: string;
   signal: AbortSignal;
   /** Shown in the terminal pane before the output. */
@@ -83,18 +84,26 @@ const OUTPUT_GRACE_MS = 1000;
 const KILL_GRACE_MS = 2000;
 /** How deep to look for git repositories whose hooks and config stay read-only. */
 const REPOSITORY_DEPTH = 4;
+/** Folders the user added, such as `~/code`, hold their repositories deeper. */
+const ADDED_REPOSITORY_DEPTH = 8;
 /** How deep submodules (and slashes in their names) go inside a git folder. */
 const GIT_FOLDER_DEPTH = 6;
+/** Folders in the project that hold no repositories of the user's, only installs. */
 const NOT_REPOSITORIES = new Set(['node_modules', '.git', '.tippi', '.venv']);
+/**
+ * In a folder the user added, any other name may be a repository of theirs, such as `~/code/build`;
+ * a repository among installed packages is never one they commit in.
+ */
+const NOT_ADDED_REPOSITORIES = new Set(['node_modules', '.git']);
 
 /**
- * Runs every process an agent starts inside its workspace's sandbox (WS-3, WS-7): tippi's shell
+ * Runs every process an agent starts inside its project's sandbox (WS-3, WS-7): tippi's shell
  * tool, and each coding CLI's run. A sandbox is applied when a process starts and every process
- * it starts inherits it, so nothing it does reaches outside the workspace. There is nothing to
+ * it starts inherits it, so nothing it does reaches outside the project. There is nothing to
  * start or pause; without a working sandbox, nothing runs.
  */
 export class Sandbox {
-  /** Each workspace's process groups, by ID: the command or CLI run that leads each one. */
+  /** Each project's process groups, by ID: the command or CLI run that leads each one. */
   readonly #groups = new Map<string, Map<number, Group>>();
   #backend: Promise<BackendCheck> | undefined;
   #path: Promise<string> | undefined;
@@ -110,15 +119,17 @@ export class Sandbox {
       sshAgentSocket: string | undefined;
       lang: string | undefined;
       network: Record<string, string>;
-      tenantOf: (workspaceId: string) => Promise<string | undefined>;
+      tenantOf: (projectId: string) => Promise<string | undefined>;
+      /** Folders the project added that still exist, by real path. */
+      addedFolders: (projectId: string) => Promise<string[]>;
     },
   ) {
     this.#leftovers = readLeftovers(this.#groupsFile());
   }
 
-  /** A workspace's folder on this machine (WS-2). */
-  root(workspaceId: string): string {
-    return workspaceDir(this.deps.folders.workspaces, workspaceId);
+  /** A project's folder on this machine (WS-2). */
+  root(projectId: string): string {
+    return projectDir(this.deps.folders.projects, projectId);
   }
 
   /** Whether commands can run here, and what sandboxes them. */
@@ -130,28 +141,28 @@ export class Sandbox {
   }
 
   /** Run a command under tippi's shell profile. Output streams to the terminal pane. */
-  async run(workspaceId: string, options: RunOptions): Promise<RunResult> {
-    const launch = await this.launch(workspaceId, { kind: 'shell' }, options.argv);
-    const tenantId = await this.deps.tenantOf(workspaceId);
+  async run(projectId: string, options: RunOptions): Promise<RunResult> {
+    const launch = await this.launch(projectId, { kind: 'shell' }, options.argv);
+    const tenantId = await this.deps.tenantOf(projectId);
     const publish = (stream: 'command' | 'stdout' | 'stderr' | 'exit', data: string) => {
       if (!tenantId) return;
       this.deps.events.emit({
         tenantId,
-        event: { type: 'sandbox.output', workspaceId, stream, data },
+        event: { type: 'sandbox.output', projectId, stream, data },
       });
     };
     publish('command', options.display ?? options.argv.join(' '));
-    const result = await this.#spawn(workspaceId, launch, options, publish);
+    const result = await this.#spawn(projectId, launch, options, publish);
     publish('exit', String(result.exitCode));
     return result;
   }
 
   /**
-   * `argv` wrapped in the workspace's sandbox under `profile`, with only the environment it
+   * `argv` wrapped in the project's sandbox under `profile`, with only the environment it
    * needs plus `env`. A CLI's own files (`readable`) are readable in its runs.
    */
   async launch(
-    workspaceId: string,
+    projectId: string,
     profile: SandboxProfile,
     argv: readonly string[],
     env: Record<string, string> = {},
@@ -161,36 +172,25 @@ export class Sandbox {
     const check = await this.#check();
     if (!('backend' in check)) throw new SandboxError(check.problem);
     const { folders } = this.deps;
-    const root = this.root(workspaceId);
-    const scratch = join(folders.tippiHome, 'scratch', workspaceId);
+    const root = this.root(projectId);
+    const scratch = join(folders.tippiHome, 'scratch', projectId);
     const temp = join(scratch, 'tmp');
     const cache = join(scratch, 'cache');
     const gitTemplate = join(cache, 'git-template');
     await Promise.all(
       [root, temp, cache, gitTemplate].map((dir) => mkdir(dir, { recursive: true })),
     );
-    const found = await repositories(root);
-    const gitFolders = (
-      await Promise.all(found.map((repo) => gitFoldersOf(join(repo, '.git'))))
-    ).flat();
-    const gitFiles = gitFolders.flatMap((folder) =>
-      GIT_PROTECTED.map((name) => join(folder, name)),
-    );
+    const added = await this.deps.addedFolders(projectId);
     const tippiFolder = join(root, '.tippi');
-    await refuseLinks(root, [tippiFolder, ...gitFiles]);
-    // bubblewrap can only protect paths that exist, and a command must not make them.
-    await Promise.all(
-      [tippiFolder, ...gitFolders.map((folder) => join(folder, 'hooks'))].map((dir) =>
-        mkdir(dir, { recursive: true }),
-      ),
-    );
+    const gitFiles = await protectGit(root, tippiFolder, added, folders.home);
     const cliFolders = cwd ? [...new Set([cwd, await realpath(cwd)])] : [];
     const input = {
       profile,
       home: folders.home,
       tippiHome: folders.tippiHome,
-      workspacesRoot: folders.workspaces,
-      workspaceRoot: root,
+      projectsRoot: folders.projects,
+      projectRoot: root,
+      addedFolders: added,
       temp,
       cache,
       engineFiles: [...folders.engineFiles, ...(await folders.userFiles()), ...readable],
@@ -217,7 +217,7 @@ export class Sandbox {
           sshAgentSocket: this.deps.sshAgentSocket,
           lang: this.deps.lang,
           gitTemplate,
-          workspacesRoot: [...new Set([folders.workspaces, await realpath(folders.workspaces)])],
+          projectsRoot: [...new Set([folders.projects, await realpath(folders.projects)])],
           network: this.deps.network,
         }),
         ...env,
@@ -225,11 +225,11 @@ export class Sandbox {
     };
   }
 
-  /** Starts a coding CLI's runs in this workspace's sandbox, with its own sign-in reachable. */
-  forCli(workspaceId: string): CliSandbox {
+  /** Starts a coding CLI's runs in this project's sandbox, with its own sign-in reachable. */
+  forCli(projectId: string): CliSandbox {
     return async (cli, argv, env, readable, cwd) => ({
-      ...(await this.launch(workspaceId, { kind: 'cli', cli }, argv, env, readable, cwd)),
-      started: (child) => this.#track(workspaceId, child, 'cli'),
+      ...(await this.launch(projectId, { kind: 'cli', cli }, argv, env, readable, cwd)),
+      started: (child) => this.#track(projectId, child, 'cli'),
     });
   }
 
@@ -244,12 +244,12 @@ export class Sandbox {
   }
 
   /**
-   * Stop what a workspace's commands left running in the background, such as dev servers, and
+   * Stop what a project's commands left running in the background, such as dev servers, and
    * any command still running. A coding agent's run still going is left to finish: it may be the
    * one asking.
    */
-  async stop(workspaceId: string): Promise<void> {
-    const stopping = this.#stop(workspaceId, false);
+  async stop(projectId: string): Promise<void> {
+    const stopping = this.#stop(projectId, false);
     this.#save();
     const gone = () => !stopping.some(({ id, leader }) => ours(id, leader));
     // Until they have stopped, so nothing they write lands after the caller goes on.
@@ -260,12 +260,12 @@ export class Sandbox {
   }
 
   /**
-   * Stop everything every workspace's commands and coding agents started, as the engine quits.
+   * Stop everything every project's commands and coding agents started, as the engine quits.
    * They stay on record: the next start kills any that ignored this.
    */
   stopAll(): void {
-    for (const workspaceId of [...this.#groups.keys()]) {
-      for (const { id, leader } of this.#stop(workspaceId, true)) {
+    for (const projectId of [...this.#groups.keys()]) {
+      for (const { id, leader } of this.#stop(projectId, true)) {
         setTimeout(() => {
           if (ours(id, leader)) killGroup(id, 'SIGKILL');
         }, KILL_GRACE_MS).unref();
@@ -291,9 +291,9 @@ export class Sandbox {
     this.#save();
   }
 
-  /** Signal a workspace's groups to stop and forget them; returns those signalled. */
-  #stop(workspaceId: string, cliRuns: boolean): { id: number; leader: ChildProcess }[] {
-    const groups = this.#groups.get(workspaceId);
+  /** Signal a project's groups to stop and forget them; returns those signalled. */
+  #stop(projectId: string, cliRuns: boolean): { id: number; leader: ChildProcess }[] {
+    const groups = this.#groups.get(projectId);
     if (!groups) return [];
     const stopping: { id: number; leader: ChildProcess }[] = [];
     for (const [id, group] of groups) {
@@ -304,16 +304,16 @@ export class Sandbox {
       }
       groups.delete(id);
     }
-    if (groups.size === 0) this.#groups.delete(workspaceId);
+    if (groups.size === 0) this.#groups.delete(projectId);
     return stopping;
   }
 
-  /** Remember a process group a workspace's command or CLI run started, on disk too. */
-  #track(workspaceId: string, leader: ChildProcess, kind: Group['kind']): void {
+  /** Remember a process group a project's command or CLI run started, on disk too. */
+  #track(projectId: string, leader: ChildProcess, kind: Group['kind']): void {
     if (leader.pid === undefined) return;
     this.#prune();
-    const groups = this.#groups.get(workspaceId) ?? new Map<number, Group>();
-    this.#groups.set(workspaceId, groups.set(leader.pid, { leader, kind, startedAt: Date.now() }));
+    const groups = this.#groups.get(projectId) ?? new Map<number, Group>();
+    this.#groups.set(projectId, groups.set(leader.pid, { leader, kind, startedAt: Date.now() }));
     this.#save();
   }
 
@@ -337,9 +337,9 @@ export class Sandbox {
 
   /** Forget groups that are gone. */
   #prune(): void {
-    for (const [workspaceId, groups] of this.#groups) {
+    for (const [projectId, groups] of this.#groups) {
       for (const [id, group] of groups) if (!ours(id, group.leader)) groups.delete(id);
-      if (groups.size === 0) this.#groups.delete(workspaceId);
+      if (groups.size === 0) this.#groups.delete(projectId);
     }
   }
 
@@ -350,10 +350,10 @@ export class Sandbox {
 
   /**
    * Run until the command exits. Background processes it started keep running, in its own
-   * process group, until the engine stops, the workspace is restored, or the run is cancelled.
+   * process group, until the engine stops, the project is restored, or the run is cancelled.
    */
   #spawn(
-    workspaceId: string,
+    projectId: string,
     launch: Launch,
     options: RunOptions,
     onOutput: (stream: 'stdout' | 'stderr', text: string) => void,
@@ -367,7 +367,7 @@ export class Sandbox {
         detached: true,
       });
       const group = child.pid;
-      this.#track(workspaceId, child, 'command');
+      this.#track(projectId, child, 'command');
       let output = '';
       const collect = (stream: 'stdout' | 'stderr') => (chunk: Buffer) => {
         const text = chunk.toString('utf8');
@@ -491,27 +491,37 @@ async function gitFoldersOf(gitDir: string): Promise<string[]> {
   return found;
 }
 
-/** Git repositories in the workspace, a few levels deep. */
-async function repositories(root: string): Promise<string[]> {
+const UNSCANNABLE = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM']);
+
+/** Git repositories in a folder, down to `depth` levels, not looking inside `skip`. */
+async function repositories(
+  root: string,
+  depth: number,
+  skip: ReadonlySet<string>,
+): Promise<string[]> {
   const found: string[] = [];
-  const visit = async (dir: string, depth: number): Promise<void> => {
+  const visit = async (dir: string, level: number): Promise<void> => {
     let entries: import('node:fs').Dirent[];
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch (error) {
-      log.warn('sandbox.scan_failed', { error: String(error) });
+      // Gone meanwhile, or not readable, so no repository there to keep. Anything else could
+      // leave one unprotected: the command doesn't start.
+      if (!UNSCANNABLE.has(errorCode(error) ?? '')) throw error;
+      log.warn('sandbox.scan_skipped', { error: String(error) });
       return;
     }
     if (entries.some((entry) => entry.name === '.git' && entry.isDirectory())) found.push(dir);
-    if (depth >= REPOSITORY_DEPTH) return;
-    for (const entry of entries) {
-      if (entry.isDirectory() && !NOT_REPOSITORIES.has(entry.name)) {
-        await visit(join(dir, entry.name), depth + 1);
-      }
-    }
+    if (level >= depth) return;
+    // Side by side: this runs before every command, and an added folder such as ~/code is wide.
+    await Promise.all(
+      entries
+        .filter((entry) => entry.isDirectory() && !skip.has(entry.name))
+        .map((entry) => visit(join(dir, entry.name), level + 1)),
+    );
   };
   await visit(root, 0);
-  return found;
+  return found.sort();
 }
 
 interface Group {
@@ -621,9 +631,93 @@ function signalable(id: number): boolean {
 }
 
 /**
- * Refuse to run when a path tippi protects inside the workspace is a symbolic link: an earlier
+ * Refuse to run when a path tippi protects inside the project is a symbolic link: an earlier
  * command could have made it, and the sandbox would then protect, or open up, what it points to.
  */
+/**
+ * What in the project and its added folders makes the user's own git run something, made to
+ * exist so both sandboxes can keep it read-only: each repository's hooks and config, and the
+ * hooks folder its config names. A command could have made a link in the project, so one there
+ * is refused. The user's own repositories may link their hooks elsewhere (a command can't: those
+ * paths aren't writable), so there where the link leads is kept too.
+ */
+async function protectGit(
+  root: string,
+  tippiFolder: string,
+  added: readonly string[],
+  home: string,
+): Promise<string[]> {
+  const gitFolders: string[] = [];
+  const gitFiles: string[] = [];
+  const linkedHooks: string[] = [];
+  const hooks: string[] = [];
+  for (const folder of [root, ...added]) {
+    const isRoot = folder === root;
+    const found = isRoot
+      ? await repositories(folder, REPOSITORY_DEPTH, NOT_REPOSITORIES)
+      : await repositories(folder, ADDED_REPOSITORY_DEPTH, NOT_ADDED_REPOSITORIES);
+    const own = (await Promise.all(found.map((repo) => gitFoldersOf(join(repo, '.git'))))).flat();
+    const files = own.flatMap((gitFolder) => GIT_PROTECTED.map((name) => join(gitFolder, name)));
+    if (isRoot) await refuseLinks(folder, [tippiFolder, ...files]);
+    else {
+      gitFiles.push(...(await linkTargets(files)));
+      linkedHooks.push(...(await linkTargets(own.map((git) => join(git, 'hooks')))));
+    }
+    // A command can write the config of a repository it made, so only what is in the folders
+    // the project writes needs keeping; anything else a command can't reach anyway.
+    // So does the repository an added folder is in, whose hooks folder may be inside it.
+    const around = isRoot ? undefined : await enclosingRepository(folder);
+    const named = (
+      await Promise.all(
+        [...found, ...(around ? [around] : [])].map((repo) => hookFolders(repo, home)),
+      )
+    ).flat();
+    gitFolders.push(...own);
+    gitFiles.push(...files);
+    hooks.push(...named.filter((path) => [root, ...added].some((each) => within(path, each))));
+  }
+  // The hooks folder the user's global config names for every repository, wherever it is.
+  hooks.push(
+    ...(await globalHookFolders(home)).filter((path) =>
+      [root, ...added].some((each) => within(path, each)),
+    ),
+  );
+  // A linked hooks folder is made where its link leads, before the link is followed.
+  await Promise.all(linkedHooks.map((dir) => mkdir(dir, { recursive: true })));
+  const hookPaths = gitFolders.map((folder) => join(folder, 'hooks'));
+  await Promise.all([tippiFolder, ...hookPaths].map((dir) => mkdir(dir, { recursive: true })));
+  // One a config names as a file is kept read-only as it is.
+  await Promise.all(
+    hooks.map((dir) =>
+      mkdir(dir, { recursive: true }).catch((error: unknown) => {
+        if (!['EEXIST', 'ENOTDIR'].includes(errorCode(error) ?? '')) throw error;
+      }),
+    ),
+  );
+  return [...gitFiles, ...hooks];
+}
+
+const within = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);
+
+/** Where those of `paths` that are symbolic links lead. */
+async function linkTargets(paths: readonly string[]): Promise<string[]> {
+  const targets: string[] = [];
+  for (const path of paths) {
+    const info = await lstat(path).catch((error: unknown) => {
+      if (isMissing(error)) return undefined;
+      throw error;
+    });
+    if (!info?.isSymbolicLink()) continue;
+    // One that leads nowhere yet is kept from being made, too.
+    const target = await realpath(path).catch(async (error: unknown) => {
+      if (!isMissing(error)) throw error;
+      return resolve(dirname(path), await readlink(path));
+    });
+    targets.push(target);
+  }
+  return targets;
+}
+
 async function refuseLinks(root: string, paths: readonly string[]): Promise<void> {
   for (const path of paths) {
     const info = await lstat(path).catch((error: unknown) => {

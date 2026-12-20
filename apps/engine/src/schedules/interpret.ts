@@ -48,13 +48,14 @@ export async function interpretWhen(
   deps: AskModelDeps,
   tenantId: string,
   agent: Agent,
+  projectId: string,
   words: string,
   zone: string,
 ): Promise<InterpretedSchedule> {
   const now = deps.clock.now();
   let text: string;
   try {
-    text = await askModel(deps, tenantId, agent, promptFor(words, now, zone));
+    text = await askModel(deps, tenantId, agent, projectId, promptFor(words, now, zone));
   } catch (error) {
     if (!(error instanceof NoModelAnswer)) throw error;
     throw new ScheduleError(

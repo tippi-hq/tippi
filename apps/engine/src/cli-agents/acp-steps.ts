@@ -28,7 +28,7 @@ export class AcpSteps {
   #thought: Thought | undefined;
   #thoughts = 0;
 
-  /** Paths under `folders` show relative to the first that holds them: where it works, then its workspace. */
+  /** Paths under `folders` show relative to the first that holds them: where it works, then its project. */
   constructor(
     private readonly folders: readonly string[],
     private readonly onStep: OnStep,

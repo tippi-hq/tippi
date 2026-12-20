@@ -1,6 +1,6 @@
 /**
  * An ACP agent that runs the user's own Claude Code (MOD-2), started by the engine over stdio
- * inside the workspace's sandbox. Each prompt runs `claude -p`. With its own tools on, it has no
+ * inside the project's sandbox. Each prompt runs `claude -p`. With its own tools on, it has no
  * permission prompts or sandbox of its own: tippi's sandbox bounds what it can reach (WS-7).
  * Otherwise it has only the engine's tools, lent over MCP. It never reads or touches the user's Claude
  * credentials; `claude` uses its own sign-in. Sessions are Claude Code's own, so a chat can

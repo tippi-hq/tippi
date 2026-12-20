@@ -48,8 +48,14 @@ export class ChatNamer {
   constructor(private readonly deps: ChatNamerDeps) {}
 
   /** Name the chat from its first message. Never rejects, so callers need not wait for it. */
-  name(tenantId: string, agent: Agent, sessionId: string, content: string): Promise<void> {
-    const run = this.#name(tenantId, agent, sessionId, content).finally(() =>
+  name(
+    tenantId: string,
+    agent: Agent,
+    projectId: string,
+    sessionId: string,
+    content: string,
+  ): Promise<void> {
+    const run = this.#name(tenantId, agent, projectId, sessionId, content).finally(() =>
       this.#running.delete(run),
     );
     this.#running.add(run);
@@ -62,10 +68,23 @@ export class ChatNamer {
     await Promise.all(this.#running);
   }
 
-  async #name(tenantId: string, agent: Agent, sessionId: string, content: string): Promise<void> {
+  async #name(
+    tenantId: string,
+    agent: Agent,
+    projectId: string,
+    sessionId: string,
+    content: string,
+  ): Promise<void> {
     const signal = this.#stopping.signal;
     try {
-      const answer = await askModel(this.deps, tenantId, agent, promptFor(content), signal);
+      const answer = await askModel(
+        this.deps,
+        tenantId,
+        agent,
+        projectId,
+        promptFor(content),
+        signal,
+      );
       const title = titleFromAnswer(answer);
       if (title) await this.deps.chat.renameSession(tenantId, sessionId, titleFrom(content), title);
     } catch (error) {

@@ -20,6 +20,17 @@ import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
 import { Notifier } from './notifications/notifier.js';
 import { permissionTools } from './permissions/tools.js';
+import {
+  addedFolder,
+  addedFolders,
+  SYSTEM_FOLDERS,
+  snapshotKept,
+} from './projects/added-folders.js';
+import { ProjectFiles } from './projects/files.js';
+import { ProjectLifecycle } from './projects/lifecycle.js';
+import { moveProjectFolders, removeOldSandbox } from './projects/migrate.js';
+import { ProjectStore } from './projects/project-store.js';
+import { projectTools } from './projects/tools.js';
 import { type Job, LANES } from './queue/job.js';
 import { Queue } from './queue/queue.js';
 import { createWake, type Wake } from './queue/wake.js';
@@ -51,8 +62,6 @@ import { shellTools } from './tools/shell.js';
 import { webFetch } from './tools/web-fetch.js';
 import { EngineFolders, publicKey, UPDATE_KEY } from './updates/feed.js';
 import { Updater } from './updates/updater.js';
-import { WorkspaceFiles } from './workspaces/files.js';
-import { moveWorkspaces, removeOldSandbox } from './workspaces/migrate.js';
 
 interface EngineParts {
   config: EngineConfig;
@@ -66,6 +75,8 @@ interface EngineParts {
   clock: Clock;
   models: ModelStore;
   agents: AgentStore;
+  projects: ProjectStore;
+  lifecycle: ProjectLifecycle;
   chat: ChatStore;
   chatService: ChatService;
   memory: MemoryStore;
@@ -73,7 +84,7 @@ interface EngineParts {
   grants: ToolGrants;
   codex: CodexInstall;
   port: { value: number };
-  files: WorkspaceFiles;
+  files: ProjectFiles;
   approvals: Approvals;
   sandbox: Sandbox;
   snapshots: Snapshots;
@@ -112,6 +123,9 @@ export class Engine {
   readonly clock: Clock;
   readonly models: ModelStore;
   readonly agents: AgentStore;
+  /** Projects, their picks and added folders (TP-280). */
+  readonly projects: ProjectStore;
+  readonly lifecycle: ProjectLifecycle;
   readonly chat: ChatStore;
   readonly chatService: ChatService;
   readonly memory: MemoryStore;
@@ -122,11 +136,11 @@ export class Engine {
   readonly grants: ToolGrants;
   /** The Codex CLI, downloaded on first use (MOD-2). */
   readonly codex: CodexInstall;
-  /** Workspace folders on this machine (WS-2). */
-  readonly files: WorkspaceFiles;
-  /** Runs commands and coding agents sandboxed to their workspace (WS-3). */
+  /** Project folders on this machine (WS-2). */
+  readonly files: ProjectFiles;
+  /** Runs commands and coding agents sandboxed to their project (WS-3). */
   readonly sandbox: Sandbox;
-  /** Undo for workspace files (WS-11). */
+  /** Undo for project files (WS-11). */
   readonly snapshots: Snapshots;
   /** Composio toolkits and MCP servers (J8). */
   readonly connectors: Connectors;
@@ -159,6 +173,8 @@ export class Engine {
     this.clock = parts.clock;
     this.models = parts.models;
     this.agents = parts.agents;
+    this.projects = parts.projects;
+    this.lifecycle = parts.lifecycle;
     this.chat = parts.chat;
     this.chatService = parts.chatService;
     this.memory = parts.memory;
@@ -219,7 +235,18 @@ export class Engine {
       return roleList;
     };
     const chat = new ChatStore(db, clock, events);
-    const agents = new AgentStore(db, clock, chat, roles, (tenantId) =>
+    const projects = new ProjectStore({
+      db,
+      clock,
+      events,
+      folders: {
+        home: config.userHome,
+        tippiHome: config.home,
+        projectsRoot: config.projects,
+        runsFrom: async () => [...SYSTEM_FOLDERS, ...(await sandbox.path()).split(':')],
+      },
+    });
+    const agents = new AgentStore(db, clock, chat, projects, roles, (tenantId) =>
       models.defaultChain(tenantId),
     );
     const memory = new MemoryStore(
@@ -227,11 +254,11 @@ export class Engine {
       clock,
       options.embedder ?? localEmbedder(join(config.home, 'models'), clock),
     );
-    await moveWorkspaces(config.home, config.workspaces);
+    await moveProjectFolders(config.home, config.projects);
     removeOldSandbox(config.home).catch((error: unknown) =>
       log.warn('sandbox.old_files_left', { error: String(error) }),
     );
-    const files = new WorkspaceFiles(db, clock, config.workspaces);
+    const files = new ProjectFiles(db, clock, config.projects);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const codex = options.codex ?? new CodexInstall(join(config.home, 'tools', 'codex'));
     const sandbox = createSandbox(config, db, events);
@@ -240,24 +267,46 @@ export class Engine {
       .catch((error: unknown) => log.warn('sandbox.leftovers_failed', { error: String(error) }));
     const snapshots = new Snapshots({
       store: join(config.home, 'snapshots'),
-      root: (workspaceId) => files.root(workspaceId),
+      root: async (key) => {
+        const project = await db.kysely
+          .selectFrom('projects')
+          .select('id')
+          .where('id', '=', key)
+          .executeTakeFirst();
+        return project ? files.root(project.id) : addedFolder(db, key);
+      },
+      known: (key) => snapshotKept(db, key),
+      folders: (projectId) => addedFolders(db, projectId),
       clock,
       git: gitFinder(() => sandbox.path()),
     });
-    const connectors = new Connectors({ db, vault, clock, composioUrl: config.composioUrl });
+    const connectors = new Connectors({
+      db,
+      vault,
+      clock,
+      projects,
+      composioUrl: config.composioUrl,
+    });
     const zone = { value: systemTimeZone() };
     const jobs = new JobStore({ db, clock, queue, events, zone: () => zone.value });
-    const runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs });
-    const scheduler = new Scheduler({ db, clock, agents, jobs, runs });
+    const runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs, projects });
+    const scheduler = new Scheduler({ db, clock, agents, projects, jobs, runs });
     const builtInTools = [
       webFetch,
       ...shellTools({ sandbox, snapshots, files }),
-      ...fileTools(files, snapshots),
+      ...fileTools(db, files, snapshots),
       ...snapshotTools(snapshots, sandbox),
       ...memoryTools(memory),
-      ...teamTools({ db, clock, agents, roles }),
+      ...teamTools({ db, clock, agents, projects, roles }),
+      ...projectTools({
+        db,
+        projects,
+        chat,
+        agentNames: async (tenantId) =>
+          new Map((await agents.list(tenantId)).map((agent) => [agent.id, agent.name])),
+      }),
       ...permissionTools(db),
-      ...scheduleTools({ db, clock, jobs, scheduler, chat, agents, tasks }),
+      ...scheduleTools({ db, clock, jobs, scheduler, chat, agents, projects, tasks }),
       codingTool({
         codex,
         sandbox,
@@ -265,8 +314,8 @@ export class Engine {
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
       }),
     ];
-    const tools = toolCatalog(builtInTools, (tenantId, keys) =>
-      connectors.toolsFor(tenantId, keys),
+    const tools = toolCatalog(builtInTools, (tenantId, projectId, keys) =>
+      connectors.toolsFor(tenantId, projectId, keys),
     );
     const chatDeps = {
       db,
@@ -285,6 +334,7 @@ export class Engine {
       jobs,
       sandbox,
       snapshots,
+      projects,
       namer: new ChatNamer({ db, clock, models, sandbox, codex, chat }),
     };
     const chatService = new ChatService(chatDeps);
@@ -303,6 +353,20 @@ export class Engine {
       clock,
       models,
       agents,
+      projects,
+      lifecycle: new ProjectLifecycle({
+        db,
+        clock,
+        events,
+        projects,
+        chat,
+        scheduler,
+        runner,
+        sandbox,
+        files,
+        snapshots,
+        tippiHome: config.home,
+      }),
       chat,
       chatService,
       memory,

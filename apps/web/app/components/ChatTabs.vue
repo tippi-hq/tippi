@@ -1,18 +1,23 @@
 <script setup lang="ts">
-/** Open chats as tabs along the top of the chat area, with each one's status. */
+/** Open chats and project pages as tabs along the top of the main area, with each chat's status. */
 const props = defineProps<{ current?: string }>();
 
 const { sessions } = useSessions();
+const { find } = useProjects();
 const { tabs, close } = useChatTabs();
 const { activity } = useChatStatus();
 
 const items = computed(() =>
   tabs.value.map((id) => {
-    const session = sessions.value.find((each) => each.id === id);
+    const projectId = tabProject(id);
+    const project = find(projectId);
+    const session = projectId ? undefined : sessions.value.find((each) => each.id === id);
     return {
       id,
-      title: session?.title ?? 'Chat',
+      project,
+      title: projectId ? (project?.name ?? 'Project') : (session?.title ?? 'Chat'),
       archived: Boolean(session?.archivedAt),
+      to: tabPath(id),
       selected: id === props.current,
     };
   }),
@@ -20,7 +25,7 @@ const items = computed(() =>
 </script>
 
 <template>
-  <nav aria-label="Open chats" class="flex min-w-0 flex-1 items-center gap-0.5">
+  <nav aria-label="Open chats and projects" class="flex min-w-0 flex-1 items-center gap-0.5">
     <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto">
       <div
         v-for="tab in items"
@@ -28,13 +33,10 @@ const items = computed(() =>
         class="flex h-6.5 max-w-52.5 min-w-0 shrink-0 items-center gap-1.5 rounded-md ps-2 pe-0.5 text-[12.5px]"
         :class="tab.selected ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
       >
-        <ChatActivityIcon :activity="activity[tab.id]" />
+        <TablerIcon v-if="tab.project" :name="tab.project.icon" class="size-3.5 text-(--icon)" />
+        <ChatActivityIcon v-else :activity="activity[tab.id]" />
         <UIcon v-if="tab.archived" name="i-tabler-archive" class="size-3.5 shrink-0 text-(--text-3)" aria-label="Archived" />
-        <NuxtLink
-          :to="`/chat/${tab.id}`"
-          :aria-current="tab.selected ? 'page' : undefined"
-          class="truncate"
-        >{{ tab.title }}</NuxtLink>
+        <NuxtLink :to="tab.to" :aria-current="tab.selected ? 'page' : undefined" class="truncate">{{ tab.title }}</NuxtLink>
         <UButton
           icon="i-tabler-x"
           color="neutral"

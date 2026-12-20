@@ -22,12 +22,12 @@ const snapshots = computed(() => {
   if (!settings.value) return undefined;
   const { available, bytes } = settings.value.snapshots;
   if (!available) return 'Off: undo needs git, which isn’t installed.';
-  return `${size(bytes)} used. Kept for 14 days, at most 1 GB per workspace.`;
+  return `${size(bytes)} used. Kept for 14 days, at most 1 GB per project.`;
 });
 
 async function load() {
   try {
-    settings.value = await tippi.workspaces.settings();
+    settings.value = await tippi.workspace.settings();
   } catch (error) {
     toast.add({ title: 'Could not load workspace settings', description: errorMessage(error), color: 'error' });
   }
@@ -35,7 +35,7 @@ async function load() {
 
 async function showFolder() {
   try {
-    await tippi.workspaces.showFolder();
+    await tippi.workspace.showFolder();
   } catch (error) {
     toast.add({ title: 'Could not open the folder', description: errorMessage(error), color: 'error' });
   }
@@ -46,31 +46,18 @@ onMounted(load);
 
 <template>
   <SettingsPage title="Workspace" description="Folders, storage and where your agents run.">
-    <SettingsSection title="Workspace folder" description="Each agent works in its own folder here: chats, artifacts and project files.">
+    <SettingsSection title="Workspace folder" description="Each project has its own folder here: its chats, artifacts and files. Add other folders from a project’s page.">
       <SettingsRow label="Location" :description="settings?.folder" mono>
         <UButton label="Show in Finder" color="neutral" variant="ghost" :disabled="!settings" @click="showFolder" />
       </SettingsRow>
       <SettingsRow label="Undo history" :description="snapshots" wrap />
     </SettingsSection>
 
-    <SettingsSection title="Project folders" description="Agents read and write only inside folders you add here." soon>
-      <template #action>
-        <UButton label="Add folder" icon="i-tabler-plus" color="neutral" variant="soft" />
-      </template>
-      <SettingsRow label="No folders yet">
-        <template #leading>
-          <span class="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-(--border) bg-(--panel)">
-            <UIcon name="i-tabler-folder" class="size-3.75 text-(--icon)" />
-          </span>
-        </template>
-      </SettingsRow>
-    </SettingsSection>
-
     <SettingsSection title="Sandbox">
       <SettingsRow
         v-if="!settings || settings.sandbox.available"
         label="Always on"
-        description="Commands and coding agents can change files only in their workspace folder. They can use your command-line logins (gh, gcloud, az), but can’t read your other files or SSH keys, and never see tippi’s keys. The network stays open."
+        description="Commands and coding agents can change files only in their project’s folders. They can use your command-line logins (gh, gcloud, az), but can’t read your other files or SSH keys, and never see tippi’s keys. The network stays open."
         wrap
       />
       <SettingsRow

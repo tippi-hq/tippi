@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import type { ModelChoice } from '@tippi/protocol';
 
-/** An agent's models: a primary, then up to two backups it moves to when one fails (AGT-3). */
+/**
+ * An agent's or a project's models: a primary, then up to two backups it moves to when one fails
+ * (AGT-3). With `emptyLabel`, the primary can be left empty, e.g. to use the app's default.
+ */
 const chain = defineModel<ModelChoice[]>({ required: true });
-defineProps<{ options: { label: string; value: string }[] }>();
+const props = defineProps<{ options: { label: string; value: string }[]; emptyLabel?: string; disabled?: boolean }>();
 
 /** Select items can't have an empty value, and `|` never appears alone in a choice. */
 const NONE = '|';
@@ -16,7 +19,7 @@ const SLOTS = [
 const valueAt = (index: number) => {
   const choice = chain.value[index];
   if (choice) return choiceValue(choice);
-  return index === 0 ? undefined : NONE;
+  return index === 0 && !props.emptyLabel ? undefined : NONE;
 };
 
 function setAt(index: number, value: string) {
@@ -33,8 +36,9 @@ function setAt(index: number, value: string) {
       <UFormField v-if="index <= chain.length" :label="slot.label" :help="slot.help">
         <USelect
           :model-value="valueAt(index)"
-          :items="index === 0 ? options : [{ label: 'None', value: NONE }, ...options]"
+          :items="index === 0 && !emptyLabel ? options : [{ label: index === 0 ? emptyLabel : 'None', value: NONE }, ...options]"
           placeholder="Choose a model"
+          :disabled="disabled"
           class="w-full"
           @update:model-value="(value: string) => setAt(index, value)"
         />

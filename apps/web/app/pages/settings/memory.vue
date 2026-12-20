@@ -13,20 +13,31 @@ const KIND_LABELS: Record<MemoryKind, string> = {
   business: 'Business',
 };
 const KIND_OPTIONS = (Object.keys(KIND_LABELS) as MemoryKind[]).map((kind) => ({ label: KIND_LABELS[kind], value: kind }));
+/** Preferences are about the user in every project; the rest belong to the project they came from. */
+type Group = 'about' | 'projects' | 'people';
+const GROUP_LABELS: Record<Group, string> = { about: 'About you', projects: 'Projects', people: 'People' };
+const GROUP_OPTIONS = (Object.keys(GROUP_LABELS) as Group[]).map((group) => ({ label: GROUP_LABELS[group], value: group }));
+const groupOf = (kind: MemoryKind): Group => (kind === 'preference' ? 'about' : kind === 'person' ? 'people' : 'projects');
 
 const tippi = useTippi();
 const toast = useToast();
 const { agents, refresh: refreshAgents } = useAgents();
+const { projects, find: findProject, refresh: refreshProjects } = useProjects();
+const lastProject = useLastProject();
 
 const memories = ref<Memory[]>([]);
 const query = ref('');
-const kind = ref<MemoryKind | typeof ALL>(ALL);
+const group = ref<Group | typeof ALL>(ALL);
 const loading = ref(false);
 
 const shown = computed(() =>
   memories.value
-    .filter((memory) => kind.value === ALL || memory.kind === kind.value)
-    .map((memory) => ({ memory, agent: agents.value.find((agent) => agent.id === memory.agentId) })),
+    .filter((memory) => group.value === ALL || groupOf(memory.kind) === group.value)
+    .map((memory) => ({
+      memory,
+      agent: agents.value.find((agent) => agent.id === memory.agentId),
+      project: findProject(memory.projectId ?? undefined),
+    })),
 );
 const count = computed(() => {
   const total = memories.value.length;
@@ -55,11 +66,14 @@ watch(query, () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(load, 250);
 });
-onMounted(() => Promise.all([refreshAgents(), load()]));
+onMounted(() => Promise.all([refreshAgents(), refreshProjects(), load()]));
+const projectItems = computed(() =>
+  projects.value.filter((project) => project.archivedAt === null).map((project) => ({ label: project.name, value: project.id })),
+);
 
 const editorOpen = ref(false);
 const editing = ref<Memory>();
-const form = reactive({ owner: SHARED, kind: 'fact' as MemoryKind, subject: '', content: '' });
+const form = reactive({ owner: SHARED, kind: 'fact' as MemoryKind, subject: '', content: '', projectId: '' });
 
 function openEditor(memory?: Memory) {
   editing.value = memory;
@@ -67,6 +81,7 @@ function openEditor(memory?: Memory) {
   form.kind = memory?.kind ?? 'fact';
   form.subject = memory?.subject ?? '';
   form.content = memory?.content ?? '';
+  form.projectId = memory?.projectId ?? startingProject(projects.value, lastProject.value)?.id ?? '';
   editorOpen.value = true;
 }
 
@@ -76,6 +91,7 @@ async function save() {
     kind: form.kind,
     subject: form.subject.trim() || null,
     content: form.content.trim(),
+    projectId: form.kind === 'preference' ? null : form.projectId || undefined,
   };
   try {
     if (editing.value) await tippi.memories.update(editing.value.id, change);
@@ -142,7 +158,7 @@ async function clearAll() {
         <UButton label="Add memory" icon="i-tabler-plus" color="neutral" variant="soft" @click="openEditor()" />
       </template>
       <template #toolbar>
-        <SegmentedControl v-model="kind" :options="[{ label: 'All', value: ALL }, ...KIND_OPTIONS]" label="Show" />
+        <SegmentedControl v-model="group" :options="[{ label: 'All', value: ALL }, ...GROUP_OPTIONS]" label="Show" />
         <span class="flex-1" />
         <UInput
           v-model="query"
@@ -160,11 +176,11 @@ async function clearAll() {
         :label="query ? 'Nothing matches that search.' : 'Nothing remembered yet.'"
         :description="query ? undefined : 'Agents save facts as you chat, or add one yourself.'"
       />
-      <SettingsRow v-for="{ memory, agent } in shown" :key="memory.id" :label="memory.content">
+      <SettingsRow v-for="{ memory, agent, project } in shown" :key="memory.id" :label="memory.content">
         <template #label>
           <span class="block truncate select-text" :title="memory.content">{{ memory.content }}</span>
         </template>
-        <UBadge :label="KIND_LABELS[memory.kind]" variant="outline" />
+        <UBadge :label="project ? `${GROUP_LABELS[groupOf(memory.kind)]} · ${project.name}` : GROUP_LABELS[groupOf(memory.kind)]" variant="outline" class="max-w-40 truncate" />
         <span class="flex w-26 items-center gap-1.5 text-[12px] text-(--text-3)">
           <AgentAvatar v-if="agent" :agent="agent" class="size-4.5" />
           <span class="truncate">{{ agent?.name ?? 'Shared' }} · {{ day(memory.updatedAt) }}</span>
@@ -198,6 +214,9 @@ async function clearAll() {
               <USelect v-model="form.owner" :items="ownerItems" class="w-full" />
             </UFormField>
           </div>
+          <UFormField v-if="form.kind !== 'preference'" label="Project" hint="Preferences are about you, in every project">
+            <USelect v-model="form.projectId" :items="projectItems" class="w-full" />
+          </UFormField>
         </form>
       </template>
       <template #footer>

@@ -67,6 +67,7 @@ export class ScheduledJobsController {
       },
       this.engine.tenantId,
       agent,
+      job.projectId,
       when,
       this.engine.timeZone,
     );

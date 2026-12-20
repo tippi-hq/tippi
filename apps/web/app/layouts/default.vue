@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui';
+import type { SearchHit } from '@tippi/protocol';
 
 const route = useRoute();
 const { agents, refresh: refreshAgents } = useAgents();
-const { listed, refresh: refreshSessions, upsert, forget } = useSessions();
-const { close: closeTab } = useChatTabs();
-const { activity, track, refresh: refreshStatus } = useChatStatus();
+const { sessions, listed, refresh: refreshSessions, upsert, forget } = useSessions();
+const {
+  projects,
+  refresh: refreshProjects,
+  upsert: upsertProject,
+  remove: removeProject,
+  find: findProject,
+} = useProjects();
+const projectDialog = useProjectDialog();
+const { drop: dropTabs, close: closeTab } = useChatTabs();
+const { track, refresh: refreshStatus } = useChatStatus();
 const connected = useEngineConnected();
 const toast = useToast();
 const macNotifications = useMacNotifications();
@@ -21,18 +30,7 @@ const searchOpen = ref(false);
 const sidebarCollapsed = ref(false);
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 const now = ref(Date.now());
-
-/** "now", "5m", "3h", "2d": how long ago a chat last changed. */
-function age(at: number) {
-  const elapsed = now.value - at;
-  if (elapsed < MINUTE) return 'now';
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`;
-  return `${Math.floor(elapsed / DAY)}d`;
-}
 
 const inSettings = computed(() => route.path.startsWith('/settings'));
 /** Where Settings' "Back to app" returns to. */
@@ -45,29 +43,57 @@ watch(
   { immediate: true },
 );
 
-/** Each chat row as designed: bright while working, open or unread; heavier when unread. */
-const chatRows = computed(() =>
-  listed.value.map((session) => {
-    const state = activity.value[session.id];
-    const current = route.path === `/chat/${session.id}`;
-    // The open chat is marked read as it changes; it never shows a dot while that round trip runs.
-    const isUnread = session.unread && !current;
-    let color = 'text-(--side)';
-    if (current || isUnread) color = 'text-(--strong)';
-    else if (state === 'running') color = 'text-(--text)';
-    return { session, state, current, color, unread: isUnread, age: age(session.updatedAt) };
-  }),
-);
+const searchTerm = ref('');
+const searching = ref(false);
+const hits = ref<SearchHit[]>([]);
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+// Chats are searched by the engine, titles and messages in every project, archived ones too.
+watch(searchTerm, (term) => {
+  clearTimeout(searchTimer);
+  if (!term.trim()) {
+    hits.value = [];
+    return;
+  }
+  searchTimer = setTimeout(async () => {
+    searching.value = true;
+    try {
+      hits.value = await useTippi().search(term.trim());
+    } catch (error) {
+      toast.add({ title: 'Could not search', description: errorMessage(error), color: 'error' });
+    } finally {
+      searching.value = false;
+    }
+  }, 200);
+});
 
 const search = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => [
   {
     id: 'chats',
     label: 'Chats',
-    items: listed.value.map((session) => ({
-      label: session.title,
-      suffix: agents.value.find((agent) => agent.id === session.agentId)?.name,
-      icon: 'i-tabler-message',
-      to: `/chat/${session.id}`,
+    ignoreFilter: true,
+    items: searchTerm.value.trim()
+      ? hits.value.map((hit) => ({
+          label: hit.title,
+          suffix: hit.snippet ?? findProject(hit.projectId)?.name,
+          icon: 'i-tabler-message',
+          to: `/chat/${hit.sessionId}`,
+        }))
+      : listed.value.slice(0, 8).map((session) => ({
+          label: session.title,
+          suffix: findProject(session.projectId)?.name,
+          icon: 'i-tabler-message',
+          to: `/chat/${session.id}`,
+        })),
+  },
+  {
+    id: 'projects',
+    label: 'Projects',
+    slot: 'project',
+    items: projects.value.map((project) => ({
+      label: project.name,
+      suffix: project.archivedAt === null ? undefined : 'Archived',
+      projectIcon: project.icon,
+      to: `/projects/${project.id}`,
     })),
   },
   {
@@ -84,14 +110,26 @@ const search = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => [
     label: 'Go to',
     items: [
       { label: 'New chat', icon: 'i-tabler-edit', to: '/' },
+      { label: 'New project', icon: 'i-tabler-folder-plus', onSelect: () => (projectDialog.value = { kind: 'create' }) },
       { label: 'Connectors', icon: 'i-tabler-plug-connected', to: '/connectors' },
       { label: 'Settings', icon: 'i-tabler-settings', to: '/settings' },
+      { label: 'Projects', icon: 'i-tabler-folders', to: '/settings/projects' },
       { label: 'Agents', icon: 'i-tabler-users', to: '/settings/agents' },
       { label: 'Memory', icon: 'i-tabler-brain', to: '/settings/memory' },
       { label: 'LLM accounts', icon: 'i-tabler-cpu', to: '/settings/models' },
     ],
   },
 ]);
+
+/** A deleted project's chats and tabs go with it; the page in view moves to a new chat. */
+async function projectDeleted(projectId: string) {
+  removeProject(projectId);
+  const gone = new Set(sessions.value.filter((session) => session.projectId === projectId).map((session) => session.id));
+  dropTabs((tab) => gone.has(tab) || tabProject(tab) === projectId);
+  await refreshSessions();
+  const id = String(route.params.id ?? '');
+  if (route.path === `/projects/${projectId}` || (route.path.startsWith('/chat/') && gone.has(id))) await navigateTo('/');
+}
 
 async function refreshConnectors() {
   const connectors = await useTippi().connectors.list();
@@ -103,6 +141,7 @@ function refresh() {
     refreshAgents(),
     refreshSessions(),
     refreshStatus(),
+    refreshProjects(),
     refreshConnectors(),
     updates.refresh(),
   ]);
@@ -134,6 +173,12 @@ useEngineEvents((event) => {
     const current = route.path.startsWith('/chat/') ? String(route.params.id) : undefined;
     closeTab(event.sessionId, current).catch((error: unknown) =>
       toast.add({ title: 'Couldn’t close the chat', description: errorMessage(error), color: 'error' }),
+    );
+  }
+  if (event.type === 'project') upsertProject(event.project);
+  if (event.type === 'project.deleted') {
+    projectDeleted(event.projectId).catch((error: unknown) =>
+      toast.add({ title: 'Could not update the sidebar', description: errorMessage(error), color: 'error' }),
     );
   }
   if (event.type === 'task') track(event.task);
@@ -205,22 +250,7 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
             </SidebarLink>
           </div>
 
-          <nav aria-labelledby="chats-heading" class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
-            <div class="mt-3 flex h-7 shrink-0 items-center px-2">
-              <h2 id="chats-heading" class="text-[12px] font-medium text-(--text-3)">Chats</h2>
-            </div>
-            <p v-if="listed.length === 0" class="px-2 text-[12px] text-(--text-3)">No chats yet.</p>
-            <SidebarChat
-              v-for="row in chatRows"
-              :key="row.session.id"
-              :session="row.session"
-              :activity="row.state"
-              :current="row.current"
-              :unread="row.unread"
-              :color="row.color"
-              :age="row.age"
-            />
-          </nav>
+          <ProjectTree :now="now" />
           <SidebarLink
             v-if="updateWaiting"
             icon="i-tabler-circle-arrow-up"
@@ -284,9 +314,16 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
 
     <UDashboardSearch
       v-model:open="searchOpen"
+      v-model:search-term="searchTerm"
       :groups="search"
+      :loading="searching"
       :color-mode="false"
-      placeholder="Search chats, agents and pages"
-    />
+      placeholder="Search chats, projects, agents and pages"
+    >
+      <template #project-leading="{ item, ui }">
+        <TablerIcon :name="item.projectIcon" :class="ui.itemLeadingIcon()" />
+      </template>
+    </UDashboardSearch>
+    <ProjectDialogs />
   </UDashboardGroup>
 </template>

@@ -5,6 +5,7 @@ import type { ChatStore } from '../chat/chat-store.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { type Tx, transaction } from '../db/transaction.js';
+import type { ProjectStore } from '../projects/project-store.js';
 import { actionKey } from '../tasks/release-gate.js';
 import type { TaskStore } from '../tasks/task-store.js';
 import { teamSettings } from '../team/settings.js';
@@ -14,6 +15,7 @@ import { atLocal, checkRule, LOCAL_DATE_TIME, localDateTime } from './rule.js';
 import type { Scheduler } from './scheduler.js';
 
 export interface ScheduleToolDeps {
+  projects: Pick<ProjectStore, 'agentOn' | 'row'>;
   db: Db;
   clock: Clock;
   jobs: JobStore;
@@ -109,9 +111,12 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
 
   const read = (job: ScheduledJob) => summary(job, deps.jobs.zoneOf(job));
 
+  /** Agents see and act on the jobs of the project they work in, never another's. */
   const view = async (context: ToolContext, id: string) => {
     const job = await deps.jobs.view(context.tenantId, id);
-    if (!job) throw new Error('No such job. Use list_jobs to find it.');
+    if (!job || job.projectId !== context.projectId) {
+      throw new Error('No such job. Use list_jobs to find it.');
+    }
     return job;
   };
 
@@ -120,7 +125,7 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
     const self = agentOf(context);
     const job = await deps.jobs.get(context.tenantId, id);
     const mine =
-      job &&
+      job?.projectId === context.projectId &&
       (job.agentId === self || job.createdBy === self || job.sessionId === context.sessionId);
     if (!job || !mine || job.status === 'deleted') {
       throw new Error('No such job here. Use list_jobs to find it.');
@@ -173,15 +178,18 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
       label: ({ name }) => `Scheduling ${name.slice(0, 60)}`,
       async run(input, context) {
         const self = agentOf(context);
-        const { sessionId, workspaceId } = context;
-        if (!sessionId || !workspaceId) throw new Error('Jobs are set up from a chat');
+        const { sessionId, projectId } = context;
+        if (!sessionId || !projectId) throw new Error('Jobs are set up from a chat');
         const owner = input.agentId ?? self;
         if (owner !== self) {
           if (!(await teamSettings(deps.db, context.tenantId)).askEachOther) {
             throw new Error('The user has turned off agents asking each other for help.');
           }
           const agent = await deps.agents.get(context.tenantId, owner);
-          if (agent?.status !== 'active' || agent.workspaceId !== workspaceId) {
+          if (
+            agent?.status !== 'active' ||
+            !(await deps.projects.agentOn(context.tenantId, projectId, agent.id))
+          ) {
             throw new Error('No such teammate. Use list_team to see who is available.');
           }
         }
@@ -195,9 +203,11 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
         const job = await transaction(deps.db, async (tx) => {
           const existing = await deps.jobs.bySourceKey(tx, sourceKey);
           if (existing) return existing;
+          // Held open until the job is in, so archiving the project waits, then pauses it too.
+          await deps.projects.row(context.tenantId, projectId, tx, true);
           const created = await deps.jobs.create(tx, {
             tenantId: context.tenantId,
-            workspaceId,
+            projectId,
             agentId: owner,
             sessionId,
             createdBy: input.requestedByUser ? null : self,
@@ -296,7 +306,7 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
       name: 'list_jobs',
       group: SELF_GROUP,
       description:
-        'The scheduled jobs of the whole team, or one agent’s. Set show when the user asked what is scheduled: a table of them is then shown in the chat, so say only what needs their attention.',
+        'The scheduled jobs of the whole team in this project, or one agent’s. Set show when the user asked what is scheduled: a table of them is then shown in the chat, so say only what needs their attention.',
       input: z.object({
         agentId: z.string().optional().describe('One agent’s jobs; leave out for everyone’s'),
         finished: z
@@ -307,7 +317,10 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
       }),
       label: () => 'Looking up scheduled jobs',
       async run({ agentId, finished, show }, context) {
-        const jobs = await deps.jobs.list(context.tenantId, { agentId, finished });
+        const { projectId } = context;
+        // A task outside any project sees none, rather than every project's.
+        if (!projectId) return { jobs: [] };
+        const jobs = await deps.jobs.list(context.tenantId, { agentId, finished, projectId });
         if (show) await post(context, { type: 'jobs', agentId: agentId ?? null, finished });
         // Said in the result too: models given only the description still wrote the table out.
         const shown = show

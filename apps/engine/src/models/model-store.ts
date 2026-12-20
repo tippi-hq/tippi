@@ -158,21 +158,24 @@ export class ModelStore {
           .where('key', '=', DEFAULT_MODEL_SETTING)
           .execute();
       }
-      // Agents move on to their backups; one left with none asks the user for a model.
-      const agents = await tx.db
-        .selectFrom('agents')
-        .select(['id', 'models'])
-        .where('tenant_id', '=', tenantId)
-        .execute();
-      for (const agent of agents) {
-        const chain = parseJson(Chain, agent.models, 'agents.models');
-        const kept = chain.filter((choice) => choice.sourceId !== id);
-        if (kept.length === chain.length) continue;
-        await tx.db
-          .updateTable('agents')
-          .set({ models: JSON.stringify(kept) })
-          .where('id', '=', agent.id)
+      // Agents and projects move on to their backups. An agent left with none uses its
+      // project's models, and a project left with none the app's default.
+      for (const table of ['agents', 'projects'] as const) {
+        const rows = await tx.db
+          .selectFrom(table)
+          .select(['id', 'models'])
+          .where('tenant_id', '=', tenantId)
           .execute();
+        for (const row of rows) {
+          const chain = parseJson(Chain, row.models, `${table}.models`);
+          const kept = chain.filter((choice) => choice.sourceId !== id);
+          if (kept.length === chain.length) continue;
+          await tx.db
+            .updateTable(table)
+            .set({ models: JSON.stringify(kept) })
+            .where('id', '=', row.id)
+            .execute();
+        }
       }
     });
   }

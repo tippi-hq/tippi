@@ -23,6 +23,9 @@ const { open: openTab, close: closeTab } = useChatTabs();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
 const scheduledJobs = useScheduledJobs();
+const { find: findProject } = useProjects();
+const lastProject = useLastProject();
+const { unarchive, dialog } = useProjectActions();
 const appMode = usePermissionMode();
 
 const agent = ref<Agent>();
@@ -36,6 +39,10 @@ const paneOpen = ref(false);
 const paneTab = ref('artifacts');
 
 const session = computed(() => sessions.value.find((each) => each.id === sessionId.value));
+const project = computed(() => findProject(session.value?.projectId));
+const projectArchived = computed(() => project.value !== undefined && project.value.archivedAt !== null);
+/** Switched off in this project, the agent can't reply here. */
+const switchedOff = computed(() => !!project.value && !!agent.value && !project.value.agentIds.includes(agent.value.id));
 const streamingReply = computed(() =>
   messages.value.find((message) => message.author === 'agent' && message.status === 'streaming'),
 );
@@ -67,9 +74,13 @@ const mode = computed<PermissionMode>({
 });
 /** An archived chat takes no new messages or retries; work already running finishes. */
 const archived = computed(() => Boolean(session.value?.archivedAt));
+/** Archived itself or in an archived project: it can be read, not continued. */
+const readOnly = computed(() => archived.value || projectArchived.value);
 const placeholder = computed(() => {
   if (archived.value) return 'This chat is archived';
-  return agent.value?.status === 'paused' ? `${agent.value.name} is paused` : undefined;
+  if (agent.value?.status === 'paused') return `${agent.value.name} is paused`;
+  if (switchedOff.value && agent.value && project.value) return `${agent.value.name} is switched off in ${project.value.name}`;
+  return undefined;
 });
 const agentLabel = computed(() => {
   const model = agent.value?.models[0]?.modelId;
@@ -123,7 +134,7 @@ const upsert = (message: Message) => upsertIn(messages.value, message);
 function onEvent(event: ServerEvent) {
   if (
     event.type === 'sandbox.output' &&
-    event.workspaceId === session.value?.workspaceId &&
+    event.projectId === session.value?.projectId &&
     !paneOpen.value
   ) {
     openPane('terminal');
@@ -227,6 +238,10 @@ watch(
   { immediate: true },
 );
 watch(() => route.query.focus, scrollToFocus);
+// New chats start in the project the user was last in.
+watch(project, (current) => {
+  if (current?.archivedAt === null) lastProject.value = current.id;
+});
 onUnmounted(() => macNotifications.left(sessionId.value));
 // The chat in view is read as it changes, in every app; open in a window behind others, it
 // isn't. hasFocus counts focus inside the page's frames, such as an artifact preview.
@@ -260,6 +275,17 @@ onUnmounted(() => {
             </template>
             <template #right>
               <UButton
+                v-if="session"
+                icon="i-tabler-folder-share"
+                color="neutral"
+                variant="ghost"
+                square
+                :disabled="projectArchived || !!streamingReply"
+                aria-label="Move this chat to another project"
+                :ui="{ leadingIcon: 'size-4' }"
+                @click="dialog = { kind: 'move', session }"
+              />
+              <UButton
                 icon="i-tabler-layout-sidebar-right"
                 color="neutral"
                 variant="ghost"
@@ -279,8 +305,8 @@ onUnmounted(() => {
                 v-if="entry.kind === 'message'"
                 :id="entry.id"
                 :message="entry.message"
-                :workspace-id="session?.workspaceId"
-                :archived="archived"
+                :project-id="session?.projectId"
+                :archived="readOnly"
                 @retry="retry(entry.message)"
               />
               <ApprovalCard v-else :id="entry.id" :approval="entry.approval" @decide="(decision) => decide(entry.approval, decision)" />
@@ -294,11 +320,20 @@ onUnmounted(() => {
         </div>
 
         <div class="shrink-0 px-8 pb-3">
+          <div
+            v-if="projectArchived && project"
+            class="mx-auto flex max-w-174 items-center gap-3 rounded-[10px] border border-(--border) bg-(--raised) px-3.5 py-3 text-[12.5px] text-(--text-2)"
+          >
+            <UIcon name="i-tabler-archive" class="size-4 shrink-0 text-(--icon)" />
+            <span class="flex-1">{{ project.name }} is archived. You can read this chat but not continue it.</span>
+            <UButton label="Unarchive" color="neutral" variant="soft" size="xs" @click="unarchive(project)" />
+          </div>
           <ChatComposer
+            v-else
             v-model="prompt"
             v-model:files="files"
             :status="status"
-            :disabled="archived || agent?.status !== 'active'"
+            :disabled="readOnly || agent?.status !== 'active' || switchedOff"
             :placeholder="placeholder"
             class="mx-auto max-w-174"
             @submit="send"
@@ -319,10 +354,10 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <WorkspacePane
+      <ProjectPane
         v-if="paneOpen && session"
         v-model:tab="paneTab"
-        :workspace-id="session.workspaceId"
+        :project-id="session.projectId"
         :artifacts="artifacts"
         class="w-90 shrink-0 border-s border-(--border) max-md:hidden"
         @close="paneOpen = false"

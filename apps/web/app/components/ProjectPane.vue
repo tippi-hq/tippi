@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { Attachment, ServerEvent, WorkspaceEntry } from '@tippi/protocol';
+import type { Attachment, ProjectEntry, ServerEvent } from '@tippi/protocol';
 
-/** The chat's side panel: its artifacts, the workspace's terminal and its files (WS-4). */
-const props = defineProps<{ workspaceId: string; artifacts: Attachment[] }>();
+/** The chat's side panel: its artifacts, the project's terminal and its files (WS-4). */
+const props = defineProps<{ projectId: string; artifacts: Attachment[] }>();
 const emit = defineEmits<{ close: [] }>();
 const tab = defineModel<string>('tab', { required: true });
 const tippi = useTippi();
@@ -25,29 +25,29 @@ const terminal = ref<HTMLElement>();
 
 // Files.
 const path = ref('');
-const entries = ref<WorkspaceEntry[]>([]);
+const entries = ref<ProjectEntry[]>([]);
 const crumbs = computed(() => {
   const parts = path.value ? path.value.split('/') : [];
   return [
-    { label: 'Workspace', path: '' },
+    { label: 'Project', path: '' },
     ...parts.map((part, index) => ({ label: part, path: parts.slice(0, index + 1).join('/') })),
   ];
 });
 
 async function loadFiles() {
-  entries.value = await tippi.workspaces.files(props.workspaceId, path.value);
+  entries.value = await tippi.projects.files(props.projectId, path.value);
 }
 
-function open(entry: WorkspaceEntry) {
+function open(entry: ProjectEntry) {
   if (entry.kind === 'dir') {
     path.value = entry.path;
     return;
   }
-  openFile.open(props.workspaceId, entry.path);
+  openFile.open(props.projectId, entry.path);
 }
 
 function onEvent(event: ServerEvent) {
-  if (!('workspaceId' in event) || event.workspaceId !== props.workspaceId) return;
+  if (!('projectId' in event) || event.projectId !== props.projectId) return;
   if (event.type !== 'sandbox.output') return;
   lines.value.push({ stream: event.stream, text: event.data });
   if (lines.value.length > MAX_LINES) lines.value.splice(0, lines.value.length - MAX_LINES);
@@ -60,7 +60,7 @@ async function run() {
   running.value = true;
   command.value = '';
   try {
-    await tippi.workspaces.run(props.workspaceId, text);
+    await tippi.projects.run(props.projectId, text);
     if (tab.value === 'files') await loadFiles();
   } catch (error) {
     toast.add({ title: 'The command didn’t run', description: errorMessage(error), color: 'error' });
@@ -102,7 +102,7 @@ watch(tab, (value) => value === 'files' && loadFiles());
       />
     </div>
 
-    <ArtifactsView v-if="tab === 'artifacts'" :workspace-id="workspaceId" :artifacts="artifacts" />
+    <ArtifactsView v-if="tab === 'artifacts'" :project-id="projectId" :artifacts="artifacts" />
 
     <div v-else class="flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div v-if="tab === 'terminal'" class="flex min-h-0 flex-1 flex-col gap-2">
@@ -114,13 +114,13 @@ watch(tab, (value) => value === 'files' && loadFiles());
           aria-label="Terminal output"
         ><template v-for="(line, index) in lines" :key="index"><span v-if="line.stream === 'command'" class="text-(--strong)">$ {{ line.text }}
 </span><span v-else-if="line.stream === 'exit'" class="text-(--text-3)">[exit {{ line.text }}]
-</span><span v-else :class="line.stream === 'stderr' ? 'text-(--warn)' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-(--text-3)">Commands the agent runs in this workspace appear here.</span></pre>
+</span><span v-else :class="line.stream === 'stderr' ? 'text-(--warn)' : ''">{{ line.text }}</span></template><span v-if="!lines.length" class="text-(--text-3)">Commands the agent runs in this project appear here.</span></pre>
         <form class="flex gap-2" @submit.prevent="run">
           <UInput
             v-model="command"
             class="flex-1"
             :ui="{ base: 'font-mono text-[12px]' }"
-            placeholder="Run a command in this workspace"
+            placeholder="Run a command in this project"
             aria-label="Command"
             :disabled="running"
           />
@@ -133,7 +133,7 @@ watch(tab, (value) => value === 'files' && loadFiles());
           :items="crumbs.map((crumb) => ({ label: crumb.label, onClick: () => (path = crumb.path) }))"
           :ui="{ link: 'text-[12px]' }"
         />
-        <ul class="-mx-1.5 flex min-h-0 flex-1 flex-col gap-px overflow-auto" aria-label="Workspace files">
+        <ul class="-mx-1.5 flex min-h-0 flex-1 flex-col gap-px overflow-auto" aria-label="Project files">
           <li v-for="entry in entries" :key="entry.path">
             <button
               type="button"

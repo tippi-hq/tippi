@@ -85,7 +85,7 @@ export const Task = z.object({
   kind: z.string(),
   input: TaskInput,
   agentId: Id.nullable(),
-  workspaceId: Id.nullable(),
+  projectId: Id.nullable(),
   sessionId: Id.nullable(),
   parentId: Id.nullable(),
   rootId: Id,

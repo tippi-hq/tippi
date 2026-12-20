@@ -8,6 +8,7 @@ import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import { log } from '../log.js';
 import { modeFor } from '../permissions/modes.js';
+import type { ProjectStore } from '../projects/project-store.js';
 import type { Job } from '../queue/job.js';
 import type { Queue } from '../queue/queue.js';
 import type { JobContext } from '../queue/worker.js';
@@ -57,6 +58,7 @@ export interface RunsDeps {
   chat: ChatStore;
   agents: AgentStore;
   jobs: JobStore;
+  projects: Pick<ProjectStore, 'agentOn' | 'row'>;
 }
 
 /**
@@ -74,6 +76,16 @@ export class Runs {
       if (job?.status !== 'active' || job.nextRunAt !== dueAt) {
         // Moved while this was leased: the change could not queue its run, so it is queued now.
         if (job?.status === 'active') await this.deps.jobs.reschedule(tx, job);
+        return;
+      }
+      if ((await this.deps.projects.row(job.tenantId, job.projectId, tx)).archived_at !== null) {
+        // Archived meanwhile, as archiving pauses only the jobs there then: paused the same way,
+        // it runs again once the project is unarchived.
+        await this.deps.jobs.update(tx, job, {
+          status: 'paused',
+          nextRunAt: null,
+          pausedByArchive: true,
+        });
         return;
       }
       if (!(await this.deps.chat.getSession(job.tenantId, job.sessionId, tx))) {
@@ -254,8 +266,14 @@ export class Runs {
     const replyId = retryOf ?? newId();
     const attempts = RUN_ATTEMPTS;
     const input: RunInput = { replyId, scheduledJobId: job.id, attempt, attempts };
-    if (agent?.status !== 'active') {
-      const error = `${agent?.name ?? 'The agent'} is ${agent ? 'paused' : 'no longer hired'}, so this run did not start.`;
+    let why: string | undefined;
+    if (!agent) why = 'no longer hired';
+    else if (agent.status !== 'active') why = 'paused';
+    else if (!(await this.deps.projects.agentOn(job.tenantId, job.projectId, agent.id, tx))) {
+      why = 'switched off in this project';
+    }
+    if (!agent || why) {
+      const error = `${agent?.name ?? 'The agent'} is ${why}, so this run did not start.`;
       if (start) {
         const run = { ...start, startedAt: null, error };
         await postRun(chat, tx, job, { id: replyId, taskId: null, attempts, run });
@@ -280,7 +298,7 @@ export class Runs {
       },
       budget: {},
       agentId: agent.id,
-      workspaceId: job.workspaceId,
+      projectId: job.projectId,
       sessionId: job.sessionId,
     });
     if (start) {

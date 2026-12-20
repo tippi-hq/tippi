@@ -13,7 +13,7 @@ function task(change: Partial<Task>): Task {
     kind: 'chat',
     input: { messageId: '01JZ0000000000000000000005', replyId: REPLY },
     agentId: AGENT,
-    workspaceId: null,
+    projectId: null,
     sessionId: SESSION,
     parentId: null,
     rootId: TASK,

@@ -7,7 +7,7 @@ import { replyBlocks } from '~/composables/replyBlocks';
  * they happened (CHAT-2).
  * A scheduled run's post starts with its run line; job cards and lists come after the text.
  */
-const props = defineProps<{ message: Message; workspaceId?: string; archived?: boolean }>();
+const props = defineProps<{ message: Message; projectId?: string; archived?: boolean }>();
 defineEmits<{ retry: [] }>();
 
 const { jobs } = useScheduledJobs();
@@ -22,6 +22,7 @@ const waiting = computed(() => {
 });
 const run = computed(() => props.message.parts.find((part) => part.type === 'run'));
 const lists = computed(() => props.message.parts.filter((part): part is JobsPart => part.type === 'jobs'));
+const projectParts = computed(() => props.message.parts.filter(isProjectPart));
 const jobCards = computed(() =>
   props.message.parts.flatMap((part) => {
     if (part.type !== 'job') return [];
@@ -41,15 +42,24 @@ const retryable = computed(
     class="max-w-[85%] self-end rounded-lg border border-(--border) bg-(--raised) px-3 py-2 text-[13px] leading-5 whitespace-pre-wrap text-(--text)"
   >
     {{ message.content }}
-    <MessageAttachments v-if="workspaceId" :workspace-id="workspaceId" :attachments="message.attachments" class="mt-2" />
+    <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="message.attachments" class="mt-2" />
   </div>
 
   <div v-else class="group flex flex-col gap-3 text-[13px] leading-5 text-(--text)">
     <RunHeader v-if="run" :part="run" :message="message" />
     <ReplyBlocks :blocks="blocks" :steps="message.steps" :streaming="streaming" />
     <UChatShimmer v-if="waiting" text="Thinking…" class="text-[12.5px]" />
-    <MessageAttachments v-if="workspaceId" :workspace-id="workspaceId" :attachments="message.attachments" />
-    <JobsTable v-for="(part, index) in lists" :key="index" :agent-id="part.agentId" :finished="part.finished" />
+    <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="message.attachments" />
+    <ProjectPartCard v-for="(part, index) in projectParts" :key="`project-${index}`" :part="part" />
+    <template v-if="projectId">
+      <JobsTable
+        v-for="(part, index) in lists"
+        :key="index"
+        :project-id="projectId"
+        :agent-id="part.agentId"
+        :finished="part.finished"
+      />
+    </template>
     <template v-for="{ part, job } in jobCards" :key="job.id">
       <p v-if="part.view === 'updated'" class="flex items-start gap-2 text-[12.5px] text-(--text-2)">
         <UIcon name="i-tabler-pencil" class="mt-0.75 size-3.5 shrink-0" />

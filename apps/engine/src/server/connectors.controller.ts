@@ -6,6 +6,7 @@ import {
   HttpCode,
   Inject,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -19,6 +20,7 @@ import {
   Id,
   SetComposioKey,
   type Toolkit,
+  UpdateConnector,
 } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Engine } from '../engine.js';
@@ -41,6 +43,13 @@ export class ConnectorsController {
   @Post('refresh')
   refresh(): Promise<Connector[]> {
     return this.engine.connectors.refresh(this.engine.tenantId);
+  }
+
+  /** Rename an account, e.g. "work". */
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: unknown): Promise<Connector> {
+    const { label } = parseInput(UpdateConnector, body);
+    return this.engine.connectors.setLabel(this.engine.tenantId, parseInput(Id, id), label);
   }
 
   @Delete(':id')
@@ -69,8 +78,8 @@ export class ConnectorsController {
 
   @Post('composio/connect')
   connect(@Body() body: unknown): Promise<ConnectStarted> {
-    const { toolkit } = parseInput(ConnectToolkit, body);
-    return this.engine.connectors.connect(this.engine.tenantId, toolkit);
+    const { toolkit, projectId } = parseInput(ConnectToolkit, body);
+    return this.engine.connectors.connect(this.engine.tenantId, toolkit, projectId);
   }
 
   @Post('mcp')

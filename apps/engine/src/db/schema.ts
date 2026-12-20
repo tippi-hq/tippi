@@ -11,7 +11,10 @@ export interface Database {
   dead_jobs: DeadJobRow;
   rate_buckets: RateBucketRow;
   settings: SettingRow;
-  workspaces: WorkspaceRow;
+  projects: ProjectRow;
+  project_agents: ProjectAgentRow;
+  project_connectors: ProjectConnectorRow;
+  project_folders: ProjectFolderRow;
   agents: AgentRow;
   sessions: SessionRow;
   messages: MessageRow;
@@ -31,8 +34,8 @@ export interface Database {
 export interface ArtifactVersionRow {
   id: string;
   tenant_id: string;
-  workspace_id: string;
-  /** Path in the workspace, under `artifacts/`. */
+  project_id: string;
+  /** Path in the project, under `artifacts/`. */
   path: string;
   version: number;
   size: number;
@@ -41,18 +44,51 @@ export interface ArtifactVersionRow {
   created_at: number;
 }
 
-export interface WorkspaceRow {
+export interface ProjectRow {
   id: string;
   tenant_id: string;
   name: string;
+  icon: string;
+  /** What every agent in the project is told; an agent's own job description wins. */
+  instructions: string;
+  /** JSON: the model chain for agents that name none. */
+  models: string;
+  /** 1 for the project new chats start in until another is picked: it can't be deleted. */
+  is_default: number;
+  archived_at: number | null;
   created_at: number;
   updated_at: number;
+}
+
+/** An agent switched on in a project. */
+export interface ProjectAgentRow {
+  tenant_id: string;
+  project_id: string;
+  agent_id: string;
+  created_at: number;
+}
+
+/** A connector account switched on in a project. */
+export interface ProjectConnectorRow {
+  tenant_id: string;
+  project_id: string;
+  connector_id: string;
+  created_at: number;
+}
+
+/** A folder on this machine, outside ~/tippi, that the project's agents may work in. */
+export interface ProjectFolderRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  /** Absolute and real: no symbolic link in it. */
+  path: string;
+  created_at: number;
 }
 
 export interface AgentRow {
   id: string;
   tenant_id: string;
-  workspace_id: string;
   role_id: string | null;
   role_version: string | null;
   name: string;
@@ -72,7 +108,7 @@ export interface AgentRow {
 export interface SessionRow {
   id: string;
   tenant_id: string;
-  workspace_id: string;
+  project_id: string;
   agent_id: string;
   title: string;
   created_at: number;
@@ -99,7 +135,7 @@ export interface MessageRow {
   parts: string;
   /** JSON: the reply's steps, in order with its text. */
   steps: string;
-  /** JSON: attached files, by workspace path. */
+  /** JSON: attached files, by project path. */
   attachments: string;
   status: string;
   created_at: number;
@@ -143,6 +179,8 @@ export interface MemoryRow {
   tenant_id: string;
   /** Null: shared by every agent of the tenant. */
   agent_id: string | null;
+  /** Null for preferences, which are about the user wherever they work. */
+  project_id: string | null;
   kind: string;
   subject: string | null;
   content: string;
@@ -174,7 +212,7 @@ export interface TaskRow {
   id: string;
   tenant_id: string;
   agent_id: string | null;
-  workspace_id: string | null;
+  project_id: string | null;
   session_id: string | null;
   parent_id: string | null;
   root_id: string;
@@ -287,6 +325,8 @@ export interface ChatPermissionRow {
 export interface AnnouncementRow {
   id: string;
   tenant_id: string;
+  /** Only agents working in this project hear it. */
+  project_id: string | null;
   agent_id: string;
   text: string;
   created_at: number;
@@ -299,6 +339,8 @@ export interface ConnectorRow {
   /** What agents' `access.connectors` lists: the toolkit slug, or `mcp:<id>`. */
   key: string;
   name: string;
+  /** Tells accounts of one app apart, e.g. "work". */
+  label: string;
   status: string;
   /** JSON: the Composio account, or how to reach the MCP server. Never secret values. */
   config: string;
@@ -313,7 +355,7 @@ export interface ConnectorRow {
 export interface ScheduledJobRow {
   id: string;
   tenant_id: string;
-  workspace_id: string;
+  project_id: string;
   /** The agent that does the work. */
   agent_id: string;
   /** The chat it was set up in; every run posts there. */
@@ -340,6 +382,8 @@ export interface ScheduledJobRow {
   deleted_from: string | null;
   /** The tool call that last ran it by hand, so a replayed call does not run it twice. */
   run_now_key: string | null;
+  /** 1 when archiving its project paused it, so unarchiving resumes it. */
+  paused_by_archive: number;
   created_at: number;
   updated_at: number;
 }

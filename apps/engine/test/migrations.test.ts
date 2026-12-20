@@ -8,6 +8,75 @@ import { type DatabaseConfig, type Db, migrations, openDatabase } from '../src/d
 import { nodeSqliteDialect } from '../src/db/sqlite.js';
 import { DATABASE_KINDS, type DatabaseKind, freshDatabase } from './databases.js';
 
+describe('migration 0021: projects', () => {
+  it('turns each tenant’s first workspace into General, with its agents, connectors and memory', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');
+    const db = new Kysely<unknown>({ dialect: nodeSqliteDialect(path) });
+    const migrator = new Migrator({
+      db,
+      provider: { getMigrations: async () => migrations },
+      allowUnorderedMigrations: true,
+    });
+    try {
+      expect((await migrator.migrateTo('0020-archived-chats')).error).toBeUndefined();
+      // Two first hires at once made t3 two workspaces in the same millisecond.
+      await sql`insert into workspaces (id, tenant_id, name, created_at, updated_at)
+        values ('w1', 't', 'Workspace', 1, 1), ('w2', 't', 'Later', 2, 2),
+        ('w3', 't3', 'Workspace', 1, 1), ('w4', 't3', 'Workspace 2', 1, 1),
+        ('w5', 't3', 'Workspace', 2, 2), ('w6', 't3', 'workspace', 3, 3)`.execute(db);
+      await sql`insert into agents (id, tenant_id, workspace_id, name, job_description, access,
+        manager, status, created_at, updated_at) values
+        ('a1', 't', 'w1', 'Ada', '', '{}', 'user', 'active', 1, 1),
+        ('a2', 't', 'w1', 'Gone', '', '{}', 'user', 'fired', 1, 1)`.execute(db);
+      await sql`insert into connectors (id, tenant_id, kind, key, name, status, config,
+        permissions, created_at, updated_at) values
+        ('c1', 't', 'composio', 'gmail', 'Gmail', 'active', '{}', '{}', 1, 1)`.execute(db);
+      await sql`insert into memories (id, tenant_id, kind, content, source, created_at,
+        updated_at) values ('m1', 't', 'fact', 'Launch Friday', '{}', 1, 1),
+        ('m2', 't', 'preference', 'Short answers', '{}', 1, 1),
+        ('m3', 't2', 'fact', 'Kept before hiring anyone', '{}', 1, 1)`.execute(db);
+
+      expect((await migrator.migrateToLatest()).error).toBeUndefined();
+      const projects = await sql<{ id: string; name: string; is_default: number }>`
+        select id, name, is_default from projects where tenant_id = 't' order by created_at`.execute(
+        db,
+      );
+      expect(projects.rows).toEqual([
+        { id: 'w1', name: 'General', is_default: 1 },
+        { id: 'w2', name: 'Later', is_default: 0 },
+      ]);
+      const twins = await sql`select id, name, is_default from projects where tenant_id = 't3'
+        order by id`.execute(db);
+      expect(twins.rows).toEqual([
+        { id: 'w3', name: 'General', is_default: 1 },
+        { id: 'w4', name: 'Workspace 2', is_default: 0 },
+        { id: 'w5', name: 'Workspace', is_default: 0 },
+        { id: 'w6', name: 'workspace 3', is_default: 0 },
+      ]);
+      const agents = await sql`select project_id, agent_id from project_agents`.execute(db);
+      expect(agents.rows).toEqual([{ project_id: 'w1', agent_id: 'a1' }]);
+      const connectors = await sql`select project_id, connector_id from project_connectors`.execute(
+        db,
+      );
+      expect(connectors.rows).toEqual([{ project_id: 'w1', connector_id: 'c1' }]);
+      const memories = await sql`select id, project_id from memories order by id`.execute(db);
+      const [general] = (
+        await sql<{ id: string }>`select id from projects
+          where tenant_id = 't2' and is_default = 1 and name = 'General'`.execute(db)
+      ).rows;
+      // A tenant with no workspace yet gets General, so its facts belong to a project.
+      expect(memories.rows).toEqual([
+        { id: 'm1', project_id: 'w1' },
+        { id: 'm2', project_id: null },
+        { id: 'm3', project_id: general?.id },
+      ]);
+      expect(general).toBeDefined();
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
 describe('migration 0017: chat read state', () => {
   it('starts every existing chat as read', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');

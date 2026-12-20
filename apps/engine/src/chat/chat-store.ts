@@ -72,7 +72,7 @@ type MessageWithTask = MessageRow & { task_state: string | null };
 function sessionFromRow(row: SessionRow): Session {
   return {
     id: row.id,
-    workspaceId: row.workspace_id,
+    projectId: row.project_id,
     agentId: row.agent_id,
     title: row.title,
     createdAt: Number(row.created_at),
@@ -143,13 +143,13 @@ export class ChatStore {
 
   async createSession(
     tx: Tx,
-    session: { tenantId: string; workspaceId: string; agentId: string; title: string },
+    session: { tenantId: string; projectId: string; agentId: string; title: string },
   ): Promise<Session> {
     const now = this.clock.now();
     const row: SessionRow = {
       id: newId(),
       tenant_id: session.tenantId,
-      workspace_id: session.workspaceId,
+      project_id: session.projectId,
       agent_id: session.agentId,
       title: session.title,
       created_at: now,
@@ -165,10 +165,14 @@ export class ChatStore {
   }
 
   /**
-   * The latest chats, and apart from them the latest archived ones: archived chats never take
-   * the place of chats in the lists, and their open tabs still know them.
+   * The latest chats, of one agent or project if asked, and apart from them the latest archived
+   * ones: archived chats never take the place of chats in the lists, and their open tabs still
+   * know them. A project shows all of its own.
    */
-  async listSessions(tenantId: string, agentId?: string): Promise<Session[]> {
+  async listSessions(
+    tenantId: string,
+    filter: { agentId?: string; projectId?: string } = {},
+  ): Promise<Session[]> {
     const latest = (archived: boolean) => {
       let select = this.db.kysely
         .selectFrom('sessions')
@@ -177,7 +181,8 @@ export class ChatStore {
         .where('archived_at', archived ? 'is not' : 'is', null)
         .orderBy('updated_at', 'desc')
         .limit(LIST_LIMIT);
-      if (agentId) select = select.where('agent_id', '=', agentId);
+      if (filter.agentId) select = select.where('agent_id', '=', filter.agentId);
+      if (filter.projectId) select = select.where('project_id', '=', filter.projectId);
       return select.execute();
     };
     const [listed, archived] = await Promise.all([latest(false), latest(true)]);
@@ -480,6 +485,23 @@ export class ChatStore {
       .where('tenant_id', '=', tenantId)
       .where('id', '=', sessionId)
       .execute();
+  }
+
+  /** The chat now belongs to another project; its tasks go with it. */
+  async moveSession(tx: Tx, tenantId: string, sessionId: string, projectId: string): Promise<void> {
+    await tx.db
+      .updateTable('sessions')
+      .set({ project_id: projectId })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', sessionId)
+      .execute();
+    await tx.db
+      .updateTable('tasks')
+      .set({ project_id: projectId })
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', sessionId)
+      .execute();
+    await this.#publishSessionOf(tx, tenantId, sessionId);
   }
 
   async #publishSessionOf(tx: Tx, tenantId: string, sessionId: string): Promise<void> {

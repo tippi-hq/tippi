@@ -30,8 +30,8 @@ export interface EngineConfig {
   home: string;
   /** The user's home folder. */
   userHome: string;
-  /** Workspace folders, one per workspace: `~/tippi/<workspace ID>` (WS-2). */
-  workspaces: string;
+  /** Project folders, one per project: `~/tippi/<project ID>` (WS-2). */
+  projects: string;
   database: { kind: 'sqlite'; path: string } | { kind: 'postgres'; url: string };
   host: string;
   port: number;
@@ -62,7 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
   return {
     home,
     userHome,
-    workspaces: join(userHome, 'tippi'),
+    projects: join(userHome, 'tippi'),
     database: vars.TIPPI_DATABASE_URL
       ? { kind: 'postgres', url: vars.TIPPI_DATABASE_URL }
       : { kind: 'sqlite', path: join(home, 'engine.db') },

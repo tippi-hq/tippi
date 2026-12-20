@@ -31,10 +31,9 @@ const appMode = usePermissionMode();
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
 const approvals = ref<Approval[]>([]);
-const prompt = ref('');
+/** The message being written, and files for it, uploaded when it is sent (CHAT-3). */
+const { text: prompt, files } = useDraft(() => sessionId.value);
 const sending = ref(false);
-/** Files picked for the next message; uploaded when it is sent (CHAT-3). */
-const files = ref<File[]>([]);
 const paneOpen = ref(false);
 const paneTab = ref('artifacts');
 
@@ -112,6 +111,7 @@ async function load() {
     // Not the chat shown before it, while the tab closes.
     messages.value = [];
     approvals.value = [];
+    discardDraft(id);
     await closeTab(id, sessionId.value);
     return;
   } finally {
@@ -194,8 +194,7 @@ async function send() {
     const { message, reply } = await tippi.sessions.send(sessionId.value, { content, attachments });
     upsert(message);
     upsert(reply);
-    prompt.value = '';
-    files.value = [];
+    discardDraft(sessionId.value);
   });
   sending.value = false;
 }

@@ -10,10 +10,8 @@ const { open: openTab } = useChatTabs();
 const { projects, loaded: projectsLoaded, refresh: refreshProjects } = useProjects();
 const lastProject = useLastProject();
 
-const prompt = ref('');
-const files = ref<File[]>([]);
+const { text: prompt, files, agentId } = useDraft(() => NEW_CHAT_DRAFT);
 const sending = ref(false);
-const agentId = ref<string>();
 
 const project = computed(() => startingProject(projects.value, lastProject.value));
 const projectChoices = computed(() =>
@@ -32,19 +30,28 @@ const choices = computed(() =>
       agent,
     })),
 );
+/**
+ * False until agents and projects load: an agent kept with a draft may have been paused or let go
+ * since, or not be switched on in the project.
+ */
+const agentActive = computed(() => choices.value.some((choice) => choice.value === agentId.value));
 
 const { newChatAgent } = usePreferences();
 
-/** The one chosen in Settings, else the agent of the latest chat, else the first one hired. */
+/**
+ * The draft's agent while it's still active, else the one chosen in Settings, else the agent of the
+ * latest chat, else the first one hired.
+ */
 function defaultAgent() {
   const active = new Set(choices.value.map((choice) => choice.value));
+  if (agentId.value && active.has(agentId.value)) return agentId.value;
   if (active.has(newChatAgent.value)) return newChatAgent.value;
   return listed.value.find((session) => active.has(session.agentId))?.agentId ?? choices.value[0]?.value;
 }
 
 async function send() {
   const content = prompt.value.trim() || (files.value.length ? 'See the attached files.' : '');
-  if (!content || !agentId.value) return;
+  if (!content || !agentId.value || !agentActive.value) return;
   sending.value = true;
   try {
     const session = await tippi.sessions.create({ agentId: agentId.value, projectId: project.value?.id });
@@ -54,6 +61,8 @@ async function send() {
     await tippi.sessions.send(session.id, { content, attachments });
     openTab(session.id);
     await navigateTo(`/chat/${session.id}`);
+    // After leaving, so the box doesn't empty while the chat opens.
+    discardDraft(NEW_CHAT_DRAFT);
   } catch (error) {
     toast.add({ title: 'Could not start the chat', description: errorMessage(error), color: 'error' });
   } finally {
@@ -65,12 +74,16 @@ onMounted(async () => {
   if ((await tippi.models.sources()).length === 0) return navigateTo('/welcome', { replace: true });
   if (!loaded.value) await refreshAgents();
   if (!projectsLoaded.value) await refreshProjects();
-  agentId.value ??= defaultAgent();
 });
-// A project without the chosen agent switched on starts with one it has.
-watch(choices, (offered) => {
-  if (!offered.some((choice) => choice.value === agentId.value)) agentId.value = defaultAgent();
-});
+// An agent paused or let go since it was picked, or not switched on in the project, gives way to the
+// default.
+watch(
+  choices,
+  () => {
+    if (choices.value.length) agentId.value = defaultAgent();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -126,7 +139,7 @@ watch(choices, (offered) => {
             v-model="prompt"
             v-model:files="files"
             :status="sending ? 'submitted' : 'ready'"
-            :disabled="!agentId"
+            :disabled="!agentActive"
             :placeholder="choices.length ? 'Ask, or attach files' : `No agent is switched on in ${project?.name ?? 'this project'}`"
             focus-on-open
             @submit="send"

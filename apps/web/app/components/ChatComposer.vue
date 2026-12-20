@@ -12,14 +12,18 @@ const prompt = defineModel<string>({ required: true });
 const files = defineModel<File[]>('files', { required: true });
 const { sendWith } = usePreferences();
 const chatPrompt = useTemplateRef('chatPrompt');
-// Autofocus only runs on mount, and a new chat mounts the box disabled until its agent is known.
+// Autofocus only runs on mount, and the box mounts disabled until its agent is known. A draft
+// brought back is focused too, with the cursor after it, ready to carry on typing.
 watch(
   () => props.disabled,
   async (disabled) => {
-    if (disabled || !props.focusOnOpen) return;
+    if (disabled || !(props.focusOnOpen || prompt.value)) return;
     await nextTick();
-    chatPrompt.value?.textareaRef?.focus();
+    const box = chatPrompt.value?.textareaRef;
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
   },
+  { immediate: true },
 );
 // The box is styled through class: ChatPrompt hands its ui object to the textarea inside it too.
 </script>

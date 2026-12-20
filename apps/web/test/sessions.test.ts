@@ -5,11 +5,13 @@ import { computed, type Ref, ref } from 'vue';
 // The composable uses Nuxt auto-imports; stand in the few it needs.
 const states = new Map<string, Ref<unknown>>();
 const engine = new Map<string, Session>();
+const discardedDrafts: string[] = [];
 /** Lists that answer late, by project ('' for the latest of all). */
 const slow = new Set<string>();
 /** Chats the latest of all leaves out: only their project's own list has them. */
 const older = new Set<string>();
 vi.stubGlobal('computed', computed);
+vi.stubGlobal('discardDraft', (id: string) => discardedDrafts.push(id));
 vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   if (!states.has(key)) states.set(key, ref(init()));
   return states.get(key);
@@ -70,7 +72,7 @@ describe('sessions', () => {
     expect(listed.value.map((session) => session.id)).toEqual(['s2', 's1']);
   });
 
-  it('drops a chat deleted here, or in another app', async () => {
+  it('drops a chat deleted here, or in another app, with its unsent draft', async () => {
     engine.set('s3', chat('s3', 30));
     const { sessions, refresh, remove, forget } = useSessions();
     await refresh();
@@ -79,6 +81,7 @@ describe('sessions', () => {
     expect(sessions.value.map((session) => session.id)).not.toContain('s3');
     forget('s1');
     expect(sessions.value.map((session) => session.id)).toEqual(['s2']);
+    expect(discardedDrafts).toEqual(['s3', 's1']);
   });
 
   describe('while lists are on their way', () => {

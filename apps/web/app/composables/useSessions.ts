@@ -45,6 +45,7 @@ export function useSessions() {
   /** A chat deleted, here or in another app. */
   const forget = (id: string) => {
     sessions.value = sessions.value.filter((session) => session.id !== id);
+    discardDraft(id);
   };
   /** Delete a chat for good, with its files and scheduled jobs. */
   const remove = async (id: string) => {

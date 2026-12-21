@@ -124,10 +124,10 @@ export class FilesController {
     const { name } = parseInput(UploadQuery, query);
     const session = await this.engine.chat.getSession(this.engine.tenantId, parseInput(Id, id));
     if (!session) throw new NotFoundException();
-    const path = uploadPath(session.id, name);
     const bytes = parseInput(Bytes, body);
     const projectId = await this.#project(session.projectId, true);
-    await this.engine.files.write(this.engine.tenantId, projectId, path, bytes);
+    // Files of the same name each keep their own: `nov.pdf`, `nov (1).pdf` (TP-308).
+    const path = await this.engine.files.create(projectId, uploadPath(session.id, name), bytes);
     // Moving a chat holds it while its folder moves: read held, a move that took the folder
     // before this file landed has committed, and the file is left in the old project.
     const now = await transaction(this.engine.db, (tx) =>
@@ -142,8 +142,7 @@ export class FilesController {
         'This chat just moved to another project. Attach the file again.',
       );
     }
-    const stored = path.split('/').at(-1) ?? name;
-    return { name: stored, path, mediaType: mediaTypeOf(stored), size: bytes.length };
+    return { name, path, mediaType: mediaTypeOf(path), size: bytes.length };
   }
 
   /** With `open`, an archived project is refused: it is read-only. */

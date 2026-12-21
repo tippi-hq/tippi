@@ -12,12 +12,12 @@ import { defineTool, type EngineTool, type ToolContext } from './tool.js';
 const MAX_READ_BYTES = 200_000;
 
 /** Relative to the project, or absolute inside a folder the project added. */
-const ToolPath = z
+export const ToolPath = z
   .string()
   .max(4096)
   .describe('Relative to the project, or an absolute path inside a folder the project added');
 
-function projectOf(context: ToolContext): string {
+export function projectOf(context: ToolContext): string {
   if (!context.projectId) throw new Error('This task has no project');
   return context.projectId;
 }
@@ -27,8 +27,7 @@ type Place =
   | { projectId: string; path: string }
   | { projectId: string; folder: { id: string; path: string }; path: string };
 
-async function placeOf(db: Db, context: ToolContext, path: string): Promise<Place> {
-  const projectId = projectOf(context);
+export async function placeOf(db: Db, projectId: string, path: string): Promise<Place> {
   if (!isAbsolute(path)) return { projectId, path: ProjectPath.parse(path) };
   const folders = await addedFolders(db, projectId);
   const full = normalize(path);
@@ -60,7 +59,7 @@ export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): En
       input: z.object({ path: ToolPath.default('') }),
       label: ({ path }) => `Looking in ${path || 'the project'}`,
       run: async ({ path }, context) => {
-        const place = await placeOf(db, context, path);
+        const place = await placeOf(db, projectOf(context), path);
         if (!('folder' in place)) {
           return (await files.list(place.projectId, place.path)).map(({ path, kind, size }) => ({
             path,
@@ -84,11 +83,7 @@ export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): En
       input: z.object({ path: ToolPath }),
       label: ({ path }) => `Reading ${path}`,
       run: async ({ path }, context) => {
-        const place = await placeOf(db, context, path);
-        const content =
-          'folder' in place
-            ? await files.readIn(place.folder.path, place.path)
-            : await files.read(place.projectId, place.path);
+        const content = await readAt(files, await placeOf(db, projectOf(context), path));
         const truncated = content.length > MAX_READ_BYTES;
         return { path, content: content.subarray(0, MAX_READ_BYTES).toString('utf8'), truncated };
       },
@@ -102,7 +97,7 @@ export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): En
       label: ({ path }) => `Writing ${path}`,
       askFirst: { covers: () => [{ key: 'write_file', label: 'Writing files' }] },
       run: async ({ path, content }, context) => {
-        const place = await placeOf(db, context, path);
+        const place = await placeOf(db, projectOf(context), path);
         const label = `write_file: ${path}`;
         if ('folder' in place) {
           const snapshot = await snapshotBefore(snapshots, place.projectId, label, place.folder.id);
@@ -121,6 +116,13 @@ export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): En
       },
     }),
   ];
+}
+
+/** The file at a place. */
+export function readAt(files: ProjectFiles, place: Place): Promise<Buffer> {
+  return 'folder' in place
+    ? files.readIn(place.folder.path, place.path)
+    : files.read(place.projectId, place.path);
 }
 
 /** Where a session's uploads go. */

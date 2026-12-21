@@ -6,7 +6,8 @@ import type { Approval, DecideApproval, HandoverReason } from '@tippi/protocol';
  * answer holds for what the action covers: a Deny for the rest of the chat, an Always there or in
  * every chat of the project. A one-off question, such as lifting a refusal, is answered for that
  * call only. An irreversible browser action can be allowed once or always in the project; a
- * handover waits while the user does a step in the live view (TP-301).
+ * handover waits while the user does a step in the live view (TP-301). A locked PDF is unlocked
+ * by typing its password here, for the engine only (TP-308).
  */
 const props = defineProps<{ approval: Approval }>();
 const emit = defineEmits<{ decide: [answer: DecideApproval]; 'show-browser': []; 'pop-out': [] }>();
@@ -46,6 +47,13 @@ const HANDOVER_OUTCOME: Record<Approval['status'], string> = {
   done: 'Done',
   expired: 'Expired',
 };
+const UNLOCK_OUTCOME: Record<Approval['status'], string> = {
+  pending: 'Waiting for you',
+  approved: 'Unlocked',
+  declined: 'Not unlocked',
+  done: 'Unlocked',
+  expired: 'Expired',
+};
 /** What the user does in the live view, under the card's title. */
 const HANDOVER_HELP: Record<HandoverReason, string> = {
   'sign-in': 'Type it in the live view · I never see or type passwords',
@@ -55,17 +63,27 @@ const HANDOVER_HELP: Record<HandoverReason, string> = {
 };
 
 const handover = computed(() => props.approval.action.handover);
+const unlock = computed(() => props.approval.action.unlock);
 const projectWide = computed(() => props.approval.action.always === 'project');
-const once = computed(() => props.approval.action.once && !handover.value);
+const once = computed(() => props.approval.action.once && !handover.value && !unlock.value);
 const allowedInProject = computed(() => props.approval.alwaysIn === 'project');
 const outcome = computed(() => {
   if (handover.value) return HANDOVER_OUTCOME[props.approval.status];
+  if (unlock.value) return UNLOCK_OUTCOME[props.approval.status];
   if (projectWide.value) return PROJECT_OUTCOME[props.approval.status];
   if (once.value) return ONCE_OUTCOME[props.approval.status];
   return (allowedInProject.value ? IN_PROJECT_OUTCOME : OUTCOME)[props.approval.status];
 });
 const pending = computed(() => props.approval.status === 'pending');
 const covers = computed(() => props.approval.action.covers.map((scope) => scope.label).join(', '));
+
+/** Typed for the engine to open the PDF with; cleared once sent, as a wrong one is typed again. */
+const password = ref('');
+function sendPassword() {
+  if (!password.value) return;
+  emit('decide', { decision: 'approve', once: true, password: password.value });
+  password.value = '';
+}
 </script>
 
 <template>
@@ -76,13 +94,13 @@ const covers = computed(() => props.approval.action.covers.map((scope) => scope.
     <legend class="sr-only">{{ pending ? 'Approval needed' : 'Approval' }}</legend>
     <div class="flex items-center gap-2 text-[13px] font-medium text-(--strong)">
       <UIcon
-        :name="handover ? 'i-tabler-hand-stop' : pending ? 'i-tabler-alert-triangle' : 'i-tabler-shield-check'"
+        :name="handover ? 'i-tabler-hand-stop' : unlock ? 'i-tabler-lock' : pending ? 'i-tabler-alert-triangle' : 'i-tabler-shield-check'"
         class="size-3.75 shrink-0"
         :class="pending ? 'text-(--warn)' : 'text-(--icon)'"
       />
       <span class="flex-1">{{ approval.action.label }}</span>
       <span class="text-[12px] font-normal" :class="pending ? 'text-(--warn)' : 'text-(--text-3)'">
-        {{ pending && !handover ? '' : outcome }}
+        {{ pending && !handover && !unlock ? '' : outcome }}
       </span>
     </div>
 
@@ -111,6 +129,24 @@ const covers = computed(() => props.approval.action.covers.map((scope) => scope.
         />
         <UButton v-else label="Show the live view" color="warning" size="xs" @click="emit('show-browser')" />
       </div>
+    </template>
+
+    <template v-else-if="unlock">
+      <p class="text-[12.5px] text-(--text-2)">It’s locked with a password. Type it here · the agent never sees it.</p>
+      <form v-if="pending" class="flex items-center gap-1.5" @submit.prevent="sendPassword">
+        <UInput
+          v-model="password"
+          type="password"
+          autocomplete="off"
+          aria-label="PDF password"
+          placeholder="Password"
+          size="xs"
+          class="min-w-0 flex-1"
+        />
+        <UButton label="Cancel" color="neutral" variant="ghost" size="xs" @click="emit('decide', { decision: 'decline', once: true })" />
+        <UButton type="submit" label="Unlock" color="warning" size="xs" :disabled="!password" />
+      </form>
+      <p v-if="pending" class="text-[12px] text-(--text-3)">Kept for this chat until tippi restarts, never saved.</p>
     </template>
 
     <template v-else>

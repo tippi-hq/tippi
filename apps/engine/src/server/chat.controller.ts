@@ -29,6 +29,7 @@ import { UNTITLED } from '../chat/chat-store.js';
 import { deleteChat } from '../chat/delete-chat.js';
 import { transaction } from '../db/transaction.js';
 import type { Engine } from '../engine.js';
+import { decideApproval } from '../pdf/unlock.js';
 import { permissionSettings, setPermissionSettings } from '../permissions/modes.js';
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
@@ -151,7 +152,9 @@ export class ChatController {
   @Post('approvals/:id/decide')
   @HttpCode(200)
   decide(@Param('id') id: string, @Body() body: unknown): Promise<Approval> {
-    return this.engine.approvals.decide(
+    const { db, files, approvals, chat, pdfPasswords } = this.engine;
+    return decideApproval(
+      { db, files, approvals, chat, passwords: pdfPasswords },
       this.engine.tenantId,
       parseInput(Id, id),
       parseInput(DecideApproval, body),

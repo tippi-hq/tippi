@@ -20,6 +20,7 @@ import { EscalationError, recordedStep, type StageContext } from '../tasks/stage
 import { runTool, toolContextOf } from '../tools/run-tool.js';
 import { SHELL_GROUP } from '../tools/shell.js';
 import type { EngineTool } from '../tools/tool.js';
+import { PDF_LEFT_OUT } from './prompt.js';
 
 export interface CliReplyOptions {
   context: StageContext;
@@ -236,6 +237,7 @@ function promptOf(intro: string[], messages: ModelMessage[]): ContentBlock[] {
         const data = Buffer.from(part.image).toString('base64');
         images.push({ type: 'image', data, mimeType: part.mediaType });
       }
+      if (part.type === 'file') texts.push(PDF_LEFT_OUT);
       if (part.type === 'tool-call') {
         texts.push(`[Used ${part.toolName} with ${JSON.stringify(part.input)}]`);
       }

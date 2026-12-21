@@ -21,6 +21,7 @@ import { type Embedder, localEmbedder } from './memory/embedder.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
 import { Notifier } from './notifications/notifier.js';
+import { PdfPasswords, pdfTools } from './pdf/tools.js';
 import { permissionTools } from './permissions/tools.js';
 import {
   addedFolder,
@@ -99,6 +100,7 @@ interface EngineParts {
   updater: Updater;
   recentChats: RecentChats;
   browser: BrowserSetup;
+  pdfPasswords: PdfPasswords;
   autoArchive: AutoArchive;
 }
 
@@ -163,6 +165,8 @@ export class Engine {
   readonly recentChats: RecentChats;
   /** The agents' browser and the Chrome it runs (TP-301). */
   readonly browser: BrowserSetup;
+  /** Passwords the user typed to unlock PDFs, per chat, in memory only (TP-308). */
+  readonly pdfPasswords: PdfPasswords;
   /** Archives chats left without activity (TP-246). */
   readonly autoArchive: AutoArchive;
   readonly #port: { value: number };
@@ -202,6 +206,7 @@ export class Engine {
     this.#zone = parts.zone;
     this.recentChats = parts.recentChats;
     this.browser = parts.browser;
+    this.pdfPasswords = parts.pdfPasswords;
     this.autoArchive = parts.autoArchive;
     this.#port = parts.port;
   }
@@ -311,6 +316,7 @@ export class Engine {
       approvals,
       files,
     });
+    const pdfPasswords = new PdfPasswords();
     const builtInTools = [
       webFetch,
       ...shellTools({ sandbox, snapshots, files }),
@@ -334,6 +340,12 @@ export class Engine {
         subscriptions: (tenantId) => subscriptionsOf(db, tenantId),
       }),
       ...browser.tools,
+      ...pdfTools({
+        db,
+        files,
+        passwords: pdfPasswords,
+        toolsOf: async (tenantId, taskId) => (await tasks.get(tenantId, taskId))?.scope.tools ?? [],
+      }),
     ];
     const tools = toolCatalog(builtInTools, (tenantId, projectId, keys) =>
       connectors.toolsFor(tenantId, projectId, keys),
@@ -420,6 +432,7 @@ export class Engine {
       }),
       recentChats: new RecentChats({ db, events, approvals }),
       browser,
+      pdfPasswords,
       autoArchive: new AutoArchive({ db, clock, queue, chat }),
     });
   }

@@ -1,7 +1,9 @@
+import { posix } from 'node:path';
 import type { Agent, Attachment, Message } from '@tippi/protocol';
-import type { ImagePart, ModelMessage, TextPart } from 'ai';
+import type { FilePart, ImagePart, ModelMessage, TextPart } from 'ai';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
+import { pdfFacts } from '../pdf/pdf.js';
 import { addedFolders } from '../projects/added-folders.js';
 import type { ProjectFiles } from '../projects/files.js';
 import type { StoredJob } from '../schedules/job-store.js';
@@ -128,25 +130,33 @@ const INLINE_TEXT_BYTES = 20_000;
 /** Image types every vision model takes. */
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+const PDF = 'application/pdf';
+/**
+ * How much PDF one request carries, across the whole conversation: providers cap a request's
+ * size (Anthropic at 32 MB, which base64 fills a third faster) and its PDF pages (100).
+ */
+const PDF_BUDGET = { bytes: 10 * 1024 * 1024, pages: 100 };
+type PdfBudget = typeof PDF_BUDGET;
 
 /**
- * Small text attachments go into the message, marked as data, and images go in as images. Anything
- * else is named, and the agent reads it with its file tools.
+ * Small text attachments go into the message, marked as data, and images and PDFs go in as
+ * themselves. Anything else is named, and the agent reads it with its tools.
  */
 async function attachmentParts(
   deps: ConversationDeps,
   projectId: string,
   file: Attachment,
-): Promise<(TextPart | ImagePart)[]> {
-  const header = `[Attached file: ${file.path} (${file.mediaType}, ${file.size} bytes)]`;
+  budget: PdfBudget,
+): Promise<(TextPart | ImagePart | FilePart)[]> {
+  // Kept under another name when the chat had a file of its name: the agent hears both.
+  const sentAs = file.name === posix.basename(file.path) ? '' : `, sent as "${file.name}"`;
+  const header = `[Attached file: ${file.path} (${file.mediaType}, ${file.size} bytes${sentAs})]`;
+  if (file.mediaType === PDF) return pdfParts(deps, projectId, file, header, budget);
   const isText = file.mediaType.startsWith('text/') || file.mediaType === 'application/json';
   const isImage = IMAGE_TYPES.includes(file.mediaType);
   const inline =
     (isText && file.size <= INLINE_TEXT_BYTES) || (isImage && file.size <= INLINE_IMAGE_BYTES);
-  // A file deleted from the project since is still named, so the agent knows it was sent.
-  const content = inline
-    ? await deps.files.read(projectId, file.path).catch(() => undefined)
-    : undefined;
+  const content = inline ? await attachedBytes(deps, projectId, file) : undefined;
   if (!content) return [{ type: 'text', text: header }];
   if (isImage) {
     return [
@@ -156,6 +166,51 @@ async function attachmentParts(
   }
   const text = `${header}\n<file-content>\n${content.toString('utf8')}\n</file-content>`;
   return [{ type: 'text', text }];
+}
+
+/**
+ * An attachment's bytes, from the folder it was kept in: a link put there since leads nowhere
+ * else. Undefined for a file deleted since, which is still named, so the agent knows it was sent.
+ */
+function attachedBytes(
+  deps: ConversationDeps,
+  projectId: string,
+  file: Attachment,
+): Promise<Buffer | undefined> {
+  const folder = posix.dirname(file.path);
+  return deps.files.read(projectId, file.path, folder === '.' ? '' : folder).catch(() => undefined);
+}
+
+/**
+ * A PDF goes in as itself, for the model to read its text, tables and pages, while the request's
+ * budget lasts. One that is locked, encrypted or past the budget is named, and the agent reads it
+ * with read_pdf.
+ */
+async function pdfParts(
+  deps: ConversationDeps,
+  projectId: string,
+  file: Attachment,
+  header: string,
+  budget: PdfBudget,
+): Promise<(TextPart | FilePart)[]> {
+  const readIt = [{ type: 'text' as const, text: `${header} Read it with read_pdf.` }];
+  if (file.size > budget.bytes) return readIt;
+  const content = await attachedBytes(deps, projectId, file);
+  if (!content) return [{ type: 'text', text: header }];
+  // The file, not its size when it was sent: it may have changed since.
+  if (content.length > budget.bytes) return readIt;
+  const facts = await pdfFacts(content);
+  if (facts.kind === 'locked') {
+    const text = `${header} It is locked with a password: unlock it with unlock_pdf, then read it with read_pdf.`;
+    return [{ type: 'text', text }];
+  }
+  if (facts.kind !== 'open' || facts.encrypted || facts.pages > budget.pages) return readIt;
+  budget.bytes -= content.length;
+  budget.pages -= facts.pages;
+  return [
+    { type: 'text', text: header },
+    { type: 'file', data: content, mediaType: PDF, filename: file.name },
+  ];
 }
 
 /** Earlier messages in the session, then this one: the conversation is shared context. */
@@ -185,6 +240,7 @@ export async function modelMessages(
   const session = await deps.chat.getSession(tenantId, sessionId);
   const jobs = await jobsNamed(deps, tenantId, messages);
   const result: ModelMessage[] = [];
+  const attached = session ? await attachedFiles(deps, session.projectId, messages) : new Map();
   /** Per task met so far, its reply as the journal has it. */
   const replies = new Map<string, JournaledReply | undefined>();
   for (const each of messages) {
@@ -217,14 +273,32 @@ export async function modelMessages(
       result.push({ role: 'assistant', content: text });
       continue;
     }
-    const files = session
-      ? await Promise.all(
-          each.attachments.map((file) => attachmentParts(deps, session.projectId, file)),
-        )
-      : [];
-    result.push({ role: 'user', content: [{ type: 'text', text: each.content }, ...files.flat()] });
+    const files = attached.get(each.id) ?? [];
+    result.push({ role: 'user', content: [{ type: 'text', text: each.content }, ...files] });
   }
   return result;
+}
+
+/**
+ * The user's attachments in each message, as the model gets them. The newest messages are first
+ * to the PDF budget.
+ */
+async function attachedFiles(
+  deps: ConversationDeps,
+  projectId: string,
+  messages: Message[],
+): Promise<Map<string, (TextPart | ImagePart | FilePart)[]>> {
+  const budget = { ...PDF_BUDGET };
+  const byMessage = new Map<string, (TextPart | ImagePart | FilePart)[]>();
+  for (const message of messages.toReversed()) {
+    if (message.author !== 'user') continue;
+    const parts: (TextPart | ImagePart | FilePart)[] = [];
+    for (const file of message.attachments) {
+      parts.push(...(await attachmentParts(deps, projectId, file, budget)));
+    }
+    byMessage.set(message.id, parts);
+  }
+  return byMessage;
 }
 
 /** A reply's turns, tool calls and results included, and the messages it was written in. */
@@ -305,11 +379,26 @@ function ruleText(job: NamedJob): string {
   return `${when} on ${job.timeZone ? `the ${job.timeZone} clock` : "the Mac's clock"}`;
 }
 
-/** For models that read text only: each image is left out, and its name stays. */
-export function withoutImages(messages: ModelMessage[]): ModelMessage[] {
+/**
+ * For models that read text only: each image is left out and its name stays, and each PDF is
+ * left for read_pdf.
+ */
+export function withoutMedia(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((message) =>
     message.role === 'user' && Array.isArray(message.content)
-      ? { ...message, content: message.content.filter((part) => part.type !== 'image') }
+      ? {
+          ...message,
+          content: message.content.flatMap((part) =>
+            part.type === 'image'
+              ? []
+              : part.type === 'file'
+                ? [{ type: 'text' as const, text: PDF_LEFT_OUT }]
+                : [part],
+          ),
+        }
       : message,
   );
 }
+
+/** What a model that can't take a PDF reads in its place. */
+export const PDF_LEFT_OUT = '(The PDF isn’t shown here: read it with read_pdf.)';

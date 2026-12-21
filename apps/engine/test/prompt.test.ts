@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Message, Session } from '@tippi/protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { catchUp, transcript } from '../src/chat/cli-reply.js';
@@ -5,10 +8,14 @@ import {
   type ConversationDeps,
   conversation,
   localNow,
-  withoutImages,
+  PDF_LEFT_OUT,
+  withoutMedia,
 } from '../src/chat/prompt.js';
+import { systemClock } from '../src/clock.js';
 import type { Db } from '../src/db/database.js';
+import { ProjectFiles } from '../src/projects/files.js';
 import { freshDatabase } from './databases.js';
+import { LOCKED_PDF, pdfOf } from './pdfs.js';
 
 const SESSION: Session = {
   id: '01M9X77ST2TPEE8NYBYXEC5VQW',
@@ -22,6 +29,8 @@ const SESSION: Session = {
   archivedAt: null,
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const REPORT = pdfOf(['Total due 1,200.00']);
+const SIXTY_PAGES = pdfOf(Array.from({ length: 60 }, (_, index) => `Page ${index + 1}`));
 
 function userMessage(attachments: Message['attachments']): Message {
   return {
@@ -44,6 +53,11 @@ function userMessage(attachments: Message['attachments']): Message {
 const files: Record<string, Buffer> = {
   'uploads/notes.txt': Buffer.from('codename HERON'),
   'uploads/swatch.png': PNG,
+  'uploads/report.pdf': REPORT,
+  'uploads/nov (1).pdf': LOCKED_PDF,
+  'uploads/scan.pdf': Buffer.from('not a PDF'),
+  'uploads/october.pdf': SIXTY_PAGES,
+  'uploads/november.pdf': SIXTY_PAGES,
 };
 let db: Db;
 beforeAll(async () => {
@@ -71,29 +85,162 @@ describe('attachments in the conversation (CHAT-3)', () => {
   const message = userMessage([
     { name: 'notes.txt', path: 'uploads/notes.txt', mediaType: 'text/plain', size: 14 },
     { name: 'swatch.png', path: 'uploads/swatch.png', mediaType: 'image/png', size: 4 },
-    { name: 'report.pdf', path: 'uploads/report.pdf', mediaType: 'application/pdf', size: 9 },
+    {
+      name: 'report.pdf',
+      path: 'uploads/report.pdf',
+      mediaType: 'application/pdf',
+      size: REPORT.length,
+    },
+    {
+      name: 'nov.pdf',
+      path: 'uploads/nov (1).pdf',
+      mediaType: 'application/pdf',
+      size: LOCKED_PDF.length,
+    },
+    {
+      name: 'annual.pdf',
+      path: 'uploads/annual.pdf',
+      mediaType: 'application/pdf',
+      size: 11_000_000,
+    },
+    { name: 'data.bin', path: 'uploads/data.bin', mediaType: 'application/octet-stream', size: 9 },
   ]);
 
-  it('inlines text, sends images as images, and names everything else', async () => {
+  it('inlines text, sends images and PDFs as themselves, and names everything else', async () => {
     const [user] = await conversation({ ...deps, db }, 'tenant', message);
     expect(user?.role).toBe('user');
     const parts = Array.isArray(user?.content) ? user.content : [];
-    expect(parts.map((part) => part.type)).toEqual(['text', 'text', 'text', 'image', 'text']);
+    expect(parts.map((part) => part.type)).toEqual([
+      ...['text', 'text', 'text', 'image', 'text', 'file', 'text', 'text', 'text'],
+    ]);
     expect(JSON.stringify(parts[1])).toContain('codename HERON');
     expect(parts[3]).toEqual({ type: 'image', image: PNG, mediaType: 'image/png' });
     expect(JSON.stringify(parts[4])).toContain('[Attached file: uploads/report.pdf');
+    expect(parts[5]).toEqual({
+      type: 'file',
+      data: REPORT,
+      mediaType: 'application/pdf',
+      filename: 'report.pdf',
+    });
+    expect(JSON.stringify(parts[8])).toContain('[Attached file: uploads/data.bin');
   });
 
-  it('keeps an image’s name but not its bytes for text-only models', async () => {
-    const [user] = withoutImages(await conversation({ ...deps, db }, 'tenant', message));
+  it('names a locked PDF by where it was kept and what it was sent as, and says to unlock it', async () => {
+    const [user] = await conversation({ ...deps, db }, 'tenant', message);
     const parts = Array.isArray(user?.content) ? user.content : [];
-    expect(parts.some((part) => part.type === 'image')).toBe(false);
-    expect(JSON.stringify(parts)).toContain('[Attached file: uploads/swatch.png');
+    expect(parts[6]).toEqual({
+      type: 'text',
+      text: `[Attached file: uploads/nov (1).pdf (application/pdf, ${LOCKED_PDF.length} bytes, sent as "nov.pdf")] It is locked with a password: unlock it with unlock_pdf, then read it with read_pdf.`,
+    });
   });
 
-  it('hands images to CLI agents as image blocks after the transcript', async () => {
+  it('leaves a PDF too big to send whole for read_pdf', async () => {
+    const [user] = await conversation({ ...deps, db }, 'tenant', message);
+    const parts = Array.isArray(user?.content) ? user.content : [];
+    expect(JSON.stringify(parts[7])).toContain('annual.pdf');
+    expect(JSON.stringify(parts[7])).toContain('Read it with read_pdf.');
+  });
+
+  it('sends PDFs whole while the request’s budget lasts, the newest first', async () => {
+    const statement = (name: string) => ({
+      name,
+      path: `uploads/${name}`,
+      mediaType: 'application/pdf',
+      size: SIXTY_PAGES.length,
+    });
+    const earlier = {
+      ...userMessage([statement('october.pdf')]),
+      id: '01M9X9PCBF0A3H1PKKWCM3GJA1',
+    };
+    const withEarlier: ConversationDeps = {
+      ...deps,
+      db,
+      chat: { ...deps.chat, history: async () => [earlier] },
+    };
+    const [first, latest] = await conversation(
+      withEarlier,
+      'tenant',
+      userMessage([statement('november.pdf')]),
+    );
+    const parts = (each: typeof first) => (Array.isArray(each?.content) ? each.content : []);
+    // 120 pages are more than a request takes: the earlier statement is left for read_pdf.
+    expect(parts(latest).map((part) => part.type)).toEqual(['text', 'text', 'file']);
+    expect(parts(first).map((part) => part.type)).toEqual(['text', 'text']);
+    expect(JSON.stringify(parts(first)[1])).toContain('october.pdf');
+    expect(JSON.stringify(parts(first)[1])).toContain('Read it with read_pdf.');
+  });
+
+  it('sends no file that a link put in an attachment’s place leads to', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tippi-prompt-'));
+    const projectFiles = new ProjectFiles(db, systemClock, dir);
+    await projectFiles.write('tenant', SESSION.projectId, 'shared/plan.pdf', REPORT);
+    const uploads = join(projectFiles.root(SESSION.projectId), 'uploads');
+    mkdirSync(uploads, { recursive: true });
+    symlinkSync(
+      join(projectFiles.root(SESSION.projectId), 'shared', 'plan.pdf'),
+      join(uploads, 'nov.pdf'),
+    );
+    const linked = {
+      name: 'nov.pdf',
+      path: 'uploads/nov.pdf',
+      mediaType: 'application/pdf',
+      size: 9,
+    };
+    const [user] = await conversation(
+      { ...deps, db, files: projectFiles },
+      'tenant',
+      userMessage([linked]),
+    );
+    const parts = Array.isArray(user?.content) ? user.content : [];
+    expect(parts.map((part) => part.type)).toEqual(['text', 'text']);
+  });
+
+  it('weighs a PDF by what is on disk, not the size it was sent at', async () => {
+    const grown = {
+      name: 'report.pdf',
+      path: 'uploads/report.pdf',
+      mediaType: 'application/pdf',
+      size: 1,
+    };
+    const big = Buffer.concat([REPORT, Buffer.alloc(11 * 1024 * 1024)]);
+    const withBig: ConversationDeps = {
+      ...deps,
+      db,
+      files: { read: async () => big },
+    };
+    const [user] = await conversation(withBig, 'tenant', userMessage([grown]));
+    const parts = Array.isArray(user?.content) ? user.content : [];
+    expect(parts.map((part) => part.type)).toEqual(['text', 'text']);
+    expect(JSON.stringify(parts[1])).toContain('Read it with read_pdf.');
+  });
+
+  it('leaves a PDF it can’t read for read_pdf, rather than failing the reply', async () => {
+    const scan = {
+      name: 'scan.pdf',
+      path: 'uploads/scan.pdf',
+      mediaType: 'application/pdf',
+      size: 9,
+    };
+    const [user] = await conversation({ ...deps, db }, 'tenant', userMessage([scan]));
+    const parts = Array.isArray(user?.content) ? user.content : [];
+    expect(parts[1]).toEqual({
+      type: 'text',
+      text: '[Attached file: uploads/scan.pdf (application/pdf, 9 bytes)] Read it with read_pdf.',
+    });
+  });
+
+  it('keeps an image’s name but not its bytes, and leaves PDFs for read_pdf, for text-only models', async () => {
+    const [user] = withoutMedia(await conversation({ ...deps, db }, 'tenant', message));
+    const parts = Array.isArray(user?.content) ? user.content : [];
+    expect(parts.some((part) => part.type === 'image' || part.type === 'file')).toBe(false);
+    expect(JSON.stringify(parts)).toContain('[Attached file: uploads/swatch.png');
+    expect(parts).toContainEqual({ type: 'text', text: PDF_LEFT_OUT });
+  });
+
+  it('hands images to CLI agents as image blocks after the transcript, and PDFs to read_pdf', async () => {
     const blocks = transcript('Be brief.', await conversation({ ...deps, db }, 'tenant', message));
     expect(blocks.map((block) => block.type)).toEqual(['text', 'image']);
+    expect(blocks[0]?.type === 'text' && blocks[0].text).toContain(PDF_LEFT_OUT);
     expect(blocks[1]).toEqual({
       type: 'image',
       data: PNG.toString('base64'),

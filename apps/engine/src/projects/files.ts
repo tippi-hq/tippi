@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   open,
@@ -44,6 +45,8 @@ export class ProjectFileMissingError extends Error {
 }
 
 const ARTIFACTS = 'artifacts/';
+/** How many files of one name `create` keeps in a folder. */
+const MAX_COPIES = 1000;
 /** Engine bookkeeping inside the project: artifact versions. Read-only in the sandbox. */
 const INTERNAL = '.tippi';
 const VERSIONS = `${INTERNAL}/versions`;
@@ -139,9 +142,17 @@ export class ProjectFiles {
     return listDir(dir, await realpath(this.root(projectId)), path === '');
   }
 
-  async read(projectId: string, path: string): Promise<Buffer> {
+  /**
+   * With `within`, a folder in the project, the file must really be in that folder, which must
+   * really be where it says: no link leads in or out.
+   */
+  async read(projectId: string, path: string, within?: string): Promise<Buffer> {
     try {
-      return await readNoFollow(await this.#real(projectId, path));
+      const full = await this.#real(projectId, path);
+      if (within !== undefined && !(await this.#holds(projectId, within, full))) {
+        throw new ProjectPathError(path, `Not a file in ${within}`);
+      }
+      return await readNoFollow(full);
     } catch (error) {
       if (isMissing(error)) throw new ProjectFileMissingError(path);
       throw error;
@@ -162,6 +173,14 @@ export class ProjectFiles {
     return full;
   }
 
+  async #holds(projectId: string, folder: string, full: string): Promise<boolean> {
+    const real = await this.#real(projectId, folder);
+    const where = relative(await realpath(this.root(projectId)), real)
+      .split(sep)
+      .join('/');
+    return where === folder && full.startsWith(real + sep);
+  }
+
   /** Write a file. Under `artifacts/`, the new content becomes the next version. */
   async write(
     tenantId: string,
@@ -176,6 +195,46 @@ export class ProjectFiles {
     if (!path.startsWith(ARTIFACTS)) return { path, size: content.length, version: null };
     const version = await this.#recordVersion(tenantId, projectId, path, content, taskId);
     return { path, size: content.length, version };
+  }
+
+  /**
+   * Write a new file, never over one that is there: `nov.pdf` is kept as `nov (1).pdf`, then
+   * `nov (2).pdf`, if those are taken. Returns the path it was kept at.
+   */
+  async create(projectId: string, path: string, content: Buffer): Promise<string> {
+    // The folder, not the file: a link already at the name is a name taken, never followed.
+    const folder = await this.#real(projectId, posix.dirname(path), { write: true });
+    // Every name tried is in this folder: none goes where git runs scripts from.
+    if (await isGitHook(join(folder, posix.basename(path)))) {
+      throw new ProjectPathError(
+        path,
+        'Git runs the files in this folder, so tippi doesn’t write them',
+      );
+    }
+    await mkdir(folder, { recursive: true });
+    const temp = join(folder, `.tippi-${newId()}.tmp`);
+    await writeFile(temp, content, { flag: 'wx' });
+    try {
+      const extension = posix.extname(path);
+      const stem = posix.basename(path, extension);
+      for (let copy = 0; copy < MAX_COPIES; copy++) {
+        const name = copy === 0 ? `${stem}${extension}` : `${stem} (${copy})${extension}`;
+        // The folder may have been swapped for a symlink since it was checked.
+        if ((await realpath(folder)) !== folder) throw new ProjectPathError(path);
+        // A link fails if the name is taken, so two uploads at once never get the same one.
+        const taken = await link(temp, join(folder, name)).then(
+          () => false,
+          (error: unknown) => {
+            if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return true;
+            throw error;
+          },
+        );
+        if (!taken) return posix.join(posix.dirname(path), name);
+      }
+      throw new ProjectError(`Too many files named ${posix.basename(path)} here`, 'conflict');
+    } finally {
+      await rm(temp, { force: true });
+    }
   }
 
   /** Delete a file or folder. A symlink is removed itself, never what it points to. */

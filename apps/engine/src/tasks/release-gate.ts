@@ -104,6 +104,7 @@ export function releaseGate(
       if (verdict === 'ask' && sessionId) {
         const asked = (await tool.askFirst?.describe?.(pinned, context)) ?? label;
         const handover = await tool.askFirst?.handover?.(pinned, context);
+        const unlock = tool.askFirst?.unlock?.(pinned);
         approval = await transaction(deps.db, async (tx) => {
           // Judged again with the chat held, in case an answer landed meanwhile.
           await lockChat(deps.db, tx, task.tenantId, sessionId);
@@ -125,6 +126,7 @@ export function releaseGate(
               once,
               always,
               ...(handover ? { handover } : {}),
+              ...(unlock ? { unlock } : {}),
             },
           });
         });

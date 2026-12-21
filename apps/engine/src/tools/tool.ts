@@ -25,8 +25,10 @@ export interface ToolContext {
 export const SELF_GROUP = 'self';
 /** The browser, which every agent has too (TP-301). */
 export const BROWSER_GROUP = 'browser';
+/** Reading PDFs: every agent can read those attached in its chat (TP-308). */
+export const PDF_GROUP = 'pdf';
 /** Groups no agent needs granted. */
-export const EVERY_AGENT: readonly string[] = [SELF_GROUP, BROWSER_GROUP];
+export const EVERY_AGENT: readonly string[] = [SELF_GROUP, BROWSER_GROUP, PDF_GROUP];
 
 /**
  * A tool the engine runs on an agent's behalf. The engine checks the agent's scope before
@@ -73,6 +75,8 @@ export interface EngineTool<Input = unknown> {
     pin?(input: Input, context: ToolContext): Promise<Input>;
     /** The call hands a browser tab to the user, who finishes a step only they can do. */
     handover?(input: Input, context: ToolContext): Promise<Handover>;
+    /** The call asks the user to type a locked PDF's password on its card. */
+    unlock?(input: Input): { path: string };
     /** More scope keys whose refusal in the chat refuses this call too. */
     refusedBy?(input: Input): string[];
     /** Every call asks, whatever the mode, and the answer holds for that call only. */

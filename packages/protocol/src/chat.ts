@@ -87,6 +87,7 @@ export const MessagePart = z.discriminatedUnion('type', [
 ]);
 export type MessagePart = z.infer<typeof MessagePart>;
 
+/** `name` is the file's name as the user sent it; `path` is where it was kept, unique in the chat. */
 export const Attachment = z.object({
   name: z.string(),
   path: z.string(),
@@ -153,6 +154,8 @@ export const Approval = z.object({
     always: z.enum(['chat', 'project']).default('chat'),
     /** A browser tab handed to the user, approved as the page moves on or when handed back. */
     handover: Handover.optional(),
+    /** A locked PDF the user unlocks by typing its password on the card (TP-308). */
+    unlock: z.object({ path: z.string() }).optional(),
   }),
   /** `expired`: the agent stopped waiting before the user decided, so nothing was done. */
   status: z.enum(['pending', 'approved', 'declined', 'done', 'expired']),
@@ -171,6 +174,8 @@ export type Approval = z.infer<typeof Approval>;
 export const DecideApproval = z.object({
   decision: z.enum(['approve', 'decline']),
   once: z.boolean().optional(),
+  /** An unlock card's password. It opens the PDF in the engine and is never stored. */
+  password: z.string().min(1).max(1024).optional(),
   alwaysIn: AlwaysIn.optional(),
 });
 export type DecideApproval = z.infer<typeof DecideApproval>;

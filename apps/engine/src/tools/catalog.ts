@@ -16,7 +16,7 @@ export type ConnectorToolLookup = (
 ) => Promise<readonly EngineTool[]>;
 
 /**
- * Built-in tools by the task's tool groups (and the `self` and browser tools every agent has), plus the tools
+ * Built-in tools by the task's tool groups (and the `self`, browser and PDF tools every agent has), plus the tools
  * of the connectors it may use in its project. A task outside any project gets none of those.
  */
 export function toolCatalog(

@@ -26,7 +26,7 @@ export function approvalDecided(approvals: Approvals): WaitCheck {
 export class ApprovalError extends Error {
   constructor(
     message: string,
-    readonly code: 'not-found' | 'conflict',
+    readonly code: 'not-found' | 'conflict' | 'invalid',
   ) {
     super(message);
     this.name = 'ApprovalError';

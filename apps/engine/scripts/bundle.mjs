@@ -141,8 +141,15 @@ async function notices(dirs) {
   const sections = [];
   for (const dir of dirs.sort()) {
     const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-    const files = (await readdir(dir)).filter((file) => /^(licen[cs]e|copying|notice)/i.test(file));
-    const texts = await Promise.all(files.map((file) => readFile(join(dir, file), 'utf8')));
+    const files = (await readdir(dir))
+      .filter((file) => /^(licen[cs]e|copying|notice)/i.test(file))
+      .map((file) => join(dir, file));
+    // Notices of code a package vendors, as unpdf keeps PDF.js's and its decoders'.
+    const vendored = join(dir, 'dist', 'licenses');
+    if (existsSync(vendored)) {
+      files.push(...(await readdir(vendored)).sort().map((file) => join(vendored, file)));
+    }
+    const texts = await Promise.all(files.map((file) => readFile(file, 'utf8')));
     const heading = `${manifest.name}@${manifest.version} (${manifest.license ?? 'see package'})`;
     sections.push([heading, ...texts.map((text) => text.trim())].join('\n\n'));
   }

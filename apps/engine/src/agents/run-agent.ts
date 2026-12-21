@@ -2,7 +2,7 @@ import { type Agent, LocalSourceKind, SubscriptionSourceKind } from '@tippi/prot
 import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
 import { type CliResume, cliReply } from '../chat/cli-reply.js';
-import { withoutImages } from '../chat/prompt.js';
+import { withoutMedia } from '../chat/prompt.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
@@ -116,9 +116,9 @@ export async function runAgent(
   };
 
   const runOn = async (target: ModelTarget): Promise<string> => {
-    // Local models mostly read text only, and an image would fail the whole reply.
+    // Local models mostly read text only, and an image or PDF would fail the whole reply.
     const textOnly = LocalSourceKind.safeParse(target.kind).success;
-    const messages = textOnly ? withoutImages(options.messages) : options.messages;
+    const messages = textOnly ? withoutMedia(options.messages) : options.messages;
     const tools = textOnly ? allTools.filter((each) => !SEES_IMAGES.has(each.name)) : allTools;
     if (SubscriptionSourceKind.safeParse(target.kind).success) {
       // A CLI agent can't be paused, so its gated calls are held open until the user decides.

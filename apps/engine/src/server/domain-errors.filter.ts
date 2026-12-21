@@ -29,7 +29,9 @@ export class DomainErrorsFilter extends BaseExceptionFilter {
 }
 
 function statusFor(error: unknown): number | undefined {
-  if (error instanceof ApprovalError) return error.code === 'not-found' ? 404 : 409;
+  if (error instanceof ApprovalError) {
+    return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
+  }
   if (error instanceof ChatError) return error.code === 'not-found' ? 404 : 409;
   if (error instanceof HireError) return 400;
   if (error instanceof MissingSourceError) return 404;

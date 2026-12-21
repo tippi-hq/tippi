@@ -1,4 +1,5 @@
 import {
+  DEFAULT_AUTO_ARCHIVE_DAYS,
   DEFAULT_PROJECT_ICON,
   ModelChain,
   type NewProject,
@@ -20,7 +21,7 @@ import { ProjectError } from './project-error.js';
 
 export const DEFAULT_PROJECT = 'General';
 /** Jobs that will still run, or could again. */
-const LIVE_JOBS = ['active', 'paused'];
+export const LIVE_JOBS = ['active', 'paused'];
 
 export interface ProjectStoreDeps {
   db: Db;
@@ -123,6 +124,8 @@ export class ProjectStore {
         models: parseJson(ModelChain, row.models, 'projects.models'),
         isDefault: row.is_default === 1,
         archivedAt: row.archived_at === null ? null : Number(row.archived_at),
+        autoArchive: row.auto_archive === 1,
+        autoArchiveDays: Number(row.auto_archive_days),
         folder: withTilde(
           projectDir(this.deps.folders.projectsRoot, row.id),
           this.deps.folders.home,
@@ -251,6 +254,8 @@ export class ProjectStore {
           icon: input.icon ?? DEFAULT_PROJECT_ICON,
           instructions: input.instructions ?? '',
           models: JSON.stringify(input.models ?? []),
+          auto_archive: input.autoArchive === false ? 0 : 1,
+          auto_archive_days: input.autoArchiveDays ?? DEFAULT_AUTO_ARCHIVE_DAYS,
         })
         .execute();
       await this.#setAgents(
@@ -287,6 +292,8 @@ export class ProjectStore {
           icon: change.icon,
           instructions: change.instructions,
           models: change.models && JSON.stringify(change.models),
+          auto_archive: change.autoArchive === undefined ? undefined : Number(change.autoArchive),
+          auto_archive_days: change.autoArchiveDays,
           updated_at: this.deps.clock.now(),
         })
         .where('tenant_id', '=', tenantId)
@@ -341,6 +348,8 @@ export class ProjectStore {
       models: source.models,
       agentIds: source.agentIds,
       connectorIds: source.connectorIds,
+      autoArchive: source.autoArchive,
+      autoArchiveDays: source.autoArchiveDays,
     });
   }
 
@@ -514,6 +523,9 @@ function newRow(tenantId: string, id: string, name: string, now: number): Projec
     models: '[]',
     is_default: 0,
     archived_at: null,
+    auto_archive: 1,
+    auto_archive_days: DEFAULT_AUTO_ARCHIVE_DAYS,
+    unarchived_at: null,
     created_at: now,
     updated_at: now,
   };

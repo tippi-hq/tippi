@@ -42,12 +42,18 @@ export class ProjectsController {
   }
 
   @Patch('projects/:id')
-  update(@Param('id') id: string, @Body() body: unknown): Promise<Project> {
-    return this.engine.projects.update(
+  async update(@Param('id') id: string, @Body() body: unknown): Promise<Project> {
+    const change = parseInput(UpdateProject, body);
+    const project = await this.engine.projects.update(
       this.engine.tenantId,
       parseInput(Id, id),
-      parseInput(UpdateProject, body),
+      change,
     );
+    // Switched on, or fewer days: chats already past them are archived now, not within the hour.
+    if (change.autoArchive !== undefined || change.autoArchiveDays !== undefined) {
+      await this.engine.autoArchive.soon(this.engine.tenantId);
+    }
+    return project;
   }
 
   @Delete('projects/:id')

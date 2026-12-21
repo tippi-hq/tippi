@@ -3,6 +3,7 @@ import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
 import { type BrowserSetup, createBrowserSetup } from './browser/setup.js';
 import { Approvals, approvalDecided } from './chat/approvals.js';
+import { AutoArchive } from './chat/auto-archive.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { ChatNamer } from './chat/chat-title.js';
@@ -98,6 +99,7 @@ interface EngineParts {
   updater: Updater;
   recentChats: RecentChats;
   browser: BrowserSetup;
+  autoArchive: AutoArchive;
 }
 
 /** How often to look for the Mac moving time zones. */
@@ -161,6 +163,8 @@ export class Engine {
   readonly recentChats: RecentChats;
   /** The agents' browser and the Chrome it runs (TP-301). */
   readonly browser: BrowserSetup;
+  /** Archives chats left without activity (TP-246). */
+  readonly autoArchive: AutoArchive;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -198,6 +202,7 @@ export class Engine {
     this.#zone = parts.zone;
     this.recentChats = parts.recentChats;
     this.browser = parts.browser;
+    this.autoArchive = parts.autoArchive;
     this.#port = parts.port;
   }
 
@@ -415,6 +420,7 @@ export class Engine {
       }),
       recentChats: new RecentChats({ db, events, approvals }),
       browser,
+      autoArchive: new AutoArchive({ db, clock, queue, chat }),
     });
   }
 
@@ -448,6 +454,7 @@ export class Engine {
       this.#workers.push(worker);
     }
     await scheduleCleanup(this.db, this.queue, this.tenantId, this.clock.now());
+    await this.autoArchive.soon(this.tenantId);
     await this.browser.start();
     // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
     process.env.TZ = this.#zone.value;
@@ -487,6 +494,7 @@ export class Engine {
     if (job.taskId) return this.runner.handle(job, context);
     if (job.kind === FIRE_JOB) return this.runs.fire(job, context);
     if (job.kind === RETRY_JOB) return this.runs.retry(job, context);
+    if (AutoArchive.owns(job)) return this.autoArchive.run(job.tenantId, context);
     if (job.kind === CLEANUP_JOB) {
       return runCleanup(this.snapshots, this.queue, this.tenantId, () => this.clock.now(), context);
     }

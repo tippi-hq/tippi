@@ -233,6 +233,7 @@ Each journey lists its acceptance criteria.
 - **CHAT-1** One task per message. The conversation is shared context.
 - **CHAT-2** Streaming replies, visible tool activity, stop and retry.
 - **CHAT-3** File attachments. Artifacts preview inline.
+- **CHAT-4** Chats can be archived and unarchived. An archived chat can be read but not continued. Each project archives chats left without activity for a number of days, set in its settings: 30 by default, on in every project. Chats with scheduled jobs, unfinished work, or a question waiting on the user are never auto-archived. *(Added 2026-12-20, TP-246.)*
 
 ### Projects, sandboxes and files
 - **WS-1** A project holds chats, files, memory and instructions. Agents and connector accounts are added once for the app and switched on per project. *(Changed 2026-12-20, TP-280: workspaces became projects.)*

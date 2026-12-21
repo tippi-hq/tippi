@@ -46,6 +46,9 @@ export type ProjectIcon = z.infer<typeof ProjectIcon>;
 /** Unique among the user's projects, ignoring case. */
 export const ProjectName = z.string().trim().min(1).max(60);
 export const ProjectInstructions = z.string().max(20_000);
+/** Days a chat can go without activity before it is archived (TP-246). */
+export const AutoArchiveDays = z.number().int().min(1).max(365);
+export const DEFAULT_AUTO_ARCHIVE_DAYS = 30;
 
 /** A folder outside ~/tippi that the project's agents may work in, by its absolute path. */
 export const ProjectFolder = z.object({
@@ -66,6 +69,9 @@ export const Project = z.object({
   isDefault: z.boolean(),
   /** Archived projects are read-only and their scheduled jobs are paused. */
   archivedAt: Timestamp.nullable(),
+  /** Archive chats left without activity for `autoArchiveDays`. */
+  autoArchive: z.boolean(),
+  autoArchiveDays: AutoArchiveDays,
   /** The project's own folder, for showing: `~/tippi/<id>`, with `~` for the home folder. */
   folder: z.string(),
   folders: z.array(ProjectFolder),
@@ -92,6 +98,8 @@ export const NewProject = z.object({
   agentIds: z.array(Id).max(500).optional(),
   connectorIds: z.array(Id).max(500).optional(),
   folders: z.array(z.string().min(1).max(4096)).max(50).optional(),
+  autoArchive: z.boolean().optional(),
+  autoArchiveDays: AutoArchiveDays.optional(),
 });
 export type NewProject = z.infer<typeof NewProject>;
 
@@ -102,6 +110,8 @@ export const UpdateProject = z.object({
   models: ModelChain.optional(),
   agentIds: z.array(Id).max(500).optional(),
   connectorIds: z.array(Id).max(500).optional(),
+  autoArchive: z.boolean().optional(),
+  autoArchiveDays: AutoArchiveDays.optional(),
 });
 export type UpdateProject = z.infer<typeof UpdateProject>;
 

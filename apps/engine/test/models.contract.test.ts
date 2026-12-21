@@ -78,6 +78,9 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
           models: JSON.stringify(chain),
           is_default: 0,
           archived_at: null,
+          auto_archive: 1,
+          auto_archive_days: 30,
+          unarchived_at: null,
           created_at: 1,
           updated_at: 1,
         })

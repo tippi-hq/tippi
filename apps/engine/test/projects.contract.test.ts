@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { modelChain } from '../src/agents/model-chain.js';
 import { loadRoles } from '../src/agents/roles.js';
+import { AutoArchive } from '../src/chat/auto-archive.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { searchChats } from '../src/chat/search.js';
 import { transaction } from '../src/db/transaction.js';
@@ -29,6 +30,7 @@ import { defaultModels, TEST_MODEL } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
   let harness: Harness;
@@ -44,6 +46,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
   let stopped: string[];
   let browserCalls: string[];
   let scheduler: Scheduler;
+  let autoArchive: AutoArchive;
 
   beforeEach(async () => {
     let now = 1_000_000;
@@ -57,6 +60,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     jobs = new JobStore({ db, clock, queue, events: harness.events, zone: () => 'UTC' });
     const runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs, projects });
     scheduler = new Scheduler({ db, clock, agents, projects, jobs, runs });
+    autoArchive = new AutoArchive({ db, clock, queue, chat });
     files = new ProjectFiles(db, clock, dir);
     forgotten = [];
     stopped = [];
@@ -141,6 +145,8 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       icon: 'rocket',
       isDefault: false,
       archivedAt: null,
+      autoArchive: true,
+      autoArchiveDays: 30,
       folder: join(dir, site.id),
     });
     expect([...site.agentIds].sort()).toEqual([ada.id, max.id].sort());
@@ -165,11 +171,14 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     expect(updated.agentIds).toHaveLength(2);
     expect(events).toContainEqual({ type: 'project', project: updated });
 
+    await projects.update(TENANT, site.id, { autoArchive: false, autoArchiveDays: 14 });
     const copy = await projects.duplicate(TENANT, site.id, 'Website relaunch copy');
     expect(copy).toMatchObject({
       name: 'Website relaunch copy',
       icon: 'rocket',
       instructions: 'Write in British English.',
+      autoArchive: false,
+      autoArchiveDays: 14,
       chats: 0,
     });
   });
@@ -277,6 +286,24 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     expect(hiredChat.projectId).toBe(launch.id);
     expect(await projects.projectForChat(TENANT, undefined, agent)).toBe(launch.id);
     await expect(projects.projectForChat(TENANT, general, agent)).rejects.toThrow('archived');
+  });
+
+  it('counts a chat’s days for auto-archive again from when its project is unarchived', async () => {
+    const { agent, session } = await hire('Ada');
+    const launch = await projects.create(TENANT, { name: 'Launch' });
+    const inLaunch = await newChat(launch.id, agent.id);
+    await harness.db.kysely
+      .updateTable('sessions')
+      .set({ updated_at: -40 * DAY_MS })
+      .where('tenant_id', '=', TENANT)
+      .execute();
+    await lifecycle.archive(TENANT, launch.id);
+    await lifecycle.unarchive(TENANT, launch.id);
+
+    await autoArchive.sweep(TENANT);
+    expect((await chat.getSession(TENANT, inLaunch.id))?.archivedAt).toBeNull();
+    // General was never archived: its chat idle as long is.
+    expect((await chat.getSession(TENANT, session.id))?.archivedAt).not.toBeNull();
   });
 
   it('takes changes to a project made at the same moment, one after the other', async () => {

@@ -157,6 +157,7 @@ export class ChatStore {
       seen_at: now,
       permission_mode: null,
       archived_at: null,
+      unarchived_at: null,
     };
     await tx.db.insertInto('sessions').values(row).execute();
     const created = sessionFromRow(row);
@@ -201,13 +202,16 @@ export class ChatStore {
     return transaction(this.db, async (tx) => {
       const current = await this.getSession(tenantId, id, tx);
       if (!current) return undefined;
+      const now = this.clock.now();
       // Archiving an archived chat keeps the time it was first archived.
-      const archivedAt = change.archived ? (current.archivedAt ?? this.clock.now()) : null;
+      const archivedAt = change.archived ? (current.archivedAt ?? now) : null;
+      const unarchiving = change.archived === false && current.archivedAt !== null;
       await tx.db
         .updateTable('sessions')
         .set({
           title: change.title,
           archived_at: change.archived === undefined ? undefined : archivedAt,
+          unarchived_at: unarchiving ? now : undefined,
         })
         .where('tenant_id', '=', tenantId)
         .where('id', '=', id)
@@ -216,6 +220,17 @@ export class ChatStore {
       if (updated) this.#publishSession(tx, tenantId, updated);
       return updated;
     });
+  }
+
+  /** Archive the chat in the caller's transaction, as auto-archive does (TP-246). */
+  async archiveIn(tx: Tx, tenantId: string, id: string): Promise<void> {
+    await tx.db
+      .updateTable('sessions')
+      .set({ archived_at: this.clock.now() })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .execute();
+    await this.#publishSessionOf(tx, tenantId, id);
   }
 
   /** Delete the chat with its messages, approval requests and the answers that held in it. */

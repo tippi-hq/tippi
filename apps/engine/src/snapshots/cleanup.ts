@@ -4,7 +4,7 @@ import type { Queue } from '../queue/queue.js';
 import type { JobContext } from '../queue/worker.js';
 import type { Snapshots } from './snapshots.js';
 
-/** The daily snapshot cleanup: the only maintenance job so far. */
+/** The daily snapshot cleanup; the hourly auto-archive sweep is a maintenance job too. */
 export const CLEANUP_JOB = 'maintenance';
 
 /** The next local midnight after `now`, in the process's zone (the Mac's). */

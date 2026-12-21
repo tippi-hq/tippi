@@ -57,6 +57,11 @@ export interface ProjectRow {
   /** 1 for the project new chats start in until another is picked: it can't be deleted. */
   is_default: number;
   archived_at: number | null;
+  /** 1 to archive chats left without activity for `auto_archive_days`. */
+  auto_archive: number;
+  auto_archive_days: number;
+  /** When the project was last unarchived: its chats count their days from then too. */
+  unarchived_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -118,8 +123,10 @@ export interface SessionRow {
   seen_at: number;
   /** `auto`, `manual`, or null for its agent's mode. */
   permission_mode: string | null;
-  /** When the user archived the chat; null while it is in their lists. */
+  /** When the chat was archived, by the user or by auto-archive; null while it is listed. */
   archived_at: number | null;
+  /** When the chat was last unarchived: auto-archive counts its days from then too. */
+  unarchived_at: number | null;
 }
 
 export interface MessageRow {

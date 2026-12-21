@@ -19,6 +19,8 @@ const project = (id: string, extra: Partial<Project> = {}): Project => ({
   models: [],
   isDefault: false,
   archivedAt: null,
+  autoArchive: true,
+  autoArchiveDays: 30,
   folder: `/tippi/${id}`,
   folders: [],
   agentIds: [],

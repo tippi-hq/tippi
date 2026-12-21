@@ -377,9 +377,12 @@ export class ProjectLifecycle {
   }
 
   async #setArchived(tx: Tx, tenantId: string, id: string, at: number | null): Promise<void> {
+    const now = this.deps.clock.now();
     await tx.db
       .updateTable('projects')
-      .set({ archived_at: at, updated_at: this.deps.clock.now() })
+      // Unarchived, its chats count their days for auto-archive from now, or the first sweep
+      // would archive what the user came back for.
+      .set({ archived_at: at, unarchived_at: at === null ? now : undefined, updated_at: now })
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();

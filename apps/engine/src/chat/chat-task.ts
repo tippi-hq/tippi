@@ -195,6 +195,8 @@ export class ChatService {
       // deadlock with it: a chat deleted meanwhile undoes the retry.
       const held = await this.deps.chat.lockSession(tx, tenantId, reply.sessionId);
       if (!held) throw new ChatError('Session not found', 'not-found');
+      // Archived meanwhile, by the user or auto-archive: it takes no new work.
+      if (held.archivedAt !== null) throw new ChatError(ARCHIVED, 'conflict');
       // Moved to another project meanwhile: the reply would have started in the old one.
       if (held.projectId !== session.projectId) {
         throw new ChatError('This chat just moved. Retry the reply again.', 'conflict');

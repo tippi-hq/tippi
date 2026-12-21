@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Message, ServerEvent } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { ModelFailure } from '../src/agents/model-failure.js';
@@ -512,6 +512,26 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect(listed.at(0)?.title).toBe(`Chat ${LIST_LIMIT - 1}`);
     expect(listed.at(-2)?.title).toBe(`Chat ${LIST_LIMIT + 1}`);
     expect(await chat.listSessions(TENANT, { agentId: 'another-agent' })).toEqual([]);
+  });
+
+  it('retries nothing in a chat archived while the retry stops its reply', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
+    await reply(sent.reply.id, 'complete');
+    // Auto-archive's sweep runs between the retry's first look and its transaction.
+    const kill = harness.runner.kill.bind(harness.runner);
+    vi.spyOn(harness.runner, 'kill').mockImplementationOnce(async (tenantId, taskId) => {
+      await chat.updateSession(TENANT, session.id, { archived: true });
+      return kill(tenantId, taskId);
+    });
+
+    await expect(service.retry(TENANT, sent.reply.id)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    expect((await chat.listMessages(TENANT, session.id)).at(-1)).toMatchObject({
+      id: sent.reply.id,
+      status: 'complete',
+    });
   });
 
   it('lets running work finish in an archived chat, but takes no new messages or retries', async () => {

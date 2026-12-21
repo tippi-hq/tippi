@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Project } from '@tippi/protocol';
+import { AutoArchiveDays, type Project } from '@tippi/protocol';
 
 /** A project's settings, folders, model, what is in it, and Duplicate, Archive and Delete. */
 const props = defineProps<{ project: Project }>();
@@ -12,6 +12,7 @@ const { agents } = useAgents();
 
 const name = ref(props.project.name);
 const instructions = ref(props.project.instructions);
+const days = ref(String(props.project.autoArchiveDays));
 const folder = ref('');
 const connectorNames = ref<string[]>([]);
 const readOnly = computed(() => props.project.archivedAt !== null);
@@ -20,6 +21,7 @@ watch(
   (project) => {
     name.value = project.name;
     instructions.value = project.instructions;
+    days.value = String(project.autoArchiveDays);
   },
 );
 
@@ -51,6 +53,14 @@ async function saveName() {
   const next = name.value.trim();
   if (next === props.project.name) return;
   if (!next || !(await save({ name: next }, 'Could not rename the project'))) name.value = props.project.name;
+}
+async function saveDays() {
+  const next = Number(days.value);
+  if (next === props.project.autoArchiveDays) return;
+  const valid = AutoArchiveDays.safeParse(next).success;
+  if (!valid || !(await save({ autoArchiveDays: next }, 'Could not change the days'))) {
+    days.value = String(props.project.autoArchiveDays);
+  }
 }
 function saveInstructions() {
   if (instructions.value !== props.project.instructions) return save({ instructions: instructions.value });
@@ -176,6 +186,38 @@ onMounted(() =>
       </div>
     </SettingsSection>
 
+    <SettingsSection title="Chats" description="Archived chats can be read and unarchived any time from the Chats tab.">
+      <SettingsRow label="Auto-archive inactive chats" description="Keeps the sidebar clean.">
+        <USwitch
+          :model-value="project.autoArchive"
+          :disabled="readOnly"
+          aria-label="Auto-archive inactive chats"
+          @update:model-value="(on: boolean) => save({ autoArchive: on }, 'Could not change auto-archive')"
+        />
+      </SettingsRow>
+      <SettingsRow label="Archive after" description="Days a chat can go without any activity.">
+        <UInput
+          v-model="days"
+          type="number"
+          min="1"
+          max="365"
+          :disabled="readOnly || !project.autoArchive"
+          aria-label="Days without activity before archiving"
+          class="w-16"
+          :ui="{ base: 'text-end tabular-nums' }"
+          @blur="saveDays"
+          @keydown.enter="saveDays"
+        />
+        <span class="text-[12.5px] text-(--text-2)">days</span>
+      </SettingsRow>
+      <div class="flex items-start gap-2.5 px-3.5 py-2.5">
+        <UIcon name="i-tabler-info-circle" class="mt-0.5 size-3.5 shrink-0 text-(--text-3)" />
+        <span class="text-[12px] leading-[17px] text-(--text-3)">
+          Never auto-archived: chats with scheduled jobs, and chats waiting on you for an approval, a permission or a browser step.
+        </span>
+      </div>
+    </SettingsSection>
+
     <SettingsSection title="In this project">
       <SettingsRow label="Agents" :description="agentNames.join(', ') || 'None switched on'">
         <span class="text-[12.5px] text-(--text-2)">{{ agentNames.length }}</span>
@@ -189,7 +231,7 @@ onMounted(() =>
     </SettingsSection>
 
     <SettingsSection title="Manage">
-      <SettingsRow label="Duplicate" description="Copies instructions, picks and model. Not chats or folders.">
+      <SettingsRow label="Duplicate" description="Copies instructions, picks, model and auto-archive. Not chats or folders.">
         <UButton label="Duplicate" color="neutral" variant="soft" size="xs" @click="dialog = { kind: 'duplicate', project }" />
       </SettingsRow>
       <SettingsRow

@@ -51,8 +51,8 @@ export function actionKey(tool: string, input: unknown): string {
 /**
  * The release gate (SAFE-2). A call the user said no to earlier in the chat is refused. One the
  * agent flagged `ask_first`, or in Manual an external action, is asked about in the chat unless
- * the user already allowed what it covers there. Everything else runs now. An action asked about
- * runs once it is approved, and the agent gets its result.
+ * the user already allowed what it covers there or in the chat's project. Everything else runs
+ * now. An action asked about runs once it is approved, and the agent gets its result.
  */
 export function releaseGate(
   deps: ReleaseDeps,
@@ -84,9 +84,7 @@ export function releaseGate(
       const always = tool.askFirst?.always ?? 'chat';
       // Project-wide allows count, under the chat's own answers: a Deny in the chat still holds.
       const answersIn = async (db: typeof deps.db.kysely, chat: string) => [
-        ...(always === 'project' && task.projectId
-          ? await listProjectAllows(db, task.tenantId, task.projectId)
-          : []),
+        ...(task.projectId ? await listProjectAllows(db, task.tenantId, task.projectId) : []),
         ...(await listAnswers(db, task.tenantId, chat)),
       ];
       const judge = (answers: ChatPermission[]): Verdict => {

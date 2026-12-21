@@ -53,6 +53,7 @@ function approval(status: Approval['status']): Approval {
       always: 'chat',
     },
     status,
+    alwaysIn: null,
     createdAt: 1,
     decidedAt: null,
   };

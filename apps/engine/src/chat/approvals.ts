@@ -1,4 +1,4 @@
-import { Approval, type DecideApproval, type PermissionScope } from '@tippi/protocol';
+import { AlwaysIn, Approval, type DecideApproval, type PermissionScope } from '@tippi/protocol';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
@@ -6,7 +6,12 @@ import type { ApprovalRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
-import { listAnswers, lockChat, recordAnswer } from '../permissions/chat-permissions.js';
+import {
+  type ChatPermission,
+  listAnswers,
+  lockChat,
+  recordAnswer,
+} from '../permissions/chat-permissions.js';
 import { listProjectAllows, recordProjectAllow } from '../permissions/project-permissions.js';
 import type { WaitCheck } from '../tasks/runner.js';
 import type { TaskStore } from '../tasks/task-store.js';
@@ -38,14 +43,16 @@ function approvalFromRow(row: ApprovalRow): Approval {
     agentId: row.agent_id,
     action: parseJson(Action, row.action, 'approvals.action'),
     status: Approval.shape.status.parse(row.status),
+    alwaysIn: row.always_in === null ? null : AlwaysIn.parse(row.always_in),
     createdAt: Number(row.created_at),
     decidedAt: row.decided_at === null ? null : Number(row.decided_at),
   };
 }
 
 /**
- * Actions waiting in a chat for the user's yes or no (SAFE-2). An answer holds for the rest of the
- * chat, for what the action covers. Deciding wakes the task.
+ * Actions waiting in a chat for the user's yes or no (SAFE-2). An answer holds for what the action
+ * covers: a Deny for the rest of the chat, an Always there or in every chat of the project.
+ * Deciding wakes the task.
  */
 export class Approvals {
   constructor(
@@ -57,7 +64,7 @@ export class Approvals {
 
   async add(
     tx: Tx,
-    input: Omit<Approval, 'id' | 'status' | 'createdAt' | 'decidedAt'> & {
+    input: Omit<Approval, 'id' | 'status' | 'alwaysIn' | 'createdAt' | 'decidedAt'> & {
       tenantId: string;
       actionKey: string;
     },
@@ -71,6 +78,7 @@ export class Approvals {
       action_key: input.actionKey,
       action: JSON.stringify(input.action),
       status: 'pending',
+      always_in: null,
       created_at: this.clock.now(),
       decided_at: null,
     };
@@ -128,48 +136,56 @@ export class Approvals {
       const { sessionId } = approval;
       await lockChat(this.db, tx, tenantId, sessionId);
       const status = input.decision === 'approve' ? 'approved' : 'declined';
-      const projectWide = approval.action.always === 'project';
-      if (input.once && !projectWide && !approval.action.once) {
+      const projectOnly = approval.action.always === 'project';
+      if (input.once && !projectOnly && !approval.action.once) {
         throw new ApprovalError('This answer holds for the rest of the chat', 'conflict');
       }
-      const projectId = await this.#projectOf(tx, tenantId, sessionId);
       // Allow once, and a one-off question, answer this call only.
-      const kept = !input.once && !approval.action.once;
-      if (kept && !projectWide) {
+      const oneOff = input.once === true || approval.action.once;
+      if (input.alwaysIn && (oneOff || status === 'declined')) {
+        throw new ApprovalError('Only an Always holds in a chat or a project', 'conflict');
+      }
+      if (input.alwaysIn === 'chat' && projectOnly) {
+        throw new ApprovalError('This Always holds in the whole project', 'conflict');
+      }
+      const alwaysIn: AlwaysIn | null =
+        oneOff || status === 'declined'
+          ? null
+          : projectOnly
+            ? 'project'
+            : (input.alwaysIn ?? 'chat');
+      const projectId = await this.#projectOf(tx, tenantId, sessionId);
+      // A project-only card's Deny answers the call; every other Deny holds for the chat.
+      if (!oneOff && !projectOnly && alwaysIn !== 'project') {
         await recordAnswer(tx, {
           tenantId,
           sessionId,
           covers: coversOf(approval),
-          answer: input.decision === 'approve' ? 'allow' : 'deny',
+          answer: status === 'approved' ? 'allow' : 'deny',
           now,
         });
       }
-      // A project-wide card's Always holds in the whole project; its Deny answers the call.
-      const allowsProject = kept && projectWide && status === 'approved' && projectId;
-      if (allowsProject) {
+      if (alwaysIn === 'project') {
+        if (!projectId) throw new ApprovalError('Not found', 'not-found');
         await recordProjectAllow(tx, { tenantId, projectId, covers: coversOf(approval), now });
       }
       // Other questions in the chat that this answer covers are answered with it.
-      const answers = new Map(
-        [
-          ...(projectId ? await listProjectAllows(tx.db, tenantId, projectId) : []),
-          ...(await listAnswers(tx.db, tenantId, sessionId)),
-        ].map((each) => [each.key, each.answer]),
-      );
+      const projectAllows = projectId ? await listProjectAllows(tx.db, tenantId, projectId) : [];
+      const chatAnswers = await listAnswers(tx.db, tenantId, sessionId);
       const settling = (await this.#list(tenantId, 'session_id', sessionId, tx)).flatMap(
-        (each): { approval: Approval; status: 'approved' | 'declined' }[] => {
-          if (each.id === approval.id) return [{ approval: each, status }];
+        (each): Settling[] => {
+          if (each.id === approval.id) return [{ approval: each, status, alwaysIn }];
           if (each.status !== 'pending' || each.action.once) return [];
-          const covered = coversOf(each).map((scope) => answers.get(scope.key));
-          const refused = each.action.refusedBy.some((key) => answers.get(key) === 'deny');
-          if (refused || covered.includes('deny')) return [{ approval: each, status: 'declined' }];
-          return covered.every((answer) => answer === 'allow')
-            ? [{ approval: each, status: 'approved' }]
-            : [];
+          const settles = settledBy(each, projectAllows, chatAnswers);
+          return settles ? [settles] : [];
         },
       );
       // Waiting in the project's other chats, what it now allows goes ahead too.
-      if (allowsProject) settling.push(...(await this.#allowedElsewhere(tx, tenantId, approval)));
+      if (alwaysIn === 'project' && projectId) {
+        settling.push(
+          ...(await this.#allowedElsewhere(tx, tenantId, approval, projectId, projectAllows)),
+        );
+      }
       // One order for every decision, so two at once never wait on each other's locks.
       settling.sort(
         (a, b) =>
@@ -178,7 +194,7 @@ export class Approvals {
       );
       let decided: Approval | undefined;
       for (const each of settling) {
-        const settled = await this.#settle(tx, tenantId, each.approval, each.status, now);
+        const settled = await this.#settle(tx, tenantId, each, now);
         if (each.approval.id === approval.id) decided = settled;
       }
       if (!decided) throw new ApprovalError('Already decided', 'conflict');
@@ -190,13 +206,12 @@ export class Approvals {
   async #settle(
     tx: Tx,
     tenantId: string,
-    approval: Approval,
-    status: 'approved' | 'declined',
+    { approval, status, alwaysIn }: Settling,
     now: number,
   ): Promise<Approval | undefined> {
     const { numUpdatedRows } = await tx.db
       .updateTable('approvals')
-      .set({ status, decided_at: now })
+      .set({ status, always_in: alwaysIn, decided_at: now })
       .where('tenant_id', '=', tenantId)
       .where('id', '=', approval.id)
       .where('status', '=', 'pending')
@@ -205,7 +220,7 @@ export class Approvals {
     // Locked, so a task parking on this approval either sees the decision or gets the wake.
     const task = await this.tasks.lock(tx, tenantId, approval.taskId);
     if (task) await this.tasks.wake(tx, task);
-    const decided: Approval = { ...approval, status, decidedAt: now };
+    const decided: Approval = { ...approval, status, alwaysIn, decidedAt: now };
     tx.afterCommit(() => this.#publish(tenantId, decided));
     return decided;
   }
@@ -218,9 +233,9 @@ export class Approvals {
     tx: Tx,
     tenantId: string,
     decided: Approval,
-  ): Promise<{ approval: Approval; status: 'approved' }[]> {
-    const projectId = await this.#projectOf(tx, tenantId, decided.sessionId);
-    if (!projectId) return [];
+    projectId: string,
+    projectAllows: ChatPermission[],
+  ): Promise<Settling[]> {
     const rows = await tx.db
       .selectFrom('approvals')
       .innerJoin('sessions', 'sessions.id', 'approvals.session_id')
@@ -231,22 +246,13 @@ export class Approvals {
       .where('approvals.session_id', '!=', decided.sessionId)
       .where('approvals.status', '=', 'pending')
       .execute();
-    const allows = await listProjectAllows(tx.db, tenantId, projectId);
-    const allowed: { approval: Approval; status: 'approved' }[] = [];
+    const allowed: Settling[] = [];
     for (const each of rows.map(approvalFromRow)) {
-      if (each.action.once || each.action.always !== 'project') continue;
-      const answers = new Map(
-        [...allows, ...(await listAnswers(tx.db, tenantId, each.sessionId))].map((answer) => [
-          answer.key,
-          answer.answer,
-        ]),
-      );
-      const refused = each.action.refusedBy.some((key) => answers.get(key) === 'deny');
-      const covers = coversOf(each);
-      const allowedHere = covers.every((scope) => answers.get(scope.key) === 'allow');
-      if (!refused && covers.length > 0 && allowedHere) {
-        allowed.push({ approval: each, status: 'approved' });
-      }
+      if (each.action.once) continue;
+      const chatAnswers = await listAnswers(tx.db, tenantId, each.sessionId);
+      const settles = settledBy(each, projectAllows, chatAnswers);
+      // A Deny there is that chat's to act on, when it is next answered or asked.
+      if (settles?.status === 'approved') allowed.push(settles);
     }
     return allowed;
   }
@@ -373,6 +379,34 @@ export class Approvals {
  * What an answer to `approval` covers: nothing for a one-off question, and its tool for one asked
  * before chat-wide answers.
  */
+/** A question decided, and where its Always holds: null for a Deny or a one-time answer. */
+interface Settling {
+  approval: Approval;
+  status: 'approved' | 'declined';
+  alwaysIn: AlwaysIn | null;
+}
+
+/**
+ * How the answers standing now settle a waiting question, if they do. The chat's own answers beat
+ * its project's allows. Approved, it holds in the project only when the project alone allows it.
+ */
+function settledBy(
+  approval: Approval,
+  projectAllows: readonly ChatPermission[],
+  chatAnswers: readonly ChatPermission[],
+): Settling | undefined {
+  const inChat = new Map(chatAnswers.map((each) => [each.key, each.answer]));
+  const inProject = new Set(projectAllows.map((each) => each.key));
+  const answerTo = (key: string) => inChat.get(key) ?? (inProject.has(key) ? 'allow' : undefined);
+  const covers = coversOf(approval);
+  const answers = covers.map((scope) => answerTo(scope.key));
+  const refused = approval.action.refusedBy.some((key) => answerTo(key) === 'deny');
+  if (refused || answers.includes('deny')) return { approval, status: 'declined', alwaysIn: null };
+  if (!answers.every((answer) => answer === 'allow')) return undefined;
+  const projectOnly = covers.every((scope) => !inChat.has(scope.key));
+  return { approval, status: 'approved', alwaysIn: projectOnly ? 'project' : 'chat' };
+}
+
 function coversOf(approval: Approval): PermissionScope[] {
   const { covers, tool, label, once } = approval.action;
   if (once) return [];

@@ -64,7 +64,7 @@ export interface EngineTool<Input = unknown> {
     coversIn?(input: Input, context: ToolContext): Promise<PermissionScope[]>;
     /** Asks in Manual even when the agent didn't flag it: an irreversible browser action. */
     inManual?(input: Input): boolean;
-    /** Always on its card covers the project, with Allow once beside it (TP-301). */
+    /** Always on its card holds only for the project, with Allow once beside it (TP-301). */
     always?: 'project';
     /**
      * The call as asked about, with what the engine resolved filled in, such as the tab it acts

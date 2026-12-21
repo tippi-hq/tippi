@@ -307,6 +307,8 @@ export interface ApprovalRow {
   /** JSON: tool, action type, label, input and what an answer covers. */
   action: string;
   status: string;
+  /** `chat` or `project`: where the user's Always holds. Null for a Deny or a one-time answer. */
+  always_in: string | null;
   created_at: number;
   decided_at: number | null;
 }

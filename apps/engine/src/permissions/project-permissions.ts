@@ -5,7 +5,7 @@ import type { Tx } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { ChatPermission } from './chat-permissions.js';
 
-/** Allows that hold in every chat of a project: Always in this project (TP-301). */
+/** Allows that hold in every chat of a project: Always in this project (TP-301, TP-305). */
 export async function listProjectAllows(
   db: Kysely<Database>,
   tenantId: string,

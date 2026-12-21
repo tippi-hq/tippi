@@ -122,6 +122,10 @@ export const SendMessage = z.object({
 });
 export type SendMessage = z.infer<typeof SendMessage>;
 
+/** Where an Always holds: the rest of the chat, or every chat in its project (SAFE-1). */
+export const AlwaysIn = z.enum(['chat', 'project']);
+export type AlwaysIn = z.infer<typeof AlwaysIn>;
+
 /** Something the agent asks the user before doing, waiting in the chat for an answer (SAFE-2). */
 export const Approval = z.object({
   id: Id,
@@ -142,8 +146,9 @@ export const Approval = z.object({
     /** Asked about this one call, and the answer isn't kept: how lifting a refusal is confirmed. */
     once: z.boolean().default(false),
     /**
-     * What Always on its card covers: the rest of the chat, or the project. A project-wide one
-     * (an irreversible browser action) also offers Allow once, and its Deny holds for the call.
+     * What Always on its card can hold for. `chat`: Always in this chat or Always in this project.
+     * `project` (an irreversible browser action): only the project, with Allow once beside it,
+     * and its Deny holds for the call.
      */
     always: z.enum(['chat', 'project']).default('chat'),
     /** A browser tab handed to the user, approved as the page moves on or when handed back. */
@@ -151,19 +156,22 @@ export const Approval = z.object({
   }),
   /** `expired`: the agent stopped waiting before the user decided, so nothing was done. */
   status: z.enum(['pending', 'approved', 'declined', 'done', 'expired']),
+  /** Where the user's Always holds, once they picked one: null for a Deny or a one-time answer. */
+  alwaysIn: AlwaysIn.nullable().default(null),
   createdAt: Timestamp,
   decidedAt: Timestamp.nullable(),
 });
 export type Approval = z.infer<typeof Approval>;
 
 /**
- * `approve` allows what the action covers for the rest of the chat, or the project for an action
- * whose Always covers it; `decline` refuses it for the rest of the chat. `once` answers this call
- * only, where its card offers that.
+ * `approve` allows what the action covers in `alwaysIn`: the rest of the chat by default, or every
+ * chat in the project. A card whose Always holds only for the project allows it there. `decline`
+ * refuses it for the rest of the chat. `once` answers this call only, where its card offers that.
  */
 export const DecideApproval = z.object({
   decision: z.enum(['approve', 'decline']),
   once: z.boolean().optional(),
+  alwaysIn: AlwaysIn.optional(),
 });
 export type DecideApproval = z.infer<typeof DecideApproval>;
 

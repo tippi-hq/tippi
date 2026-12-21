@@ -3,10 +3,10 @@ import type { Approval, DecideApproval, HandoverReason } from '@tippi/protocol';
 
 /**
  * Something the agent asks before doing, waiting for the user's answer (SAFE-1, SAFE-2). The
- * answer holds for the rest of the chat, for what the action covers. A one-off question, such as
- * lifting a refusal, is answered for that call only. An irreversible browser action can be
- * allowed once or always in the project; a handover waits while the user does a step in the live
- * view (TP-301).
+ * answer holds for what the action covers: a Deny for the rest of the chat, an Always there or in
+ * every chat of the project. A one-off question, such as lifting a refusal, is answered for that
+ * call only. An irreversible browser action can be allowed once or always in the project; a
+ * handover waits while the user does a step in the live view (TP-301).
  */
 const props = defineProps<{ approval: Approval }>();
 const emit = defineEmits<{ decide: [answer: DecideApproval]; 'show-browser': []; 'pop-out': [] }>();
@@ -17,6 +17,12 @@ const OUTCOME: Record<Approval['status'], string> = {
   declined: 'Denied in this chat',
   done: 'Allowed in this chat · done',
   expired: 'Expired · not done',
+};
+/** Allowed in every chat of the project. A Deny is never kept beyond the chat. */
+const IN_PROJECT_OUTCOME: Record<Approval['status'], string> = {
+  ...OUTCOME,
+  approved: 'Allowed in this project',
+  done: 'Allowed in this project · done',
 };
 /** A one-off question lifts something the user refused earlier in the chat. */
 const ONCE_OUTCOME: Record<Approval['status'], string> = {
@@ -51,10 +57,12 @@ const HANDOVER_HELP: Record<HandoverReason, string> = {
 const handover = computed(() => props.approval.action.handover);
 const projectWide = computed(() => props.approval.action.always === 'project');
 const once = computed(() => props.approval.action.once && !handover.value);
+const allowedInProject = computed(() => props.approval.alwaysIn === 'project');
 const outcome = computed(() => {
   if (handover.value) return HANDOVER_OUTCOME[props.approval.status];
   if (projectWide.value) return PROJECT_OUTCOME[props.approval.status];
-  return (once.value ? ONCE_OUTCOME : OUTCOME)[props.approval.status];
+  if (once.value) return ONCE_OUTCOME[props.approval.status];
+  return (allowedInProject.value ? IN_PROJECT_OUTCOME : OUTCOME)[props.approval.status];
 });
 const pending = computed(() => props.approval.status === 'pending');
 const covers = computed(() => props.approval.action.covers.map((scope) => scope.label).join(', '));
@@ -129,9 +137,23 @@ const covers = computed(() => props.approval.action.covers.map((scope) => scope.
         <UButton label="Allow once" color="warning" size="xs" @click="emit('decide', { decision: 'approve', once: true })" />
       </div>
       <div v-else-if="pending" class="flex items-center justify-end gap-1.5">
-        <span v-if="covers" class="flex-1 truncate text-[12px] text-(--text-3)">Your answer covers {{ covers }} for the rest of this chat.</span>
+        <span v-if="covers" class="flex-1 truncate text-[12px] text-(--text-3)">Your answer covers {{ covers }}.</span>
         <UButton label="Deny" color="neutral" variant="ghost" size="xs" @click="emit('decide', { decision: 'decline' })" />
-        <UButton label="Always in this chat" color="warning" size="xs" @click="emit('decide', { decision: 'approve' })" />
+        <UButton
+          label="Always in this project"
+          color="neutral"
+          variant="soft"
+          size="xs"
+          :title="covers ? `Covers ${covers} in every chat in this project` : undefined"
+          @click="emit('decide', { decision: 'approve', alwaysIn: 'project' })"
+        />
+        <UButton
+          label="Always in this chat"
+          color="warning"
+          size="xs"
+          :title="covers ? `Covers ${covers} for the rest of this chat` : undefined"
+          @click="emit('decide', { decision: 'approve', alwaysIn: 'chat' })"
+        />
       </div>
     </template>
   </fieldset>

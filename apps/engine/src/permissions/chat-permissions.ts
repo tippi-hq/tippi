@@ -1,5 +1,5 @@
 import type { PermissionScope } from '@tippi/protocol';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { z } from 'zod';
 import type { Db } from '../db/database.js';
 import type { Database } from '../db/schema.js';
@@ -18,18 +18,23 @@ export interface ChatPermission {
 }
 
 /**
- * Hold the chat's answers still until `tx` ends, so a question is never asked just as an answer
- * that covers it lands. SQLite runs one write at a time already.
+ * Hold the chat's answers and its project's allows still until `tx` ends, so a question is never
+ * asked just as an answer that covers it lands, in the chat or anywhere in the project. The chat
+ * row first, then a lock of the project's allows alone: work starting in the project shares the
+ * project row, so locking that row would stall it. SQLite runs one write at a time already.
  */
 export async function lockChat(db: Db, tx: Tx, tenantId: string, sessionId: string): Promise<void> {
   if (db.kind !== 'postgres') return;
-  await tx.db
+  const chat = await tx.db
     .selectFrom('sessions')
-    .select('id')
+    .select('project_id')
     .where('tenant_id', '=', tenantId)
     .where('id', '=', sessionId)
     .forUpdate()
-    .execute();
+    .executeTakeFirst();
+  if (!chat) return;
+  const allows = `project_permissions:${tenantId}:${chat.project_id}`;
+  await sql`select pg_advisory_xact_lock(hashtextextended(${allows}, 0))`.execute(tx.db);
 }
 
 /** Record an answer for each scope it covers; a later answer replaces an earlier one. */

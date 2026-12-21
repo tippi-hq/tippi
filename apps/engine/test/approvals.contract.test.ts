@@ -34,6 +34,7 @@ import { setPermissionSettings } from '../src/permissions/modes.js';
 import { listProjectAllows } from '../src/permissions/project-permissions.js';
 import { permissionTools } from '../src/permissions/tools.js';
 import { ProjectFiles } from '../src/projects/files.js';
+import type { ProjectStore } from '../src/projects/project-store.js';
 import { readJournal } from '../src/tasks/journal.js';
 import { actionKey, releaseGate } from '../src/tasks/release-gate.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
@@ -149,6 +150,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
   let agents: AgentStore;
   let chat: ChatStore;
   let approvals: Approvals;
+  let projects: ProjectStore;
   let events: ServerEvent[];
   let service: ChatService;
   let sent: { to: string; text: string }[];
@@ -286,7 +288,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       { approval: approvalDecided(approvals) },
     );
     chat = new ChatStore(harness.db, systemClock, harness.events);
-    const projects = testProjects(harness.db, { clock: systemClock, events: harness.events });
+    projects = testProjects(harness.db, { clock: systemClock, events: harness.events });
     agents = new AgentStore(
       harness.db,
       systemClock,
@@ -336,8 +338,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     await harness.stop();
   });
 
-  const ask = async (content = 'Tell Sam hello') => {
-    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+  const ask = async (content = 'Tell Sam hello', projectId?: string) => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer', projectId });
     const { reply } = await service.send(TENANT, session.id, { content, attachments: [] });
     return { session, reply };
   };
@@ -652,6 +654,149 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       model = calls('send_note', { to: 'sam', text: 'hello' });
       const other = await ask();
       await settled(other.reply, 'waiting');
+    });
+
+    describe('Always in this project', () => {
+      beforeEach(() => {
+        model = calls('send_note', { to: 'sam', text: 'hello' });
+      });
+
+      it("holds in the project's other chats, and not in other projects", async () => {
+        const { session, reply } = await ask();
+        await settled(reply, 'waiting');
+        const decided = await approvals.decide(TENANT, (await pending(session)).id, {
+          decision: 'approve',
+          alwaysIn: 'project',
+        });
+        expect(decided.alwaysIn).toBe('project');
+        await settled(reply, 'done');
+        const allows = await listProjectAllows(harness.db.kysely, TENANT, session.projectId);
+        expect(allows.map((each) => each.key)).toEqual(['send_note']);
+        // Not a chat answer: it lives with the project.
+        expect(await listAnswers(harness.db.kysely, TENANT, session.id)).toEqual([]);
+
+        await settled((await ask()).reply, 'done');
+        expect(sent).toHaveLength(2);
+
+        const elsewhere = await projects.create(TENANT, { name: 'Elsewhere' });
+        await settled((await ask('Tell Sam hello', elsewhere.id)).reply, 'waiting');
+        expect(sent).toHaveLength(2);
+      });
+
+      it('lets the same question waiting in its other chats go ahead', async () => {
+        const first = await ask();
+        const second = await ask();
+        await settled(first.reply, 'waiting');
+        await settled(second.reply, 'waiting');
+        await approvals.decide(TENANT, (await pending(first.session)).id, {
+          decision: 'approve',
+          alwaysIn: 'project',
+        });
+        await settled(first.reply, 'done');
+        await settled(second.reply, 'done');
+        expect(sent).toHaveLength(2);
+        const [settledElsewhere] = await approvals.ofSession(TENANT, second.session.id);
+        expect(settledElsewhere).toMatchObject({ status: 'done', alwaysIn: 'project' });
+      });
+
+      it('never overrides a Deny in a chat', async () => {
+        const denied = await ask();
+        await settled(denied.reply, 'waiting');
+        await approvals.decide(TENANT, (await pending(denied.session)).id, { decision: 'decline' });
+        await settled(denied.reply, 'done');
+
+        const allowed = await ask();
+        await settled(allowed.reply, 'waiting');
+        await approvals.decide(TENANT, (await pending(allowed.session)).id, {
+          decision: 'approve',
+          alwaysIn: 'project',
+        });
+        await settled(allowed.reply, 'done');
+
+        await settled(await say(denied.session, 'Tell Sam hello'), 'done');
+        expect(sent).toHaveLength(1);
+        expect((await lastReply(denied.session)).content).toContain('said no');
+      });
+
+      describe('with commands', () => {
+        /** Asks in a new chat to run `command`, flagged, and waits for the question. */
+        const askToRun = async (command: string) => {
+          model = calls('run_command', { command, ask_first: true });
+          const asked = await ask('Run it');
+          await settled(asked.reply, 'waiting');
+          return { ...asked, approval: await pending(asked.session) };
+        };
+
+        beforeEach(async () => {
+          await setPermissionSettings(harness.db, systemClock, TENANT, { mode: 'auto' });
+        });
+
+        it('settles a waiting command elsewhere as held in the chat when its chat allowed part of it', async () => {
+          const copying = await askToRun('cp a b');
+          await approvals.decide(TENANT, copying.approval.id, { decision: 'approve' });
+          await settled(copying.reply, 'done');
+          model = calls('run_command', { command: 'rm -rf build && cp a b', ask_first: true });
+          const both = await say(copying.session, 'Clean and copy');
+          await settled(both, 'waiting');
+          const waiting = await pending(copying.session);
+
+          const removing = await askToRun('rm -rf dist');
+          await approvals.decide(TENANT, removing.approval.id, {
+            decision: 'approve',
+            alwaysIn: 'project',
+          });
+          await settled(both, 'done');
+          expect(await approvals.get(TENANT, waiting.id)).toMatchObject({ alwaysIn: 'chat' });
+        });
+
+        it('settles a waiting command that two project allows made at once cover together', async () => {
+          const waiting = await askToRun('rm -rf build && cp a b');
+          const removing = await askToRun('rm -rf dist');
+          const copying = await askToRun('cp c d');
+          await Promise.all(
+            [removing, copying].map(({ approval }) =>
+              approvals.decide(TENANT, approval.id, { decision: 'approve', alwaysIn: 'project' }),
+            ),
+          );
+          await settled(waiting.reply, 'done');
+          expect(await approvals.get(TENANT, waiting.approval.id)).toMatchObject({
+            alwaysIn: 'project',
+          });
+          expect(commands).toContain('rm -rf build && cp a b');
+        });
+      });
+
+      it('is told apart from Always in this chat on the decided card', async () => {
+        const { session, reply } = await ask();
+        await settled(reply, 'waiting');
+        const decided = await approvals.decide(TENANT, (await pending(session)).id, {
+          decision: 'approve',
+        });
+        expect(decided.alwaysIn).toBe('chat');
+        await settled(reply, 'done');
+        expect(await listProjectAllows(harness.db.kysely, TENANT, session.projectId)).toEqual([]);
+        expect((await approvals.ofSession(TENANT, session.id))[0]?.alwaysIn).toBe('chat');
+      });
+
+      it('takes a place to hold only with an Always the card offers', async () => {
+        const { session, reply } = await ask();
+        await settled(reply, 'waiting');
+        const asked = await pending(session);
+        await expect(
+          approvals.decide(TENANT, asked.id, { decision: 'decline', alwaysIn: 'project' }),
+        ).rejects.toThrow('Only an Always');
+
+        model = calls('place_order', { item: 'paper', irreversible: true });
+        const order = await ask('Order paper');
+        await settled(order.reply, 'waiting');
+        await expect(
+          approvals.decide(TENANT, (await pending(order.session)).id, {
+            decision: 'approve',
+            alwaysIn: 'chat',
+          }),
+        ).rejects.toThrow('whole project');
+        expect((await approvals.get(TENANT, asked.id))?.status).toBe('pending');
+      });
     });
 
     describe('irreversible actions', () => {

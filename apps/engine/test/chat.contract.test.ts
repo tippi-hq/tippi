@@ -800,7 +800,9 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       const retried = replies[1];
       if (!retried) throw new Error('no reply');
       await service.retry(TENANT, retried.id);
-      await expect.poll(async () => (await calls()).length).toBe(3);
+      // The CLI's own record of its third run: the reply's status can't tell it apart from the
+      // first attempt's, which may still be closing.
+      await expect.poll(async () => (await calls()).length, { timeout: 5000 }).toBe(3);
       const [first, , again] = await calls();
       expect(again?.resumed).toBe(false);
       expect(again?.session).not.toBe(first?.session);
@@ -822,7 +824,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         content: 'Take a while',
         attachments: [],
       });
-      await expect.poll(async () => (await calls()).length).toBe(2);
+      // Its CLI has started once it records the call: a process start, so the file's usual wait.
+      await expect.poll(async () => (await calls()).length, { timeout: 5000 }).toBe(2);
       const next = await sendAndCall(session.id, 'Now assign it to me');
       await reply(slow.reply.id, 'complete');
       expect(next?.resumed).toBe(false);

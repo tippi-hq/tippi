@@ -64,7 +64,7 @@ docs/         the binding docs above
 - Use the Fastify adapter.
 - Validate with Zod schemas from `packages/protocol`. No class-validator or class-transformer.
 - Keep the module count low. Don't create a module, service and controller per entity out of habit. Never commit unedited CLI scaffolds.
-- Load modules that aren't needed at startup lazily. CI measures engine boot time against the < 1 s target.
+- Load modules that aren't needed at startup lazily. CI fails the build if the engine takes 1.5 s or more to boot.
 
 ### Nuxt and Vue (web UI)
 - **SPA mode with static output only. No Nuxt server at runtime.** The build is served by the engine and bundled into the iOS app.

@@ -11,7 +11,10 @@ const CHANNEL = 'tippi_jobs';
 export interface Wake {
   /** Signal the lane once the transaction commits. */
   notify(tx: Tx, lane: Lane): Promise<void>;
-  /** Resolve on a signal for the lane, the timeout or the abort, whichever comes first. */
+  /**
+   * Resolve on a signal for the lane, the timeout or the abort, whichever comes first; at once
+   * for a signal that came while no one waited, or a stop already asked for.
+   */
   wait(lane: Lane, timeoutMs: number, signal: AbortSignal): Promise<void>;
   close(): Promise<void>;
 }
@@ -19,8 +22,18 @@ export interface Wake {
 export async function createWake(db: Db): Promise<Wake> {
   const events = new EventEmitter();
   events.setMaxListeners(0);
+  // A worker checks the queue, then waits. A signal between the two finds no one waiting, so it
+  // is kept for the next wait; otherwise the new job would sit until the polling fallback.
+  const missed = new Set<string>();
+  const emit = (lane: string) => {
+    if (!events.emit(lane)) missed.add(lane);
+  };
   const wait = (lane: Lane, timeoutMs: number, signal: AbortSignal) =>
     new Promise<void>((resolve) => {
+      if (missed.delete(lane) || signal.aborted) {
+        resolve();
+        return;
+      }
       const done = () => {
         clearTimeout(timer);
         events.off(lane, done);
@@ -34,7 +47,7 @@ export async function createWake(db: Db): Promise<Wake> {
 
   if (db.kind === 'sqlite') {
     return {
-      notify: async (tx, lane) => tx.afterCommit(() => events.emit(lane)),
+      notify: async (tx, lane) => tx.afterCommit(() => emit(lane)),
       wait,
       close: async () => {},
     };
@@ -44,7 +57,7 @@ export async function createWake(db: Db): Promise<Wake> {
   const listener = new pg.Client({ connectionString: db.url });
   await listener.connect();
   listener.on('notification', (message) => {
-    if (message.channel === CHANNEL && message.payload) events.emit(message.payload);
+    if (message.channel === CHANNEL && message.payload) emit(message.payload);
   });
   await listener.query(`listen ${CHANNEL}`);
   return {

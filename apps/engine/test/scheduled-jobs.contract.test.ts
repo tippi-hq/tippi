@@ -245,9 +245,19 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       .selectAll()
       .where('dedupe_key', '=', fireKey(id))
       .execute();
+  /** Wake the workers, as the real clock would when what they wait for comes due. */
+  const wakeWorkers = () =>
+    transaction(harness.db, async (tx) => {
+      await harness.wake.notify(tx, 'system');
+      await harness.wake.notify(tx, 'llm');
+    });
+  const advance = async (ms: number) => {
+    clock.advance(ms);
+    await wakeWorkers();
+  };
   /** Lease a job's queued run as another worker would, or give it back due now. */
-  const leaseFireJob = (id: string, owner: string | null) =>
-    harness.db.kysely
+  const leaseFireJob = async (id: string, owner: string | null) => {
+    await harness.db.kysely
       .updateTable('jobs')
       .set({
         lease_owner: owner,
@@ -256,6 +266,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       })
       .where('dedupe_key', '=', fireKey(id))
       .execute();
+    if (owner === null) await wakeWorkers();
+  };
 
   /** What a tool sees when `agent` calls it from a chat task with `scope`. */
   const toolContext = async (
@@ -342,7 +354,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
   it('runs a due job in its chat, then finishes a one-time job', async () => {
     const max = await hire();
     const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
       .toBe('finished');
@@ -386,7 +398,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const max = await hire();
     const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
     await projects.update(TENANT, max.session.projectId, { agentIds: [] });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await jobs.view(TENANT, job.id))?.lastRun?.state, { timeout: 5000 })
       .toBe('failed');
@@ -404,7 +416,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       .set({ archived_at: clock.now() })
       .where('id', '=', max.session.projectId)
       .execute();
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
       .toBe('paused');
@@ -423,7 +435,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     });
     state.beforeCall = () => finishing;
     await createJob(max, { kind: 'once', at: clock.now() + HOUR });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await runPosts(max.session.id))[0]?.status, { timeout: 5000 })
       .toBe('streaming');
@@ -453,7 +465,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       }),
     );
     const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await jobs.view(TENANT, job.id))?.status, { timeout: 5000 })
       .toBe('finished');
@@ -481,7 +493,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const late = await createJob(max, hourly);
     const skipped = await createJob(max, hourly, { ifMissed: 'skip' });
     // Asleep through five due times.
-    clock.advance(5 * HOUR + LATE_AFTER_MS);
+    await advance(5 * HOUR + LATE_AFTER_MS);
     await expect.poll(() => runPosts(max.session.id), { timeout: 5000 }).toHaveLength(2);
     await expect
       .poll(async () => (await jobs.view(TENANT, late.id))?.lastRun?.state, { timeout: 5000 })
@@ -503,9 +515,9 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const max = await hire();
     state.mode = 'hang';
     const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect.poll(() => runPosts(max.session.id), { timeout: 5000 }).toHaveLength(1);
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect.poll(() => runPosts(max.session.id), { timeout: 5000 }).toHaveLength(2);
     expect(runOf((await runPosts(max.session.id))[1])?.skipped).toBe('overlap');
     // The run still going is the job's latest, until it ends.
@@ -528,13 +540,13 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     });
     const view = () => jobs.view(TENANT, job.id);
     const due = (await view())?.nextRuns[0] ?? 0;
-    clock.advance(due - clock.now());
+    await advance(due - clock.now());
     for (const tries of [1, 2]) {
       await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(tries);
       await expect
         .poll(async () => (await view())?.lastRun?.state, { timeout: 5000 })
         .toBe('retrying');
-      clock.advance(RETRY_AFTER_MS);
+      await advance(RETRY_AFTER_MS);
     }
     await expect.poll(async () => (await view())?.lastRun?.state, { timeout: 5000 }).toBe('failed');
     expect((await runTasks()).map((task) => task.state)).toEqual(['failed', 'failed', 'failed']);
@@ -556,7 +568,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const hourly = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
     const once = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
     await chat.updateSession(TENANT, max.session.id, { archived: true });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await jobs.view(TENANT, once.id))?.status, { timeout: 5000 })
       .toBe('finished');
@@ -840,7 +852,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const other = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
     await transaction(harness.db, (tx) => chat.deleteSession(tx, TENANT, max.session.id));
     await expect(scheduler.runNow(TENANT, job.id)).rejects.toMatchObject({ code: 'conflict' });
-    clock.advance(HOUR);
+    await advance(HOUR);
     for (const id of [job.id, other.id]) {
       await expect
         .poll(async () => (await jobs.view(TENANT, id))?.status, { timeout: 5000 })
@@ -855,12 +867,12 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     state.mode = 'broken';
     const job = await createJob(max, { kind: 'cron', cron: '0 9 * * 1' });
     const view = () => jobs.view(TENANT, job.id);
-    clock.advance(((await view())?.nextRuns[0] ?? 0) - clock.now());
+    await advance(((await view())?.nextRuns[0] ?? 0) - clock.now());
     await expect
       .poll(async () => (await view())?.lastRun?.state, { timeout: 5000 })
       .toBe('retrying');
     await chat.updateSession(TENANT, max.session.id, { archived: true });
-    clock.advance(RETRY_AFTER_MS);
+    await advance(RETRY_AFTER_MS);
     await expect
       .poll(async () => (await view())?.lastRun?.state, { timeout: 5000 })
       .toBe('stopped');
@@ -892,7 +904,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         .execute();
     };
     const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect
       .poll(async () => (await jobs.view(TENANT, job.id))?.lastRun?.state, { timeout: 5000 })
       .toBe('failed');
@@ -909,7 +921,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         scopeCap: { tools: ['web'], connectors: [] },
       },
     );
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
     const [task] = await runTasks();
     expect(JSON.parse(task?.scope ?? '{}')).toEqual({
@@ -929,7 +941,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       { kind: 'once', at: clock.now() + HOUR },
       { scopeCap: { ...scopeCap, mode: 'manual' } },
     );
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(2);
     const modes = (await runTasks()).map((task) => JSON.parse(task.scope).mode);
     expect(modes.sort()).toEqual(['auto', 'manual']);
@@ -946,7 +958,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       // Asked for by the user, so recorded with no creator: still a hand-off.
       { sessionId: max.session.id },
     );
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
     const [task] = await runTasks();
     expect(JSON.parse(task?.scope ?? '{}').mode).toBe('manual');
@@ -1025,7 +1037,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const job = await createJob(max, { kind: 'once', at: due });
     // Asleep past the run; on waking, the zone check comes before the run is picked up.
     await leaseFireJob(job.id, 'another-worker');
-    clock.advance(2 * HOUR);
+    await advance(2 * HOUR);
     await scheduler.rezone();
     expect((await jobs.get(TENANT, job.id))?.nextRunAt).toBe(due);
     await leaseFireJob(job.id, null);
@@ -1103,7 +1115,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const max = await hire();
     state.mode = 'hang';
     await createJob(max, { kind: 'once', at: clock.now() + HOUR });
-    clock.advance(HOUR);
+    await advance(HOUR);
     await expect.poll(async () => (await runTasks())[0]?.state, { timeout: 5000 }).toBe('running');
     expect((await powerNow(harness.db, TENANT)).keepAwake).toBe(true);
     // A question at 2 a.m. may wait until morning.

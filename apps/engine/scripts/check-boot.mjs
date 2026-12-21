@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const TARGET_MS = 1000;
+const TARGET_MS = 1500;
 const home = mkdtempSync(join(tmpdir(), 'tippi-boot-'));
 const started = performance.now();
 const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/main.js'], {

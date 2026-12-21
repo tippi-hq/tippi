@@ -163,6 +163,38 @@ describe.each(DATABASE_KINDS)('queue contract (%s)', (kind) => {
     expect(await db.kysely.selectFrom('jobs').selectAll().execute()).toEqual([]);
   });
 
+  /** Whether `wait` returned within `ms`. */
+  const returnsWithin = async (ms: number, wait: Promise<void>) => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), ms);
+    });
+    const result = await Promise.race([wait.then(() => 'woken' as const), late]);
+    clearTimeout(timer);
+    return result === 'woken';
+  };
+
+  it('keeps a signal that came while no worker waited, so a job queued then is not left', async () => {
+    // One commit signals both lanes, in order: once `system` hears its own, `llm`'s came too.
+    await transaction(db, async (tx) => {
+      await wake.notify(tx, 'llm');
+      await wake.notify(tx, 'system');
+    });
+    const never = new AbortController().signal;
+    await wake.wait('system', 60_000, never);
+    expect(await returnsWithin(1000, wake.wait('llm', 60_000, never))).toBe(true);
+    // Used up: the next wait sleeps until a new signal.
+    expect(await returnsWithin(200, wake.wait('llm', 60_000, AbortSignal.timeout(300)))).toBe(
+      false,
+    );
+  });
+
+  it('stops waiting at once when the stop came before the wait', async () => {
+    const stopped = new AbortController();
+    stopped.abort();
+    expect(await returnsWithin(1000, wake.wait('llm', 60_000, stopped.signal))).toBe(true);
+  });
+
   it('shares token buckets and reports how long to wait', async () => {
     const limiter = new RateLimiter(db, clock);
     const spec = { capacity: 2, refillPerSecond: 1 };

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm -r --no-sort --no-bail test",
     "lint": "biome check .",
     "format": "biome format --write .",
     "cw": "sh -c 'cw setup \"$0\" && for f in apps/*/.env; do [ -f \"$f\" ] && cp \"$f\" \"gwt/$0/$f\"; done; code \"gwt/$0\"'"

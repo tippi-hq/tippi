@@ -257,6 +257,9 @@ export class ProjectLifecycle {
       .select('id')
       .where('tenant_id', '=', tenantId)
       .where('project_id', '=', id);
+    // Tasks before their jobs, the order a worker's commit takes them in, so the two can't
+    // deadlock. Every task here was stopped, and an ended task's commit locks no other task.
+    if (tx.dialect === 'postgres') await tasks.forUpdate().execute();
     const jobIds = (
       await tx.db
         .selectFrom('scheduled_jobs')

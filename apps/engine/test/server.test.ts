@@ -412,7 +412,7 @@ describe('engine time zone', () => {
 
 describe('engine shutdown', () => {
   it('closes while the UI is still connected to the event stream', async () => {
-    const port = 4998;
+    const port = 4997;
     const engine = await Engine.open(loadConfig(testHome('tippi-shutdown-')), {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,

@@ -15,7 +15,8 @@ export const RoleFrontmatter = z.object({
   summary: z.string().min(1),
   /** A suggested first hire: listed first in its category and picked in the first run. */
   lead: z.boolean().default(false),
-  access: Access.default({ connectors: [], tools: [] }),
+  /** Only connectors differ by role: every agent is hired with the same tools. */
+  access: Access.pick({ connectors: true }).default({ connectors: [] }),
   /** What the agent says and offers when first hired (J1 step 4). */
   greeting: z.string().min(1),
   /** Requests it accepts from other agents, for the capability directory (MA-2). */

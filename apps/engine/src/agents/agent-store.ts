@@ -20,6 +20,7 @@ import type { AgentRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { ProjectStore } from '../projects/project-store.js';
+import { DEFAULT_GROUPS } from '../tools/tool.js';
 import type { Role } from './roles.js';
 
 const Models = z.array(ModelChoice);
@@ -84,7 +85,9 @@ export class AgentStore {
         role_version: role?.version ?? null,
         name,
         job_description: jobDescription,
-        access: JSON.stringify(input.access ?? role?.access ?? { connectors: [], tools: [] }),
+        access: JSON.stringify(
+          input.access ?? { connectors: role?.access.connectors ?? [], tools: DEFAULT_GROUPS },
+        ),
         manager: 'user',
         models: JSON.stringify(models),
         permission_mode: null,

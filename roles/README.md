@@ -20,7 +20,6 @@ summary: "Runs your day: inbox, calendar, follow-ups"   # short card line, two l
 lead: true                  # suggested first hire, preselected; omit when false
 access:
   connectors: [gmail]       # Composio toolkit slugs, or mcp:<id> for MCP servers
-  tools: [memory, web]      # built-in tool groups the agent may use
 greeting: What the agent says, and the first step it offers, when hired.
 accepts:                    # requests other agents may make (capability directory)
   - kind: ask
@@ -30,5 +29,7 @@ accepts:                    # requests other agents may make (capability directo
 The job description, in plain English.
 ```
 
-Built-in tool groups: `memory`, `web`, `files`, `shell`, `coding`.
+Every agent is hired with every tool group, whatever its role: `memory`, `web`, `files`, `shell`
+and `coding`. The user can switch any of them off for an agent in its settings.
+
 Anything with an external effect, such as sending an email, waits for the user's approval in the chat.

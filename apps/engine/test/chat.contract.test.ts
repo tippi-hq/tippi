@@ -3,7 +3,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Message, ServerEvent } from '@tippi/protocol';
+import type { HireAgent, Message, ServerEvent } from '@tippi/protocol';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -228,6 +228,18 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const messages = await chat.listMessages(TENANT, session.id);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.author).toBe('agent');
+  });
+
+  it('hires every agent with every tool, whatever its role', async () => {
+    const defaults = ['memory', 'web', 'files', 'shell', 'coding'];
+    const toolsOf = async (input: HireAgent) =>
+      (await agents.hire(TENANT, input)).agent.access.tools;
+    expect(await toolsOf({ roleId: 'inbox-manager' })).toEqual(defaults);
+    expect(await toolsOf({ name: 'Ada', jobDescription: 'Helps out.' })).toEqual(defaults);
+    expect(await toolsOf({ roleId: 'software-engineer' })).toEqual(defaults);
+    // A hire that names its access gets exactly that.
+    const access = { tools: ['web'], connectors: [] };
+    expect(await toolsOf({ roleId: 'inbox-manager', access })).toEqual(['web']);
   });
 
   it('streams a reply, records usage, and keeps the conversation as context', async () => {

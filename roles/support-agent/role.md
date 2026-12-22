@@ -1,13 +1,12 @@
 ---
 id: support-agent
-version: 1.0.0
+version: 1.1.0
 name: Support Agent
 agentName: Joy
 category: growth
 summary: Answers tickets, escalates edge cases
 access:
   connectors: [zendesk]
-  tools: [memory, web, files]
 greeting: >-
   Hi! I'm your support agent. Point me at your help desk and your docs, and I'll start by
   drafting replies to the open tickets for you to check. No reply goes out without your yes.

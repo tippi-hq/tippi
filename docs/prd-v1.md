@@ -137,7 +137,7 @@ Each journey lists its acceptance criteria.
 2. The role fills in a name and a personality, and the user edits them.
 3. The user picks a primary model and up to two backups.
 
-- Access (connectors and tools) defaults from the role.
+- Every agent starts with every tool: memory, web, files, shell and coding. The user can switch each off. Connectors default from the role. *(Changed 2026-12-22, TP-313: tools no longer differ by role.)*
 - Connector permissions are shown like phone app permissions and approved per agent.
 
 ### J3. Chat and get work done

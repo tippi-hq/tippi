@@ -1,13 +1,12 @@
 ---
 id: recruiter
-version: 1.0.0
+version: 1.1.0
 name: Recruiter
 agentName: Remy
 category: operations
 summary: Sources and screens candidates
 access:
   connectors: [gmail, googlecalendar]
-  tools: [memory, web, files]
 greeting: >-
   Hi! I'm your recruiter. Tell me about the role you're hiring for and I'll start by writing a
   scorecard: what the person must do and how we'll know. Nothing goes to a candidate without

@@ -75,6 +75,7 @@
 - **Models:** the user's API keys, the user's subscriptions (through vendor CLIs), local models. No managed credits.
   - **Each agent has its own models** (decided 2026-12-15, replacing the shared `smart` and `fast` aliases). An agent has a primary model and up to two backups, each a source the user set up and a model it offers. When a model call fails (an outage, a rejected key, a CLI that isn't signed in), the agent moves to the next model. Turns already committed are replayed from the journal, so a switch never repeats work or effects. Removing a source removes it from every agent; an agent with no model left asks the user to pick one.
 - **Plugins:** heavy ones run as subprocesses (MCP/ACP), small ones as WASM in Node. Skills and roles are files.
+- **Default tools** (decided 2026-12-22, TP-313, replacing a list per role). Every agent is hired with the `memory`, `web`, `files`, `shell` and `coding` groups, with or without a role. Role files list connectors, not tools. The user can switch any group off per agent. Migration 0026 gives them to agents already hired whose tools the user hasn't changed. A delegated task still never gets more than its asker has.
 - **Playbooks and proactive watching** are deferred after v1 (decided 2026-12-15) and their code is removed. Migration 0011 drops their tables. Scheduled jobs came back on 2026-12-17 in a new table (migration 0015).
 
 ## Data

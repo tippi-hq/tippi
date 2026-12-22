@@ -29,6 +29,8 @@ export const BROWSER_GROUP = 'browser';
 export const PDF_GROUP = 'pdf';
 /** Groups no agent needs granted. */
 export const EVERY_AGENT: readonly string[] = [SELF_GROUP, BROWSER_GROUP, PDF_GROUP];
+/** Groups every agent is hired with, whatever its role; the user can switch each off (TP-313). */
+export const DEFAULT_GROUPS = ['memory', 'web', 'files', 'shell', 'coding'];
 
 /**
  * A tool the engine runs on an agent's behalf. The engine checks the agent's scope before

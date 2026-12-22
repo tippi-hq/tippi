@@ -8,6 +8,44 @@ import { type DatabaseConfig, type Db, migrations, openDatabase } from '../src/d
 import { nodeSqliteDialect } from '../src/db/sqlite.js';
 import { DATABASE_KINDS, type DatabaseKind, freshDatabase } from './databases.js';
 
+describe.each(DATABASE_KINDS)('migration 0026: default tools (%s)', (kind) => {
+  it('gives hired agents the default tools, unless the user changed theirs', async () => {
+    const { db, config } = await reopenable(kind);
+    const agent = (id: string, role: string | null, tools: string[]) => sql`
+      insert into agents (id, tenant_id, role_id, name, job_description, access, manager, models,
+        status, created_at, updated_at)
+      values (${id}, 't', ${role}, 'Agent', 'Job',
+        ${JSON.stringify({ connectors: ['gmail'], tools })}, 'user', '[]', 'active', 0, 0)`;
+    await agent('coder', 'software-engineer', ['memory', 'files', 'shell', 'coding']).execute(
+      db.kysely,
+    );
+    await agent('inbox', 'inbox-manager', ['memory']).execute(db.kysely);
+    await agent('no-role', null, []).execute(db.kysely);
+    await agent('old-role', 'inbox-intern', ['memory', 'web']).execute(db.kysely);
+    await agent('retired', 'researcher', ['memory', 'web', 'files', 'browser']).execute(db.kysely);
+    await agent('switched-off', 'researcher', ['memory', 'web']).execute(db.kysely);
+    await agent('switched-on', 'inbox-manager', ['memory', 'files']).execute(db.kysely);
+    await sql`delete from kysely_migration where name = '0026-default-tools'`.execute(db.kysely);
+    await db.close();
+
+    const reopened = await openDatabase(config);
+    const { rows } = await sql<{ id: string; access: string }>`
+      select id, access from agents`.execute(reopened.kysely);
+    await reopened.close();
+    const access = Object.fromEntries(rows.map((row) => [row.id, JSON.parse(row.access)]));
+    const defaults = ['memory', 'web', 'files', 'shell', 'coding'];
+    expect(access).toEqual({
+      coder: { connectors: ['gmail'], tools: defaults },
+      inbox: { connectors: ['gmail'], tools: defaults },
+      'no-role': { connectors: ['gmail'], tools: defaults },
+      'old-role': { connectors: ['gmail'], tools: defaults },
+      retired: { connectors: ['gmail'], tools: [...defaults, 'browser'] },
+      'switched-off': { connectors: ['gmail'], tools: ['memory', 'web'] },
+      'switched-on': { connectors: ['gmail'], tools: ['memory', 'files'] },
+    });
+  });
+});
+
 describe('migration 0021: projects', () => {
   it('turns each tenant’s first workspace into General, with its agents, connectors and memory', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');

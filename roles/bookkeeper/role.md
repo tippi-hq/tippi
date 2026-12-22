@@ -1,13 +1,12 @@
 ---
 id: bookkeeper
-version: 2.0.0
+version: 2.1.0
 name: Bookkeeper
 agentName: Penny
 category: operations
 summary: Expenses, invoices, reconciliation
 access:
   connectors: [gmail, googledrive, quickbooks]
-  tools: [memory, files]
 greeting: >-
   Hi! I'm your bookkeeper. I'll start by finding invoices and receipts in your email and drive,
   then show you anything overdue, duplicated or missing from your books. I won't pay, send or

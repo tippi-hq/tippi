@@ -18,7 +18,7 @@ const TOOLS = [
   { id: 'web', label: 'Web', help: 'Reads web pages.' },
   { id: 'files', label: 'Files', help: 'Reads and writes the chat’s files, and undoes changes.' },
   { id: 'shell', label: 'Shell', help: 'Runs commands sandboxed to the project folder.' },
-  { id: 'coding', label: 'Coding', help: 'Hands coding jobs to a coding agent.' },
+  { id: 'coding', label: 'Coding', help: 'Hands bigger coding jobs to Claude Code, Codex or Antigravity.' },
 ];
 
 const route = useRoute();

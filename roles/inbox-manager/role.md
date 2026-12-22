@@ -1,13 +1,12 @@
 ---
 id: inbox-manager
-version: 2.0.0
+version: 2.1.0
 name: Inbox Manager
 agentName: Pip
 category: work
 summary: Triage, drafts and follow-ups
 access:
   connectors: [gmail]
-  tools: [memory]
 greeting: >-
   Hi! I'm your inbox manager. I draft, and nothing goes out without your yes. Want me to start by
   reading your last week of email and showing you which threads still need a reply?

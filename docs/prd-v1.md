@@ -1,6 +1,6 @@
 # tippi v1: Product Requirements
 
-Working name · 2026-12-14 · Naveen Gupta · Status: ready to build
+2026-12-14, updated 2026-12-22 · Naveen Gupta · Status: ready to build
 
 ## 0. How to use this document
 
@@ -26,8 +26,16 @@ v1 is chat with agents:
 - **Approvals in the chat:** an action the agent asks about waits for the user's Deny, Always in this chat or Always in this project, in the chat that asked for it. How often agents ask is set by the permission mode, Auto or Manual (SAFE-5).
 - **Mac notifications** when an agent needs approval, hits an error or finishes, so the user can leave tippi in the menu bar (APP-1).
 - Agents working together, projects and sandboxes, coding agents and memory, as specified below.
+- **Scheduled jobs** set up in a chat (JOB-1..6; un-deferred 2026-12-17).
 
-Deferred after v1, and removed from the code: playbooks and schedules (J5, PB-1..6), proactive watching (J6, PRO-1..7), the approval inbox, trust levels and the shadow week, per-agent budgets and monthly limits, the "pause all agents" switch and the task views. Requirements below that cover them are marked *(Deferred after v1.)* The engine still runs every message as a task (TASK-1..6, 10, 11).
+Added 2026-12-22, each with its own milestone (section 10):
+
+- **The relay**, which links a user's devices without an account (RLY-1..9).
+- **Phone apps** for iPhone and Android (APP-2).
+- **Projects on the user's own server** (CLD-1..7). tippi's hosted cloud comes later.
+- **Windows and Linux apps** (APP-4, APP-5).
+
+Deferred after v1, and removed from the code: playbooks (PB-1..6), proactive watching (J6, PRO-1..7), the approval inbox, trust levels and the shadow week, per-agent budgets and monthly limits, the "pause all agents" switch and the task views. Requirements below that cover them are marked *(Deferred after v1.)* The engine still runs every message as a task (TASK-1..6, 10, 11).
 
 ---
 
@@ -39,15 +47,15 @@ tippi is an open-source platform for hiring AI agents that work like a good inte
 - they ask before anything risky
 - they keep working while you're away
 
-It runs on your Mac with no account. You can move to our hosted cloud, or your own server, at any time and take everything with you.
+It runs on your Mac with no account. You can move a project to your own server, so its agents keep working when your computer is off. Our hosted cloud comes later.
 
 ## 2. Who it's for (v1)
 
-- **Primary user:** technical founders and builders on a Mac who want agents doing real work across email, calendar, code, content and finance.
+- **Primary user:** technical founders and builders who want agents doing real work across email, calendar, code, content and finance.
 - **One user** per install or account. Teams come later.
 - **Requirements:**
-  - Apple silicon Mac on macOS 26 or later.
-  - An iPhone is optional.
+  - A computer: an Apple silicon Mac on macOS 26 or later, a PC on Windows 10 (1809 or later) or Windows 11, or a Linux desktop.
+  - A phone is optional: iOS 17 or later, or Android 10 or later.
   - At least one model source: an API key, an existing subscription, or a local model.
 
 ## 3. Goals
@@ -56,7 +64,7 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 2. **Early wow:** *(deferred after v1)* within an hour of connecting data, the agent delivers a discovery report of 3–5 findings, each with the work already done.
 3. **Always working:** background work runs without the app open. Crashes and restarts never lose progress.
 4. **Safe by default:** agents start in Manual, where nothing with an external effect happens without the user's approval. The user can let agents work on their own (Auto).
-5. **Portable:** move local → cloud → local or self-hosted without losing agents, memory, files or setups.
+5. **Portable:** move a project to the user's own server without losing its agents, memory or files. Export any project, or everything.
 6. **Any model:** API keys, subscriptions and local models.
 
 ## 4. Non-goals (v1)
@@ -65,7 +73,10 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 - taste ledger and learning; task records are on hold
 - managed model credits from us
 - channels other than the app (no Slack, email or WhatsApp channels)
-- Windows, Linux and Android apps
+- tippi's hosted cloud, and moving a project back from a server
+- computer use on Windows, Linux or a server
+- editing artifacts inside tippi, and sharing them by link
+- voice mode, Live Activities and home screen widgets on the phone
 - macOS before 26, and Intel Macs
 - our own OAuth apps (v1 uses Composio)
 - separate sandboxes for risky operations
@@ -79,7 +90,7 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | Engine ready after launch | < 1 s local, < 2 s cloud |
 | First command in the sandbox | < 1 s |
 | Crash recovery | Resumes from the last committed step, with zero duplicate external actions |
-| Local → cloud move, typical project (< 1 GB) | < 10 min in total, < 2 min of agent pause |
+| Move to the user's server, typical project (< 1 GB) | < 10 min in total |
 | Mac idle footprint (shell + engine, no sandbox) | < 300 MB RAM (target to validate) |
 
 ---
@@ -90,7 +101,7 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | --- | --- |
 | **Agent** | A hired worker, defined by a job description, access, authority, a manager (the user) and a budget |
 | **Role** | A ready-made agent template (like a theme). 30+ at launch |
-| **Project** | One area of work: its own chats, files, memory and instructions, with the agents and connector accounts switched on in it, in its own folder |
+| **Project** | One area of work: its own chats, files, memory and instructions, with the agents and connector accounts switched on in it, in its own folder. It is either local or on the user's server |
 | **Session** | One conversation or stream of work inside a project, with its own folder |
 | **Task** | Any unit of work. Runs Frame → Work → Check → Release |
 | **Playbook** | Plain-English recurring work (steps, triggers, checkpoints) that an agent follows |
@@ -99,7 +110,10 @@ It runs on your Mac with no account. You can move to our hosted cloud, or your o
 | **Sandbox** | The OS sandbox every command and coding agent runs in: it can change files only in its project's folders |
 | **Approval** | A human decision a task waits on before releasing an external effect |
 | **Proactivity ladder** | Per action type: Notice → Suggest → Draft → Do then tell → Do quietly |
-| **Artifact** | A versioned output an agent produced |
+| **Artifact** | A file an agent makes as a result for the user, with its versions. Working files aren't artifacts |
+| **Scheduled job** | One-time or repeating work that an agent runs in the chat it was set up in |
+| **Relay** | The service that links paired devices when they can't reach each other directly. It can't read the messages between them |
+| **Pairing** | Linking two of the user's devices with a one-time code. No account needed |
 
 ---
 
@@ -144,15 +158,15 @@ Each journey lists its acceptance criteria.
 - The conversation never restarts during the transition.
 - Packages installed in the project folder stay there.
 
-### J5. Recurring work *(deferred after v1)*
-1. The user says "Every Monday at 9, summarise last week's GitHub activity and email it to me."
-2. The agent asks clarifying questions, then writes a plain-English playbook.
-3. The user reviews and edits it as a document, then saves it.
-4. The playbook runs on schedule. Each run shows its history and output.
+### J5. Recurring work
+*(Changed 2026-12-22: scheduled jobs replace playbooks, which stay deferred.)*
+1. The user says "Every Monday at 9, summarise last week's GitHub activity."
+2. The agent asks about anything vague, then creates the job. There is no approval step.
+3. A job card in the chat shows what will run, when, and which agent does it.
+4. Each run posts its result in that chat.
 
-- Supported triggers: schedule (with time zone), a connector event, or manual.
-- After downtime, a missed run executes once, not once per missed tick.
-- "Run now" is available.
+- After downtime, a missed run executes once, marked late, not once per missed time.
+- The user can edit, pause, run now or delete a job from its card or in words.
 
 ### J6. Proactive watching *(deferred after v1)*
 1. In week 1 (shadow mode), the agent watches and reports what it *would* have done. Nothing executes.
@@ -177,25 +191,27 @@ Each journey lists its acceptance criteria.
 
 - The app clearly discloses that connector data passes through our relay without being stored.
 - Advanced: the user can paste their own Composio key and bypass the relay.
-- Any MCP server can be added by URL or command.
+- Any MCP server can be added, by URL or by importing an MCP JSON config. Ready-made ones come from the tippi Registry (CON-6).
 
 ### J9. Phone
-1. The user installs the iOS app and pairs it with the Mac by scanning a QR code shown on the Mac.
-2. The user receives notifications, approves or rejects with one tap, chats, and views tasks.
+*(Changed 2026-12-22: Android from the start, and links to a server.)*
+1. The user installs the iPhone or Android app and pairs it with their computer or server by scanning a one-time QR code.
+2. The user sees all their chats in one list, starts and continues chats, and approves or denies with a tap.
+3. When an agent's browser needs a sign-in, a one-time code or a human check, the user completes it from the phone.
 
-- Works away from home while the Mac is awake.
-- Notifications carry no content through our servers; content is fetched from the Mac.
-- The same app can also connect to a cloud account.
+- Works away from home while the computer or server is on, with no account and no open ports.
+- With the computer off, chats stay readable, and new messages wait and go out when it is back.
+- Notifications carry no content through our servers.
 
-### J10. Move to the cloud and back
-1. The user chooses "Move to cloud" and creates an account, the first time an account is needed.
-2. A preflight check shows what moves, its size, and what won't work in the cloud (local models, desktop computer use, folders outside the project, CLI logins).
-3. Upload runs in the background while the user keeps working.
-4. Agents pause at a checkpoint, the remaining changes upload, and ownership switches to the cloud.
-5. Agents resume in the cloud and re-check stale data. The local copy stays read-only as a rollback.
+### J10. Move a project to your own server
+*(Changed 2026-12-22: the user's own server comes first, and moves go one way.)*
+1. The user pairs a Linux server: they run one install command there and enter its code, or give tippi SSH access once.
+2. The user picks a project and chooses to move it. tippi shows what moves, its size, and what won't work there.
+3. The project's folder and added folders are copied to the server once, and its agents carry on there.
 
-- The same flow works cloud → local, and to a self-hosted server.
-- Nothing is lost: agents, memory, sessions, files, playbooks, schedules, and connector links.
+- No tippi account is needed.
+- The copies on the user's computer are left as they are.
+- Agents and scheduled jobs in that project run with every app closed.
 
 ### J11. Recover from failure
 1. The Mac crashes or the app is force-quit mid-task.
@@ -243,10 +259,26 @@ Each journey lists its acceptance criteria.
 - **WS-5** Packages are installed into the project folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
 - **WS-6** *(Removed 2026-12-19, TP-272: no registered services. A background process runs until the app quits.)*
 - **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.
-- **WS-8** Upload and download files. Artifacts are the files an agent makes as a result for the user. Each has a version history, and each version is its own file. The user can see every chat's artifacts on the project page, and delete one with all its versions. Previews are read-only. *(Changed 2026-12-22, TP-310.)*
+- **WS-8** Upload and download files. Artifacts are the files an agent makes as a result for the user. *(Changed 2026-12-22, TP-310.)*
+  - The user can mark a file the agent missed as an artifact.
+  - Each artifact is one entry with a version picker, and each version is its own file.
+  - The project page lists every chat's artifacts, with search by name and filters by type, chat and date. The list only points to the files.
+  - Artifacts move with their chat. Deleting a chat deletes them, after a warning that counts them and offers to save them elsewhere. An artifact can also be deleted alone, with all its versions.
+  - Previews are read-only and open inside the app. HTML runs live, walled off from tippi, with internet access. PowerPoint, iWork, `.heic` and `.doc` files use Quick Look on Mac and iPhone, and open in another app elsewhere.
 - **WS-9** tippi's own secrets (connector and model credentials) never enter the sandbox. The user's own command-line logins (Keychain, `gh`, `gcloud`, `az`, `aws` and the like) work in it, read-only. A coding agent's sign-in folder is reachable only in that agent's runs. *(Changed 2026-12-19, TP-272.)*
 - **WS-10 (Mac)** Desktop computer use: an agent can drive the user's own browser and apps, after an explicit permission prompt, with a visible "agent is in control" indicator and a stop control.
 - **WS-11** Undo: the project, and each folder it added, is snapshotted before each command, file write and coding agent run. The user asks the agent to put files back. Snapshots are kept for 14 days, up to 1 GB per folder.
+
+- **WS-12** Projects are isolated: an agent in one project can't see another's chats, files or memory, or schedule work there. Only what tippi knows about the user is shared. *(Added 2026-12-22.)*
+- **WS-13** A project can be renamed, archived (read-only, its jobs paused), duplicated, exported, imported and deleted. Deleting never touches added folders. A chat can move to another project with its files; its jobs, memories and project approvals stay. *(Added 2026-12-22.)*
+
+### Browser
+*(Added 2026-12-22, from decisions of 2026-12-20, TP-301.)*
+- **BRW-1** Agents use websites through their own Chrome, in the background, without taking the user's focus. A live view in the chat shows what the agent does, and the user can pop it out into a window or stop it.
+- **BRW-2** tippi uses the installed Google Chrome with a separate profile per project. It downloads Chrome only if there is none or a policy blocks it, and says so first, with Cancel and Retry.
+- **BRW-3** Logins last across chats and restarts. They never leave the computer or server they were made on, and exports leave them out.
+- **BRW-4** Sign-ins, passkeys, one-time codes and human checks are handed to the user. The agent takes the tab back when the page moves on, or when the user hands it back. A handover has no timeout and raises an Approval needed notification.
+- **BRW-5** Downloads go to the project folder. Uploads come only from the project's folders.
 
 ### Memory
 - **MEM-1** Agents remember facts about the user, the business and its people across sessions.
@@ -266,12 +298,32 @@ Each journey lists its acceptance criteria.
   - Outlook and Microsoft 365 Calendar
   - Slack, GitHub, Notion, Linear
   - plus the wider Composio catalog
+  - An app available both ways shows both entries, marked as via Composio or via MCP.
 - **CON-2** Option: the user brings their own Composio key, which bypasses the relay.
-- **CON-3** Add any MCP server.
-- **CON-4** Every connector and plugin declares the permissions it uses. The user approves them per agent.
+- **CON-3** Add any MCP server, by URL or by importing an MCP JSON config. It is never sent to the registry. Local servers run inside the project's sandbox. *(Changed 2026-12-22.)*
+- **CON-4** Every connector and plugin declares the permissions it uses. Accounts are added once and switched on per project, and an agent's access can be narrowed. The chat's permission mode decides what asks first (SAFE-5); connectors have no Allow, Ask or Off settings of their own. *(Changed 2026-12-22.)*
 - **CON-5** The app discloses that relay traffic isn't stored.
+- **CON-6** The tippi Registry is an open list of ready-made MCP connectors: a public repo with one small JSON file per connector, published to `cdn.tippi.dev`, so new ones appear without an app update. *(Added 2026-12-22.)*
+- **CON-7** Every hosted connector in the registry is checked nightly. One that keeps failing is marked "Having problems", and hidden after about 30 days. The user can report a problem without a GitHub account; the report holds nothing personal. *(Added 2026-12-22.)*
 
-### Playbooks and schedules
+### Scheduled jobs
+*(Added 2026-12-22, from decisions of 2026-12-17.)*
+- **JOB-1** The user sets up one-time and repeating jobs in plain words in a chat. Each job belongs to one agent, and every run posts in that chat.
+- **JOB-2** Agents can schedule work for themselves, and for each other when they may ask each other for help. A job needs no approval step, shows who created it, and never has more permissions than its creator.
+- **JOB-3** Jobs run with the window closed. tippi wakes a sleeping computer where the system allows it, and the job card says how the job runs.
+- **JOB-4** A missed run executes once when the computer is back, or is skipped if the job is set so. A run is skipped while the last one is still going.
+- **JOB-5** A job follows the computer's time zone, unless the user names one.
+- **JOB-6** A failed run is retried. If it still fails, an Error notification fires and the job stays active. Archiving a chat pauses its jobs.
+
+### Skills
+*(Added 2026-12-22.)*
+- **SKL-1** Skills use the common `SKILL.md` folder format. Add one from a file, folder, zip, URL, GitHub or ClawHub, or by asking in a chat. A skill with scripts shows a preview before it installs.
+- **SKL-2** A skill is app-wide or belongs to one project. The user picks which projects and agents use it, and can turn it off, edit it or remove it.
+- **SKL-3** Agents can create and install skills without approval. The skill shows in the chat.
+- **SKL-4** tippi shows when a newer version exists, and the user decides. It warns before replacing the user's own edits.
+- **SKL-5** A skill's scripts run in the project's sandbox and follow the chat's permission mode.
+
+### Playbooks
 - **PB-1** *(Deferred after v1.)* Create a playbook from chat, with clarifying questions, or write one directly.
 - **PB-2** *(Deferred after v1.)* Playbooks are plain-English documents with steps, triggers and checkpoints. Each step runs as a child task.
 - **PB-3** *(Deferred after v1.)* Triggers: schedule (cron and time zone), connector event, manual.
@@ -313,39 +365,62 @@ Each journey lists its acceptance criteria.
   - engine runs with the window closed
   - native notifications (APP-1a)
   - the same UI is available in any browser at a local address protected by a token
-- **APP-1a (Notifications):** one framework: agents and the engine raise events, and each goes to every channel the user has on. v1 has the Mac channel; iPhone push (APP-2) uses the same framework later.
-  - Event types, each on or off: approval needed (also an agent's question), error, task finished (top-level tasks only, including an agent's own updates). Suggestions and scheduled runs come with their features.
+- **APP-1a (Notifications):** one framework: agents and the engine raise events, and each goes to every channel the user has on. Channels are the computer's own notifications and phone push (APP-2), which arrives with the phone apps.
+  - Event types, each on or off: approval needed (also an agent's question), error, task finished (top-level tasks only, including an agent's own updates). Also scheduled run finished. Suggestions come with their feature.
   - Approvals and errors are time-sensitive, finished tasks normal. The OS Focus settings decide what breaks through. tippi has no quiet hours or digests of its own.
   - Every notification opens its chat at the event. Approvals are answered in the chat, never from the banner.
   - One event, one notification: once resolved (decided, answered, or its chat opened), it is withdrawn.
   - Mac: grouped per chat, delivered while the window is closed, sound on or off, none for the chat on screen. macOS permission is asked after the user's first message, not in onboarding.
-- **APP-2 (iOS):**
-  - QR pairing with the Mac
-  - chat, approvals, notifications, task views
-  - can also connect to a cloud account
-- **APP-3 (Web):** the same UI in the browser for cloud and self-hosted users.
+- **APP-2 (Phone: iPhone and Android):** *(Changed 2026-12-22.)*
+  - Native shells around the same web UI, which the phone loads from the newest engine it is paired with and keeps for offline use. iOS 17 and Android 10 or later. Released straight to the App Store and Google Play, from a separate public repo.
+  - One list of chats from every paired computer and server, newest first, with a project filter. The user can start and continue chats and switch projects.
+  - When a machine is offline, its chats stay readable, with a note. Messages wait as "Waiting to send" and can be edited or cancelled until then.
+  - Approve or deny with a tap. No Face ID step and no app lock. Dictation only.
+  - Photos, camera and files can be attached, and other apps can share into a chat. Photos and videos are shrunk on the phone unless the user picks Send original.
+  - Browse, open and save project files, and list and preview artifacts.
+  - Browser handovers work from the phone, except passkeys and Touch ID. No terminal.
+  - Push for the same events as on the computer, with their own switches. The phone stays quiet while the user is active on the computer.
+  - The same settings as the computer. Actions tied to the computer say so.
+- **APP-3 (Web):** the same UI in the browser for cloud and self-hosted users. How a browser reaches the user's own server is open (section 11).
+- **APP-4 (Windows):** Windows 10 (1809 or later) and Windows 11. A thin native shell around the same web UI, with what APP-1 and APP-1a give on the Mac: tray icon, open at login, notifications, waking for jobs where the PC allows it, and updates. *(Added 2026-12-22.)*
+  - Commands always run sandboxed. Older Windows versions need one admin approval at setup. If it is refused, commands stay off and tippi says why.
+- **APP-5 (Linux):** the same, as one AppImage for every Linux system, from launch. *(Added 2026-12-22.)*
+  - On first run, one admin prompt sets up the sandbox and waking for jobs. If it is refused, commands stay off and tippi says why.
+  - On a desktop with no tray, the same list sits in the main window.
 
-### Cloud, accounts and self-hosting
-- **CLD-1** An account is needed only for the cloud. Local use never requires one.
-- **CLD-2** Cloud agents keep working, and schedules keep running, with every app closed.
+### Your own server
+*(Changed 2026-12-22: the user's own server first. tippi's hosted cloud, with accounts, comes later.)*
+- **CLD-1** No tippi account is needed for local use, phones or the user's own server. Only the later hosted cloud needs one.
+- **CLD-2** A project is either local or on a server. On a server, its chats, agents and jobs run there with every app closed, and the desktop app is a client for it.
 - **CLD-3** Self-hosting:
-  - one-command install
-  - runs on any Linux server the user provides
-  - the same features as our cloud
-  - the strongest available sandbox is picked for that machine
+  - one install command, or SSH access used once and then forgotten
+  - any Linux server with systemd, on x86-64 or ARM64; Ubuntu and Debian are the tested ones
+  - one server holds many projects, and the user can connect several servers
+  - the engine there updates itself
+- **CLD-4** Several computers and phones can pair with one server. Unpairing a server deletes everything tippi stored on it, after a confirm step.
+- **CLD-5** Logins and keys for a server project are sent to the server once and stored encrypted there, with the unlock key, so they work with the user's computer off. Anyone with root there could reach them, so the server must be trusted. The sandbox never sees them.
+- **CLD-6** Each project is sandboxed, with the same undo rules as on the Mac. The browser runs on the server, and the user signs in through the live view. Computer use isn't available.
+- **CLD-7** When the server can't be reached, its projects show as offline, their chats stay readable, and an Error notification says how to fix it.
 
-### Moving between local, cloud and self-hosted
-- **MOVE-1** Local → cloud, cloud → local, and either to self-hosted.
+### Moving a project to a server
+*(Changed 2026-12-22: one way, from local to the user's server.)*
+- **MOVE-1** A local project can move to a server, not back.
 - **MOVE-2** A preflight check shows what moves, its size, and what won't work at the destination.
-- **MOVE-3** Background upload, then a short pause at a checkpoint, then handover, then verification.
-- **MOVE-4** The source stays read-only as a rollback for a set period.
-- **MOVE-5** Everything moves: agents, memory, sessions, files, playbooks, schedules, environments (rebuilt from lockfiles), services, connector links.
+- **MOVE-3** The project folder and its added folders are copied to the server once.
+- **MOVE-4** The copies on the user's computer are left as they are.
+- **MOVE-5** The project's agents, skills and memory move with it, with its chats and jobs. Later changes to agents and skills on the computer don't reach the server. What tippi knows about the user stays in sync.
 
-### Relay (our servers)
-- **RLY-1** Anonymous registration for each install.
-- **RLY-2** Push notifications carry no content.
+### Relay
+*(Changed 2026-12-22.)*
+- **RLY-1** The relay links the user's paired devices without an account. It is open source, and anyone can host their own.
+- **RLY-2** Push notifications carry no content. They always go through our hosted relay, which holds the push keys.
 - **RLY-3** Composio proxy with rate limits.
 - **RLY-4** The user can opt out of each relay function.
+- **RLY-5** Devices pair with a QR code that works once and expires after 5 minutes. Either side can unpair. Changing relays means pairing again.
+- **RLY-6** Devices connect directly when they can. Otherwise the relay carries their messages, end-to-end encrypted, and stores none. No ports need to be open.
+- **RLY-7** Files go directly, with no size limit. Without a direct link they are uploaded encrypted, for the paired device only, and deleted once fetched or after a day. Each device can upload 1 GB and 500 files a day.
+- **RLY-8** Phones prove to our hosted relay that they run the real tippi app, with App Attest or Play Integrity. Logs hold counts, never content.
+- **RLY-9** The relay is one app-wide setting: ours or the address of another. It isn't part of onboarding.
 
 ### Plugins
 - **PLG-1** Plugin types: connectors, skills, roles, models. Channels come later.
@@ -362,7 +437,7 @@ Each journey lists its acceptance criteria.
   - Every failure is either retried or escalated.
 - **Offline:** local use works offline, except for connectors and cloud models.
 - **Privacy:**
-  - Local data stays on the Mac unless the user moves it.
+  - Local data stays on the user's computer unless they move it.
   - No telemetry without opt-in on local installs.
   - Relay traffic is never stored.
 - **Security:**
@@ -381,19 +456,23 @@ Each journey lists its acceptance criteria.
 | **M0: Foundations** | Engine skeleton, data layer (SQLite + Postgres), queue and scheduler, task journal, versioned API | Contract tests pass on both databases. A task survives a forced crash |
 | **M1: Local chat agent** | Mac shell, web UI, model setup (keys, local models, subscriptions), hire flow, chat, task view | J1–J3 pass on a clean Mac |
 | **M2: Sandbox and coding** | Projects, Seatbelt sandbox (bubblewrap on Linux), project pane, coding agents, undo | J4 passes. The coding agent completes a real repo task |
-| **M3: Connectors** | Relay (Composio proxy), connector permissions, MCP servers. Playbooks and schedules are deferred | J8 passes |
+| **M3: Connectors** | Composio, connector permissions, MCP servers, the tippi Registry, scheduled jobs. Playbooks are deferred | J8 passes |
 | **M4: Teamwork** | Multi-agent, approvals in the chat. Proactivity, the trust ladder and budgets are deferred | J7 passes |
-| **M5: iPhone** | iOS shell, QR pairing, WebRTC, push via relay | J9 passes |
-| **M6: Cloud and portability** | Cloud platform, accounts, Firecracker fleet, moves in every direction, self-host install (gVisor and Firecracker) | J10 passes in every direction |
+| **M5: Relay and phones** | The relay, with pairing, direct links, file transfer, push and the Composio proxy, then the iPhone and Android apps | J9 passes on both phones |
+| **M6: Your own server** | Install and pairing, server projects, moving a project there | J10 passes |
+| **M7: Windows and Linux** | One shell bridge in the web UI, the Windows sandboxes, both apps built side by side and released together | J1–J5 and J8 pass on Windows 10, Windows 11 and the main Linux families |
 | **Launch** | 30+ roles, docs, website | The four lead roles are polished. The others pass their evals |
+| **Later** | tippi's hosted cloud, with accounts | |
+
+M5 to M7 aren't in a fixed order, except that phones and servers both need the relay first.
 
 ---
 
 ## 11. Open questions
 
-1. **Unit of a move:** account, agent or project. Proposed: project.
-2. **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
-3. **Relay limits:** free-tier limits on the Composio proxy, and who pays for heavy local users.
-4. **Phone-to-Mac signaling:** through our relay (proposed) or user-run only.
-5. **Local telemetry:** opt-in anonymous usage stats, or none.
-6. **Task records:** on hold. This conflicts with the principles doc, which says every task ends with a record.
+1. **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
+2. **Relay limits:** free-tier limits on the Composio proxy, and who pays for heavy local users.
+3. **Local telemetry:** opt-in anonymous usage stats, or none.
+4. **Task records:** on hold. This conflicts with the principles doc, which says every task ends with a record.
+5. **Windows 10 sandbox:** if it runs late, whether to hold the Windows and Linux release for it.
+6. **Browser access to the user's own server:** it opens no ports, so APP-3 needs a way in, or waits for our hosted cloud.

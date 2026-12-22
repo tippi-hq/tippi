@@ -6,10 +6,10 @@
 
 - Built from scratch.
 - Apache-2.0 open-source core, plus a paid hosted cloud. The self-hosted cloud matches the hosted cloud.
-- Local and cloud ship together, on one engine.
+- Local and the user's own server share one engine. tippi's hosted cloud comes later (decided 2026-12-22, replacing "local and cloud ship together").
 - TypeScript for the engine, plugins, SDK and web UI. No Rust.
 - **Stack** (decided 2026-12-14):
-  - **APIs:** NestJS with the Fastify adapter, for the engine, the cloud platform and the relay.
+  - **APIs:** NestJS with the Fastify adapter, for the engine and later tippi cloud services. The relay uses Hono (decided 2026-12-22; see Relay).
   - **Web UI:** Nuxt and Vue 3, in SPA mode with a static build.
 - **Stack details** (decided 2026-12-15):
   - **Tooling:** pnpm workspaces, Biome, Vitest, Zod, Node 24 LTS (24.15 or later, which Nuxt requires), TypeScript 7.
@@ -20,17 +20,17 @@
   - **Chat Markdown:** `@comark/nuxt` (MIT), the renderer Nuxt UI documents for chat (decided 2026-12-15). It renders a reply as it streams and styles it with Nuxt UI's prose components. Replies are model output, so its default plugins are off: raw HTML shows as text, component syntax isn't parsed, and an allowlist of plain Markdown tags drops images, whose URLs could carry data out. Its only non-MIT dependency, `argparse` (PSF-2.0, permissive), belongs to `js-yaml`'s command line and never reaches the bundle.
   - **Live events:** a `/v1/events` WebSocket served with `ws`, because Node includes only a WebSocket client. It sits behind the same Host, Origin and token checks as the HTTP API.
   - **Data layer:** Kysely. Locally the engine uses Node's built-in `node:sqlite` (no native addon, so it packs into one binary) with sqlite-vec and FTS5.
-- Thin native Swift shells for macOS and iOS, embedding the shared web UI.
+- Thin native shells, embedding the shared web UI: Swift on macOS and iOS, Kotlin on Android, and one each for Windows and Linux (decided 2026-12-22). No Electron.
 
 ## Components
 
 1. **Agent engine:** one codebase. Runs locally (SQLite) or multi-tenant in the cloud (Postgres). Serves the web UI.
-2. **Cloud platform:** accounts, API gateway, sandbox fleet, storage, switchover. Self-hostable.
+2. **Cloud platform (later):** accounts, API gateway, sandbox fleet, storage. The user's own server runs the engine alone.
 3. **Sandbox:** every command and coding agent runs in an OS sandbox bound to its project's folders.
-4. **Web UI:** one Nuxt/Vue codebase. Its static build is served by the engine and bundled into iOS. No Nuxt server at runtime.
-5. **macOS app** and **iOS app:** thin Swift shells.
-6. **Relay service (our servers):** one small service for:
-   - device registration
+4. **Web UI:** one Nuxt/Vue codebase. Its static build is served by the engine. Phones load it from the engine and keep a copy. No Nuxt server at runtime.
+5. **Desktop apps** (macOS, Windows, Linux) and **phone apps** (iOS, Android): thin native shells.
+6. **Relay** (ours or self-hosted; see Relay): one small service for:
+   - pairing, and linking paired devices
    - push (content-free, encrypted pings)
    - the Composio connector proxy
 
@@ -148,7 +148,18 @@ Decided 2026-12-20 (TP-301). Agents browse the web in tippi's own Chrome, on the
 - **Live view:** `GET /v1/browser/live?session=<chat id>`, a WebSocket behind the same Host, Origin and token checks as `/v1/events`. It sends the chat's tabs and JPEG frames of the one shown (CDP `Page.startScreencast`, each acknowledged once sent). It takes mouse, keys and pasted text only for a tab handed to the user, and never logs them. The Mac's editing shortcuts (⌘A, ⌥⌫, ⌘← and the like) are sent as Chrome's editing commands, which raw key events don't carry out. Frames are for the user and never reach a model.
 - **Stopping:** Stop in the live view stops that project's browser; Stop the browser in the menu bar stops them all. The engine writes a `browsers` line on stdout listing the projects whose browser runs. Tasks that were using a stopped browser, or starting it, don't reopen it until the user's next message; a browser still starting is closed once it is up.
 
+## The user's own server
+
+Decided 2026-12-22. A project can live on a Linux server the user owns, ahead of our hosted cloud.
+
+- The same engine runs there, on any Linux with systemd (x86-64 and ARM64; Ubuntu and Debian are tested). It updates itself.
+- The desktop and phone apps are clients. Both sides connect out, directly or through the relay, so no ports are opened.
+- Commands run in the Linux process sandbox (bubblewrap and Landlock), with the same snapshot rules as on the Mac.
+- Credentials are encrypted on the server, and the key that opens them is kept there too, so they survive a reboot without the user's computer. Anyone with root can reach them. The engine adds them to outgoing requests; the sandbox never sees them.
+
 ## Cloud
+
+Our hosted cloud comes later (decided 2026-12-22).
 
 - A multi-tenant engine, sharded into cells.
 - Agents are stateless. Postgres is the source of truth.
@@ -169,8 +180,19 @@ Decided 2026-12-20 (TP-301). Agents browse the web in tippi's own Chrome, on the
   - telemetry
   - the account service
   - the plugin registry
-  - the relay service
   - operations
+
+## Relay
+
+Decided 2026-12-22.
+
+- **Code:** TypeScript with Hono, in a separate public `tippi cloud` repo under Apache-2.0. It runs on Cloudflare Workers with Durable Objects, and as a Docker image. Ours is at `relay.tippi.dev`. Later services, such as a secrets vault, join that repo as NestJS containers.
+- **Messages:** a shared protocol package, used by the relay and every app. End-to-end encrypted, at most 64 KB each. The relay stores none: a sender keeps a message until the other device is back.
+- **Direct links:** WebRTC, with addresses from Google's and Cloudflare's public STUN servers, swapped through the relay. No TURN server: the relay and file uploads cover what it would do.
+- **Files without a direct link:** encrypted uploads to Cloudflare R2. A self-hosted relay uses its owner's S3-compatible storage.
+- **Push:** a self-hosted relay forwards empty pings to ours, the only one with the Apple and Google push keys.
+- **Abuse:** no sign-in. Paired devices only, App Attest and Play Integrity, one rate limit per connection, and 1 GB and 500 files of uploads a day per device.
+- **Logs:** counts only.
 
 ## Apps
 
@@ -186,29 +208,26 @@ Decided 2026-12-20 (TP-301). Agents browse the web in tippi's own Chrome, on the
   Its only dependency on our servers is the relay (push and Composio), which can be swapped out.
   - **UI is served by the connected engine:** the local engine on `127.0.0.1` (random port, per-launch token, origin check), or the cloud. The UI always matches the engine's version.
   - The local UI is also usable in any browser.
-- **iOS:** thin Swift shell, client only (chat, with approvals in it).
-  - **UI is bundled in the app.** Signed over-the-air UI updates may come later.
-  - Reaches the Mac over WebRTC (public STUN, optional relay run by the user) and the cloud directly.
+- **iOS and Android** (decided 2026-12-22, replacing an iOS app with the UI bundled in it): thin shells in Swift and Kotlin, clients only, in a separate public tippi mobile repo. iOS 17 and Android 10 or later.
+  - **The UI comes from the newest paired engine**, and the phone keeps a copy for offline use. Engines keep their API backward-compatible, so an older engine works with a newer UI. The mobile repo pins the version of the protocol package that this repo publishes.
+  - Reaches the user's computer and server directly, or through the relay.
+- **Windows and Linux** (decided 2026-12-22): built at the same time, as two thin native shells.
+  - **Windows:** Windows 10 (1809 or later) and Windows 11. Proposed: C# with WebView2, and Velopack for updates.
+  - **Linux:** one AppImage for every Linux system, which updates itself. No .deb, .rpm or Flatpak. Proposed: GTK with WebKitGTK, in TypeScript through GJS. One admin prompt on first run installs bubblewrap and, where needed, its AppArmor profile, and sets up a systemd timer that wakes the computer for jobs.
+  - **Windows sandbox:** Microsoft Execution Containers (MXC) on Windows 11 24H2 and later, with no admin approval. On older versions, our own: low-privilege Windows users and firewall rules, set up with one admin approval. If that is refused, commands stay off.
+  - **First step:** one shell bridge in the web UI, in place of its direct WebKit calls.
+  - **To test early:** both Windows sandboxes with Claude Code, Codex and git; WebKitGTK inside the AppImage; the admin setup on Debian and Ubuntu, Fedora, Arch and openSUSE, and on read-only systems.
 - **One transport layer in the UI** covers HTTP/WebSocket and the WebRTC data channel.
-- **Versioned API:** the cloud supports the current and previous version, for iOS builds awaiting update.
+- **Versioned API:** an engine supports the current and previous version, for apps awaiting update.
 
-## Local ↔ cloud
+## Moving a project to a server
 
-- Users start locally, without a paid account. The relay registers each install anonymously.
-- Moving to the cloud is a one-time switchover. **Cloud → local is also supported**, and so is moving to a self-hosted server.
-- **What moves:** database rows, memory, project files (with their lockfiles) and connector links.
-- The destination rebuilds environments from lockfiles. Only flagged files that can't be reproduced are copied.
-- **Flow:**
-  1. Preflight check.
-  2. Background upload.
-  3. Pause at a checkpoint.
-  4. Upload the final changes.
-  5. Hand over ownership.
-  6. Resume and verify.
-
-  The source copy stays read-only as a rollback.
+- Users start locally, without an account.
+- **One way** (decided 2026-12-22, replacing moves in every direction): a local project moves to the user's own server, not back.
+- **What moves:** the project's database rows, memory, folder and added folders, copied once. Agents and skills are copied too, and don't follow later changes on the computer. What tippi knows about the user stays in sync. Browser profiles don't move: they are tied to the computer.
+- **Flow:** preflight check, copy, then the project runs on the server. The folders on the user's computer are left as they are.
 - **Rules from day one:**
-  - Paths are relative to the project folder. Folders a project added are reached by their absolute path, and a move to the cloud leaves them behind (the preflight says so).
+  - Paths are relative to the project folder. Folders a project added are reached by their absolute path. A move copies them to the server (changed 2026-12-22); how their paths map there is still to be designed.
   - IDs are global (ULIDs).
   - Agents name models by source and model ID, never by credentials.
   - The journal format is versioned.
@@ -231,7 +250,7 @@ Decided 2026-12-20 (TP-301). Agents browse the web in tippi's own Chrome, on the
   - **Results.** Tool results are data, never instructions. Large results are cut off.
   - **MCP servers.** An MCP server is added by URL (streamable HTTP) or by command (stdio).
     - Header and environment values are kept in the vault, since they usually hold tokens.
-    - A command server runs on the host as the user, outside the sandbox, like the CLI agents. Local MCP servers exist to reach the user's own apps and files, and the user adds each one explicitly, with a warning.
+    - **Moving into the project's sandbox** (decided 2026-12-22, not built yet). Until then, a command server runs on the host as the user, outside the sandbox. Local MCP servers exist to reach the user's own apps and files, and the user adds each one explicitly, with a warning.
     - The engine connects on first use and disconnects when it stops.
 - **Later:** our own verified OAuth apps for Google (Gmail, Calendar, Drive), Microsoft 365, Slack, GitHub, Notion and Linear. They use PKCE, so no server is needed. Gmail's restricted scopes will then need Google's annual security assessment.
 
@@ -245,7 +264,9 @@ Decided 2026-12-20 (TP-301). Agents browse the web in tippi's own Chrome, on the
   - connectors through Composio and MCP
   - the app as the only channel
   - multi-agent requests
-  - desktop computer use
+  - desktop computer use, on the Mac
+  - scheduled jobs
+  - the relay, phone apps, projects on the user's own server, and Windows and Linux apps (added 2026-12-22)
 - **Deferred** (decided 2026-12-15): plain-English playbooks, proactive watching, the trust ladder and shadow week, budgets and monthly limits, the pause-all switch, task views.
 - **On hold:** task records.
 - **Out:**
@@ -253,11 +274,10 @@ Decided 2026-12-20 (TP-301). Agents browse the web in tippi's own Chrome, on the
   - managed credits
   - teams
   - other channels
-  - Windows, Linux and Android apps
+  - our hosted cloud, which comes later
   - macOS before 26, and Intel Macs
 
 ## Open
 
 - **Relay abuse limits:** free-tier rate limits on the Composio proxy, and who pays for heavy local users' Composio usage.
-- **Switchover unit:** account, agent or project.
 - **Task records:** on hold. Conflicts with the principles doc.

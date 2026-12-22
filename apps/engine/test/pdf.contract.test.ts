@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Approval, Session } from '@tippi/protocol';
+import { decode } from 'jpeg-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { AgentStore } from '../src/agents/agent-store.js';
@@ -22,7 +23,7 @@ import { StepGate } from '../src/tasks/step-gate.js';
 import { runTool, toolContextOf } from '../src/tools/run-tool.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
-import { LOCKED_PASSWORD, LOCKED_PDF, pdfOf } from './pdfs.js';
+import { LOCKED_PASSWORD, LOCKED_PDF, type Picture, pdfOf, scannedPdf } from './pdfs.js';
 import { testProjects } from './projects-harness.js';
 import { defaultModels } from './test-models.js';
 
@@ -182,6 +183,180 @@ describe.each(DATABASE_KINDS)('PDFs in chat (TP-308, %s)', (kind) => {
     const [cut] = (await read({ path: huge })).text;
     expect(cut).toMatchObject({ page: 1, cut: true });
     expect(cut?.text).toMatch(/^Z+$/);
+  });
+
+  /** What read_pdf returned: each page's text and note, and which corner of its picture is red. */
+  const readScan = async (
+    { call, attach }: Awaited<ReturnType<typeof chatWith>>,
+    bytes: Buffer,
+    input: Record<string, unknown> = {},
+  ) => {
+    const output = await call('read_pdf', { path: await attach('scan.pdf', bytes), ...input });
+    if (!output.ok) throw new Error(output.error);
+    const { text, more, pageImages } = z
+      .object({
+        text: z.array(
+          z.object({ page: z.number(), text: z.string(), note: z.string().optional() }),
+        ),
+        more: z.string().optional(),
+        pageImages: z.array(z.object({ page: z.number(), data: z.string() })).default([]),
+      })
+      .parse(output.value);
+    const images = pageImages.map(({ page, data }) => {
+      const { width, height, data: pixels } = decode(Buffer.from(data, 'base64'));
+      const isRed = (x: number, y: number) =>
+        (pixels[(Math.floor(y * height) * width + Math.floor(x * width)) * 4 + 1] ?? 255) < 128;
+      const corners = { topLeft: [0.2, 0.2], topRight: [0.8, 0.2], bottomLeft: [0.2, 0.8] };
+      const red = Object.entries(corners)
+        .filter(([, [x = 0, y = 0]]) => isRed(x, y))
+        .map(([corner]) => corner);
+      return { page, wide: width > height, red };
+    });
+    return { text, more, images };
+  };
+
+  /** Fills its page, red in its top left quarter. */
+  const SCAN: Picture = {
+    matrix: '200 0 0 100 0 0',
+    rows: [
+      ...Array<string>(20).fill('r'.repeat(40) + 'w'.repeat(40)),
+      ...Array<string>(20).fill('w'.repeat(80)),
+    ],
+  };
+
+  it('reads text pages as text and scanned pages as images (TP-311)', async () => {
+    const { text, images } = await readScan(
+      await chatWith([]),
+      scannedPdf([
+        { pictures: [], text: 'Opening balance' },
+        { pictures: [SCAN] },
+        { pictures: [SCAN], text: 'Page 3' },
+        { pictures: [SCAN], text: 'i'.repeat(250) },
+      ]),
+    );
+    expect(text).toEqual([
+      { page: 1, text: 'Opening balance' },
+      { page: 2, text: '', note: expect.stringContaining('sent as an image') },
+      // A stamp or a footer isn't the page's text: the picture is shown too.
+      { page: 3, text: 'Page 3', note: expect.stringContaining('sent as an image') },
+      { page: 4, text: 'i'.repeat(250) },
+    ]);
+    expect(images).toEqual([
+      { page: 2, wide: true, red: ['topLeft'] },
+      { page: 3, wide: true, red: ['topLeft'] },
+    ]);
+  });
+
+  it('shows a scanned page upright and whole, however its pictures are placed (TP-311)', async () => {
+    const turned = { ...SCAN, matrix: '0 100 -200 0 200 0' };
+    const strip = (rows: string[], matrix: string): Picture => ({ rows, matrix });
+    const { images } = await readScan(
+      await chatWith([]),
+      scannedPdf([
+        { pictures: [SCAN], rotate: 90 },
+        { pictures: [turned] },
+        {
+          pictures: [
+            strip(SCAN.rows.slice(0, 20), '200 0 0 50 0 50'),
+            strip(SCAN.rows.slice(0, 20), '200 0 0 50 0 0'),
+          ],
+        },
+      ]),
+    );
+    expect(images).toEqual([
+      { page: 1, wide: false, red: ['topRight'] },
+      { page: 2, wide: true, red: ['bottomLeft'] },
+      { page: 3, wide: true, red: ['topLeft', 'bottomLeft'] },
+    ]);
+  });
+
+  it('draws stencils in their color, as scanners that split off a page’s text make (TP-311)', async () => {
+    const stencil = { rows: [], matrix: '100 0 0 50 0 50' };
+    const { images } = await readScan(
+      await chatWith([]),
+      scannedPdf([
+        { pictures: [SCAN, { ...stencil, stencil: '1 1 1' }] },
+        {
+          pictures: [
+            { ...SCAN, rows: ['w'] },
+            { ...stencil, stencil: '1 0 0' },
+          ],
+        },
+      ]),
+    );
+    expect(images.map(({ red }) => red)).toEqual([[], ['topLeft']]);
+  });
+
+  it('shows a picture beside a caption, and says what it may leave out (TP-311)', async () => {
+    const { text, images } = await readScan(
+      await chatWith([]),
+      scannedPdf([{ pictures: [{ ...SCAN, matrix: '80 0 0 80 100 10' }], text: 'Receipt 1' }]),
+    );
+    expect(images).toHaveLength(1);
+    expect(text).toEqual([
+      { page: 1, text: 'Receipt 1', note: expect.stringContaining('drawn as shapes') },
+    ]);
+  });
+
+  // Drawing this much takes a few seconds, and many more on a busy machine: the next test too.
+  it('draws every layer of a sharp scan split into several (TP-311)', async () => {
+    const layer = { matrix: SCAN.matrix, rows: [], stencil: '1 1 1', side: 2400 };
+    const top = { ...layer, matrix: '100 0 0 50 0 50', stencil: '1 0 0' };
+    const { text, images } = await readScan(
+      await chatWith([]),
+      scannedPdf([{ pictures: [layer, layer, layer, layer, top] }]),
+    );
+    expect(images.map(({ red }) => red)).toEqual([['topLeft']]);
+    expect(text[0]?.note).not.toContain('couldn’t be read');
+  }, 60_000);
+
+  it('stops drawing a page that paints too much, and says so (TP-311)', async () => {
+    const dense = { matrix: SCAN.matrix, rows: [], stencil: '0 0 0', side: 6000 };
+    const { text, images } = await readScan(
+      await chatWith([]),
+      scannedPdf([{ pictures: [dense], repeat: 500 }]),
+    );
+    expect(images).toHaveLength(1);
+    expect(text[0]?.note).toContain('Part of this page couldn’t be read');
+  }, 60_000);
+
+  it('won’t draw a page whose pictures would fill the memory (TP-311)', async () => {
+    // Each decodes to 36 million pixels.
+    const huge = { matrix: SCAN.matrix, rows: [], stencil: '0 0 0', side: 6000 };
+    const { text, images } = await readScan(
+      await chatWith([]),
+      scannedPdf([{ pictures: [huge, huge, huge] }, { pictures: [SCAN] }]),
+    );
+    expect(text[0]?.note).toContain('image couldn’t be read');
+    expect(images.map(({ page }) => page)).toEqual([2]);
+  });
+
+  it('says which pages it couldn’t read, and reads the rest (TP-311)', async () => {
+    const damaged = { ...SCAN, damaged: true };
+    const { text, images } = await readScan(
+      await chatWith([]),
+      scannedPdf([
+        { pictures: [damaged] },
+        { pictures: [] },
+        { pictures: [SCAN, { ...damaged, matrix: '100 0 0 50 100 0' }] },
+      ]),
+    );
+    expect(text).toEqual([
+      { page: 1, text: '', note: expect.stringContaining('image couldn’t be read') },
+      { page: 2, text: '', note: expect.stringContaining('No text or image') },
+      { page: 3, text: '', note: expect.stringContaining('Part of this page couldn’t be read') },
+    ]);
+    expect(images.map(({ page }) => page)).toEqual([3]);
+  });
+
+  it('sends a few scanned pages at a time, and says which are left (TP-311)', async () => {
+    const pdf = scannedPdf(Array(10).fill({ pictures: [SCAN] }));
+    const first = await readScan(await chatWith([]), pdf);
+    expect(first.images).toHaveLength(8);
+    expect(first.more).toBe('Pages 9 to 10 are left: read them next.');
+    const rest = await readScan(await chatWith([]), pdf, { firstPage: 9 });
+    expect(rest.images.map(({ page }) => page)).toEqual([9, 10]);
+    expect(rest.more).toBeUndefined();
   });
 
   it('reads only PDFs attached in its own chat without the files tools', async () => {

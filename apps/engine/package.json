@@ -36,6 +36,7 @@
     "@tippi/protocol": "workspace:*",
     "ai": "7.1.5",
     "croner": "11.1.0",
+    "jpeg-js": "0.4.4",
     "kysely": "0.29.9",
     "patchright-core": "1.66.1",
     "pg": "8.23.1",

@@ -2,6 +2,7 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { IMAGE_LEFT_OUT, type MediaTaken } from '../chat/prompt.js';
 import type { ResolvedModel } from '../models/model-store.js';
 import { ApprovalWait, type StageContext } from '../tasks/stage-context.js';
 import type { StoredTask } from '../tasks/task-store.js';
@@ -75,6 +76,7 @@ function loopOptions(
     model: async () => resolved,
     instructions: 'Be helpful.',
     messages: [{ role: 'user', content: 'What is 2 + 3?' }],
+    media: 'all',
     tools: [
       defineTool({
         name: 'add',
@@ -253,5 +255,81 @@ describe('agent loop', () => {
     const replayed = JSON.stringify(journaledTurns(journal));
     expect(replayed).toContain('A screenshot of the page was shown here');
     expect(replayed).not.toContain('AAAA');
+  });
+
+  /** A reply that reads a scan `reads` times, each with one page picture of `size` characters. */
+  const readScans = async (media: MediaTaken, reads: number, size: number) => {
+    const read = (id: number): StreamPart[] => [
+      { type: 'tool-call', toolCallId: `call-${id}`, toolName: 'read', input: '{}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+    ];
+    const { model } = scriptedModel([
+      ...Array.from({ length: reads }, (_, id) => read(id)),
+      textTurn('Total 42.'),
+    ]);
+    const steps = new Map<string, unknown>();
+    const shown: StepUpdate[] = [];
+    let page = 0;
+    await runAgentLoop({
+      ...loopOptions(steps, model, { count: 0 }),
+      media,
+      onStep: (step) => shown.push(structuredClone(step)),
+      tools: [
+        defineTool({
+          name: 'read',
+          group: 'pdf',
+          description: 'Read a scan',
+          input: z.object({}),
+          label: () => 'Reading scan.pdf',
+          run: async () => ({
+            path: 'uploads/scan.pdf',
+            text: [{ page: ++page, text: '' }],
+            pageImages: [{ page, mediaType: 'image/jpeg', data: 'A'.repeat(size) }],
+          }),
+        }),
+      ],
+    });
+    return { prompt: model.doStreamCalls.at(-1)?.prompt ?? [], steps, shown };
+  };
+
+  it('shows scanned PDF pages to the model as images after the result, never as text', async () => {
+    const { prompt, steps, shown } = await readScans('all', 1, 8);
+    expect(JSON.stringify(prompt.at(-2))).not.toContain('AAAA');
+    expect(prompt.at(-1)).toMatchObject({
+      role: 'user',
+      content: [
+        { type: 'text', text: expect.stringContaining('uploads/scan.pdf') },
+        { type: 'text', text: 'Page 1:' },
+        { type: 'file', mediaType: 'image/jpeg', data: { data: 'AAAAAAAA' } },
+      ],
+    });
+    expect(JSON.stringify(shown)).not.toContain('AAAA');
+
+    const journal = [...steps].map(([key, result], seq) => ({
+      id: `entry-${seq}`,
+      taskId: 'task',
+      seq,
+      kind: 'step',
+      stage: 'work' as const,
+      data: { key: `work#0:${key}`, result },
+      createdAt: 0,
+    }));
+    const replayed = JSON.stringify(journaledTurns(journal));
+    expect(replayed).toContain('Read them again with read_pdf');
+    expect(replayed).not.toContain('AAAA');
+  });
+
+  it('tells a model that takes no images why it can’t see a scanned page', async () => {
+    const { prompt } = await readScans('none', 1, 8);
+    expect(JSON.stringify(prompt)).not.toContain('AAAA');
+    expect(JSON.stringify(prompt.at(-1))).toContain(IMAGE_LEFT_OUT);
+  });
+
+  it('sends only the latest scanned pages when they don’t all fit in a request', async () => {
+    const { prompt } = await readScans('all', 3, 5 * 1024 * 1024);
+    const pages = prompt.filter(({ role }) => role === 'user').slice(1);
+    expect(
+      pages.map(({ content }) => typeof content !== 'string' && content.map(({ type }) => type)),
+    ).toEqual([['text'], ['text', 'text', 'file'], ['text', 'text', 'file']]);
   });
 });

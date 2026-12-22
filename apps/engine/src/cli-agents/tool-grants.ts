@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { newId } from '../ids.js';
-import { Screenshot, type ToolOutput, toolLabel } from '../tools/run-tool.js';
+import { Screenshot, splitPageImages, type ToolOutput, toolLabel } from '../tools/run-tool.js';
 import { type EngineTool, modelInput } from '../tools/tool.js';
 
 /** The MCP server name CLI agents see; their tool names become `mcp__tippi__<tool>`. */
@@ -99,7 +99,16 @@ export class ToolGrants {
         const { data, mediaType } = shot.data.screenshot;
         return { content: [{ type: 'image' as const, data, mimeType: mediaType }] };
       }
-      return { content: [{ type: 'text' as const, text: JSON.stringify(output.value) }] };
+      const pages = splitPageImages(output.value);
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify(pages?.rest ?? output.value) },
+          ...(pages?.pageImages ?? []).flatMap(({ page, mediaType, data }) => [
+            { type: 'text' as const, text: `Page ${page}:` },
+            { type: 'image' as const, data, mimeType: mediaType },
+          ]),
+        ],
+      };
     });
     // One HTTP request carries one call: closed before it is answered, the agent gave up on it.
     const hungUp = new AbortController();

@@ -1,14 +1,17 @@
 import type { PDFDocumentProxy } from 'unpdf/pdfjs';
+import { MAX_PAGE_PIXELS, type Scan, scanOf } from './scan.js';
 
 /** What a PDF is, before a model gets it: locked, unreadable, or open with its page count. */
 export type PdfFacts =
   { kind: 'locked' } | { kind: 'broken' } | { kind: 'open'; pages: number; encrypted: boolean };
 
-/** An open PDF: its pages' text is read from it, then it is closed. */
+/** An open PDF: its pages are read from it, then it is closed. */
 export interface OpenPdf {
   pages: number;
   /** The text of one page, counting from 1. */
   text(page: number): Promise<string>;
+  /** The page as a picture, if its content is in pictures rather than in `text`. */
+  scan(page: number, text: string): Promise<Scan | undefined>;
   close(): Promise<void>;
 }
 
@@ -32,6 +35,10 @@ export async function openPdf(
       // A copy each time: PDF.js may take over the buffer it is given.
       doc = await getDocumentProxy(new Uint8Array(bytes), {
         ...QUIET,
+        maxImageSize: MAX_PAGE_PIXELS,
+        // Pictures come as pixels, as unpdf needs them.
+        isOffscreenCanvasSupported: false,
+        isImageDecoderSupported: false,
         ...(password && { password }),
       });
     } catch (error) {
@@ -42,6 +49,7 @@ export async function openPdf(
       pages: doc.numPages,
       text: async (page) =>
         (await extractText(doc, { pages: [page], mergePages: false })).text.join(''),
+      scan: (page, text) => scanOf(doc, page, text),
       close: () => doc.loadingTask.destroy(),
     };
   }

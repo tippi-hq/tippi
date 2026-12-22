@@ -7,9 +7,10 @@ import { catchUp, transcript } from '../src/chat/cli-reply.js';
 import {
   type ConversationDeps,
   conversation,
+  IMAGE_LEFT_OUT,
   localNow,
+  onlyMedia,
   PDF_LEFT_OUT,
-  withoutMedia,
 } from '../src/chat/prompt.js';
 import type { Db } from '../src/db/database.js';
 import { ProjectFiles } from '../src/projects/files.js';
@@ -228,12 +229,20 @@ describe('attachments in the conversation (CHAT-3)', () => {
     });
   });
 
-  it('keeps an image’s name but not its bytes, and leaves PDFs for read_pdf, for text-only models', async () => {
-    const [user] = withoutMedia(await conversation({ ...deps, db }, 'tenant', message));
+  it('says why an image isn’t shown, and leaves PDFs for read_pdf, for text-only models', async () => {
+    const [user] = onlyMedia(await conversation({ ...deps, db }, 'tenant', message), 'none');
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts.some((part) => part.type === 'image' || part.type === 'file')).toBe(false);
     expect(JSON.stringify(parts)).toContain('[Attached file: uploads/swatch.png');
+    expect(parts).toContainEqual({ type: 'text', text: IMAGE_LEFT_OUT });
     expect(parts).toContainEqual({ type: 'text', text: PDF_LEFT_OUT });
+  });
+
+  it('keeps images, and leaves PDFs for read_pdf, for models that take only images', async () => {
+    const [user] = onlyMedia(await conversation({ ...deps, db }, 'tenant', message), 'images');
+    const types = Array.isArray(user?.content) ? user.content.map((part) => part.type) : [];
+    expect(types).toContain('image');
+    expect(types).not.toContain('file');
   });
 
   it('hands images to CLI agents as image blocks after the transcript, and PDFs to read_pdf', async () => {

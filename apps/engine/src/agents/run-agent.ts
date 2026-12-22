@@ -2,7 +2,7 @@ import { type Agent, LocalSourceKind, SubscriptionSourceKind } from '@tippi/prot
 import type { ModelMessage } from 'ai';
 import type { Approvals } from '../chat/approvals.js';
 import { type CliResume, cliReply } from '../chat/cli-reply.js';
-import { withoutMedia } from '../chat/prompt.js';
+import type { MediaTaken } from '../chat/prompt.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
@@ -11,6 +11,7 @@ import { newId } from '../ids.js';
 import { log } from '../log.js';
 import { estimateCost } from '../models/catalog.js';
 import { MissingSourceError, type ModelStore, type ModelTarget } from '../models/model-store.js';
+import { RetryableError } from '../queue/job.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
 import { releaseGate } from '../tasks/release-gate.js';
@@ -63,8 +64,9 @@ export interface RunAgentOptions {
  * default), moving to each backup in turn when a model
  * fails (AGT-3). Turns already committed are replayed from the journal, not asked again. A
  * subscription runs through its own CLI, anything else through the agent loop. External tools
- * pass the release gate, and usage is recorded per call. No working model is a question for the
- * user.
+ * pass the release gate, and usage is recorded per call. When none works, those that refused the
+ * request are asked again without its PDFs, then without its images. No working model is a question
+ * for the user.
  */
 export async function runAgent(
   deps: RunAgentDeps,
@@ -115,11 +117,12 @@ export async function runAgent(
       .execute();
   };
 
-  const runOn = async (target: ModelTarget): Promise<string> => {
+  const runOn = async (target: ModelTarget, taken: MediaTaken): Promise<string> => {
     // Local models mostly read text only, and an image or PDF would fail the whole reply.
     const textOnly = LocalSourceKind.safeParse(target.kind).success;
-    const messages = textOnly ? withoutMedia(options.messages) : options.messages;
-    const tools = textOnly ? allTools.filter((each) => !SEES_IMAGES.has(each.name)) : allTools;
+    const media = textOnly ? 'none' : taken;
+    const tools =
+      media === 'none' ? allTools.filter((each) => !SEES_IMAGES.has(each.name)) : allTools;
     if (SubscriptionSourceKind.safeParse(target.kind).success) {
       // A CLI agent can't be paused, so its gated calls are held open until the user decides.
       try {
@@ -132,7 +135,7 @@ export async function runAgent(
           kind: SubscriptionSourceKind.parse(target.kind),
           modelId: target.modelId,
           instructions,
-          messages,
+          messages: options.messages,
           resume: options.cliResume,
           tools,
           onDelta,
@@ -163,7 +166,8 @@ export async function runAgent(
       context,
       model: () => deps.models.resolve(task.tenantId, target),
       instructions,
-      messages,
+      messages: options.messages,
+      media,
       tools,
       maxTurns: MAX_TURNS,
       onDelta,
@@ -177,6 +181,7 @@ export async function runAgent(
   };
 
   let failure: ModelFailure | undefined;
+  const refusing: ModelTarget[] = [];
   for (const choice of await modelChain(deps, task.tenantId, agent, task.projectId)) {
     let target: ModelTarget;
     try {
@@ -187,10 +192,25 @@ export async function runAgent(
     }
     if (failure) await context.note(`The model before failed; trying ${target.modelId}.`);
     try {
-      return await runOn(target);
+      return await runOn(target, 'all');
     } catch (error) {
       if (!(error instanceof ModelFailure)) throw error;
       failure = error;
+      if (error.refused) refusing.push(target);
+    }
+  }
+  for (const media of ['images', 'none'] as const) {
+    for (const target of refusing) {
+      await context.note(
+        `Trying ${target.modelId} again without ${media === 'images' ? 'PDFs' : 'images'}.`,
+      );
+      try {
+        return await runOn(target, media);
+      } catch (error) {
+        if (!(error instanceof ModelFailure)) throw error;
+        // An outage passes: the task tries again later, rather than failing for the refusal.
+        if (error.taskError instanceof RetryableError) failure = error;
+      }
     }
   }
   throw failure?.taskError ?? new EscalationError(NO_MODEL, { failure: true });

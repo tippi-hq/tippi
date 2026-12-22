@@ -15,6 +15,22 @@ export const Screenshot = z.object({
   screenshot: z.object({ mediaType: z.string(), data: z.string() }),
 });
 
+const PageImage = z.object({ page: z.number(), mediaType: z.string(), data: z.string() });
+export type PageImage = z.infer<typeof PageImage>;
+
+/** A PDF's result with pages the model looks at, beside the text it reads (TP-311). */
+const PagesResult = z.looseObject({ path: z.string(), pageImages: z.array(PageImage) });
+
+/** Takes the page pictures out of a PDF's result: they reach a model as images, never as text. */
+export function splitPageImages(
+  value: unknown,
+): { path: string; rest: Record<string, unknown>; pageImages: PageImage[] } | undefined {
+  const parsed = PagesResult.safeParse(value);
+  if (!parsed.success) return undefined;
+  const { pageImages, ...rest } = parsed.data;
+  return { path: rest.path, rest, pageImages };
+}
+
 /** Tools that return a screenshot, left out for models that read text only. */
 export const SEES_IMAGES = new Set(['browser_screenshot']);
 

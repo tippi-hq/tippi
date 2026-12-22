@@ -387,18 +387,22 @@ function ruleText(job: NamedJob): string {
   return `${when} on ${job.timeZone ? `the ${job.timeZone} clock` : "the Mac's clock"}`;
 }
 
+/** What of the media in a conversation a model takes: all of it, images but no PDFs, or none. */
+export type MediaTaken = 'all' | 'images' | 'none';
+
 /**
- * For models that read text only: each image is left out and its name stays, and each PDF is
- * left for read_pdf.
+ * The conversation without the media a model doesn't take: each PDF is left for read_pdf, and
+ * each image is replaced by why it isn't there.
  */
-export function withoutMedia(messages: ModelMessage[]): ModelMessage[] {
+export function onlyMedia(messages: ModelMessage[], taken: MediaTaken): ModelMessage[] {
+  if (taken === 'all') return messages;
   return messages.map((message) =>
     message.role === 'user' && Array.isArray(message.content)
       ? {
           ...message,
           content: message.content.flatMap((part) =>
-            part.type === 'image'
-              ? []
+            part.type === 'image' && taken === 'none'
+              ? [{ type: 'text' as const, text: IMAGE_LEFT_OUT }]
               : part.type === 'file'
                 ? [{ type: 'text' as const, text: PDF_LEFT_OUT }]
                 : [part],
@@ -407,6 +411,10 @@ export function withoutMedia(messages: ModelMessage[]): ModelMessage[] {
       : message,
   );
 }
+
+/** What a model that can't take an image reads in its place. */
+export const IMAGE_LEFT_OUT =
+  '(The image isn’t shown: the model in use doesn’t accept images, or refused this one. If the user needs what is in it, tell them that is why, and that a model that takes images can be picked in this agent’s settings.)';
 
 /** What a model that can't take a PDF reads in its place. */
 export const PDF_LEFT_OUT = '(The PDF isn’t shown here: read it with read_pdf.)';

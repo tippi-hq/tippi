@@ -418,6 +418,26 @@ describe('tool grants', () => {
     grant.revoke();
   });
 
+  it('hands scanned PDF pages over as images after the text', async () => {
+    const value = {
+      path: 'scan.pdf',
+      pages: 2,
+      pageImages: [{ page: 2, mediaType: 'image/jpeg', data: 'AAAA' }],
+    };
+    const grant = grants.grant({ tools: [echo], run: async () => ({ ok: true, value }) });
+    const auth = grant.server.headers[0];
+    if (!auth) throw new Error('grant without a header');
+    const client = await connect({ [auth.name]: auth.value });
+    const result = await client.callTool({ name: 'echo', arguments: { text: 'hi' } });
+    expect(result.content).toEqual([
+      { type: 'text', text: '{"path":"scan.pdf","pages":2}' },
+      { type: 'text', text: 'Page 2:' },
+      { type: 'image', data: 'AAAA', mimeType: 'image/jpeg' },
+    ]);
+    await client.close();
+    grant.revoke();
+  });
+
   it('tells a call when the agent hung up on it', async () => {
     let started: () => void = () => {};
     const running = new Promise<void>((resolve) => {

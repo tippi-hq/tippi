@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message, ServerEvent } from '@tippi/protocol';
-import { simulateReadableStream } from 'ai';
+import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -16,6 +16,7 @@ import { ChatStore, LIST_LIMIT, UNTITLED } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import type { ChatNamer } from '../src/chat/chat-title.js';
 import { CLI_RESUMED, cliReply } from '../src/chat/cli-reply.js';
+import { IMAGE_LEFT_OUT } from '../src/chat/prompt.js';
 import { ReplyMessages } from '../src/chat/reply-messages.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
@@ -40,6 +41,7 @@ import { defaultModels, mockModels, TEST_MODEL } from './test-models.js';
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
 const BROKEN = 'broken-model';
+const TEXT_ONLY = 'text-only-model';
 const REMOVED_SOURCE = newId();
 const CLAUDE_CODE = { sourceId: newId(), modelId: 'haiku' };
 
@@ -47,6 +49,37 @@ const CLAUDE_CODE = { sourceId: newId(), modelId: 'haiku' };
 const brokenModel = new MockLanguageModelV4({
   doStream: async () => {
     throw new Error('Provider unavailable');
+  },
+});
+
+/** Calls of the text-only model still to fail as an outage does. */
+const outage = { left: 0 };
+
+/** A model whose provider refuses images, and which says so once told why it can't see one. */
+const textOnlyModel = new MockLanguageModelV4({
+  doStream: async ({ prompt }) => {
+    if (!JSON.stringify(prompt).includes(IMAGE_LEFT_OUT)) {
+      throw new APICallError({
+        message: 'This model does not support image input',
+        url: 'https://models.test',
+        requestBodyValues: {},
+        statusCode: 400,
+      });
+    }
+    if (outage.left > 0) {
+      outage.left--;
+      throw new TypeError('fetch failed');
+    }
+    return {
+      stream: simulateReadableStream({
+        chunks: [
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: 'My model takes no images.' },
+          { type: 'text-end', id: 't' },
+          { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+        ],
+      }),
+    };
   },
 });
 
@@ -104,6 +137,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   let projects: ProjectStore;
   let chat: ChatStore;
   let service: ChatService;
+  let files: ProjectFiles;
   let mock: ReturnType<typeof chatModel>;
   let events: ServerEvent[];
   let grants: ToolGrants;
@@ -128,6 +162,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       () => loadRoles(ROLES_DIR),
       defaultModels,
     );
+    files = new ProjectFiles(tmpdir());
     const deps = {
       db: harness.db,
       clock: systemClock,
@@ -138,7 +173,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       agents,
       projects,
       models: mockModels(
-        (choice) => (choice.modelId === BROKEN ? brokenModel : mock.model),
+        ({ modelId }) =>
+          modelId === BROKEN ? brokenModel : modelId === TEXT_ONLY ? textOnlyModel : mock.model,
         [REMOVED_SOURCE],
         [CLAUDE_CODE.sourceId],
       ),
@@ -146,8 +182,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       grants,
       codex,
       ...sandboxDeps(systemClock),
-      files: new ProjectFiles(tmpdir()),
-      artifacts: new Artifacts(harness.db, systemClock, new ProjectFiles(tmpdir())),
+      files,
+      artifacts: new Artifacts(harness.db, systemClock, files),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
       jobs: { get: async () => undefined },
       namer: {
@@ -661,6 +697,26 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });
     expect((await reply(sent.reply.id, 'complete')).content).toBe('Hello from the agent.');
     expect(await agents.usage(TENANT, agent.id)).toMatchObject({ tasks: 1, inputTokens: 1000 });
+  });
+
+  it('asks a model that refuses images again without them, once no backup is left (TP-311)', async () => {
+    const send = async (models: { sourceId: string; modelId: string }[]) => {
+      const { session } = await agents.hire(TENANT, { roleId: 'content-writer', models });
+      const path = `sessions/${session.id}/uploads/scan.png`;
+      await files.write(session.projectId, path, Buffer.from('png'));
+      const sent = await service.send(TENANT, session.id, {
+        content: 'What does it say?',
+        attachments: [{ name: 'scan.png', path, mediaType: 'image/png', size: 3 }],
+      });
+      return (await reply(sent.reply.id, 'complete')).content;
+    };
+    const textOnly = { sourceId: TEST_MODEL.sourceId, modelId: TEXT_ONLY };
+    expect(await send([textOnly, TEST_MODEL])).toBe('Hello from the agent.');
+    expect(await send([textOnly])).toBe('My model takes no images.');
+    // An outage while asking again is tried later, not reported as the refusal.
+    outage.left = 1;
+    expect(await send([textOnly])).toBe('My model takes no images.');
+    expect(outage.left).toBe(0);
   });
 
   it('places each step where it came in the text, for a chat opened mid-reply too', async () => {

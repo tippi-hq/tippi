@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { DEFAULT_PERMISSION_MODE, type PermissionMode, type UpdateMode } from '@tippi/protocol';
-import type { SendKey, TextSize } from '~/composables/usePreferences';
+import {
+  DEFAULT_PERMISSION_MODE,
+  type PermissionMode,
+  type SendKey,
+  type TextSize,
+  type UpdateMode,
+} from '@tippi/protocol';
 
 const toast = useToast();
 const colorMode = useColorMode();

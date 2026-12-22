@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
+import { DEFAULT_APP_PREFERENCES, DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
@@ -256,6 +256,19 @@ describe('engine API v1', () => {
     expect((await inject('PUT', '/v1/notifications/settings', auth, missingType)).statusCode).toBe(
       400,
     );
+  });
+
+  it('keeps the app preferences and validates them', async () => {
+    expect((await inject('GET', '/v1/preferences')).json()).toEqual(DEFAULT_APP_PREFERENCES);
+    const large = { ...DEFAULT_APP_PREFERENCES, textSize: 'large' };
+    const changed = await inject('PATCH', '/v1/preferences', auth, { textSize: 'large' });
+    expect(changed.json()).toEqual(large);
+    expect((await inject('GET', '/v1/preferences')).json()).toEqual(large);
+    for (const wrong of [{ textSize: 'huge' }, { newChatAgent: 'coder' }, { sendWith: null }]) {
+      const response = await inject('PATCH', '/v1/preferences', auth, wrong);
+      expect(response.statusCode).toBe(400);
+    }
+    expect((await inject('GET', '/v1/preferences')).json()).toEqual(large);
   });
 
   it('reports updates, keeps the install setting, and checks as the user', async () => {

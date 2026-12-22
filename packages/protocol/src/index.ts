@@ -10,6 +10,7 @@ export * from './memory.js';
 export * from './models.js';
 export * from './notifications.js';
 export * from './permissions.js';
+export * from './preferences.js';
 export * from './project.js';
 export * from './schedules.js';
 export * from './task.js';

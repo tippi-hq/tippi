@@ -3,6 +3,7 @@ import {
   type AddModelSource,
   Agent,
   AgentUsage,
+  AppPreferences,
   Approval,
   ArtifactVersion,
   Attachment,
@@ -43,6 +44,7 @@ import {
   TeamSettings,
   Toolkit,
   type UpdateAgent,
+  type UpdateAppPreferences,
   type UpdateConnector,
   type UpdateMemory,
   type UpdateProject,
@@ -291,6 +293,12 @@ export class TippiClient {
     settings: () => this.#request(PermissionSettings, 'GET', '/v1/permissions/settings'),
     setSettings: (settings: PermissionSettings) =>
       this.#request(NoContent, 'PUT', '/v1/permissions/settings', settings),
+  };
+
+  preferences = {
+    get: () => this.#request(AppPreferences, 'GET', '/v1/preferences'),
+    update: (change: UpdateAppPreferences) =>
+      this.#request(AppPreferences, 'PATCH', '/v1/preferences', change),
   };
 
   notifications = {

@@ -5,7 +5,7 @@ import {
   AgentUsage,
   AppPreferences,
   Approval,
-  ArtifactVersion,
+  Artifact,
   Attachment,
   AvailableModel,
   BrowserState,
@@ -155,6 +155,15 @@ export class TippiClient {
     /** Upload a file to attach to the next message (CHAT-3). */
     upload: (id: string, file: Blob, name: string) =>
       this.#request(Attachment, 'POST', `/v1/sessions/${id}/uploads${query({ name })}`, file),
+    /** What the chat's agents made for the user, last changed first (TP-310). */
+    artifacts: (id: string) =>
+      this.#request(z.array(Artifact), 'GET', `/v1/sessions/${id}/artifacts`),
+    /** Delete an artifact with all its versions. */
+    removeArtifact: (id: string, path: string) =>
+      this.#request(NoContent, 'DELETE', `/v1/sessions/${id}/artifacts${query({ path })}`),
+    /** Copy the chat's artifacts into a new folder inside `folder`; answers where they are. */
+    exportArtifacts: (id: string, folder: string) =>
+      this.#request(FileLocation, 'POST', `/v1/sessions/${id}/artifacts/export`, { folder }),
     /** Move a chat, with its files, to another project, once its reply has finished. */
     move: (id: string, projectId: string) =>
       this.#request(NoContent, 'POST', `/v1/sessions/${id}/move`, { projectId }),
@@ -188,14 +197,14 @@ export class TippiClient {
     /** A file's absolute path on the engine's machine, for the Mac app to open it. */
     location: (id: string, path: string) =>
       this.#request(FileLocation, 'GET', `/v1/projects/${id}/location${query({ path })}`),
-    versions: (id: string, path: string) =>
-      this.#request(
-        z.array(ArtifactVersion),
-        'GET',
-        `/v1/projects/${id}/versions${query({ path })}`,
-      ),
+    /** Every chat's artifacts in the project, last changed first (TP-310). */
+    artifacts: (id: string) =>
+      this.#request(z.array(Artifact), 'GET', `/v1/projects/${id}/artifacts`),
     versionUrl: (id: string, versionId: string) =>
       new URL(`/v1/projects/${id}/versions/${versionId}`, this.baseUrl).toString(),
+    /** An HTML artifact, running in a page of its own. */
+    liveUrl: (id: string, versionId: string) =>
+      new URL(`/v1/projects/${id}/versions/${versionId}/live`, this.baseUrl).toString(),
     remove: (id: string, path: string) =>
       this.#request(NoContent, 'DELETE', `/v1/projects/${id}/content${query({ path })}`),
     /** Run a command as the user. Output streams as events. */

@@ -6,6 +6,7 @@ import { parseJson } from '../db/json.js';
 import { pdfFacts } from '../pdf/pdf.js';
 import { addedFolders } from '../projects/added-folders.js';
 import type { ProjectFiles } from '../projects/files.js';
+import { artifactsPath, sessionPath } from '../projects/paths.js';
 import type { StoredJob } from '../schedules/job-store.js';
 import { localDateTime } from '../schedules/rule.js';
 import { readJournal } from '../tasks/journal.js';
@@ -88,6 +89,8 @@ export function instructionsFor(
   agent: Agent,
   project: ProjectBrief | undefined,
   now: number,
+  /** The chat it answers in; a teammate's request has none. */
+  sessionId?: string,
 ): string {
   const lines = [
     `You are ${agent.name}, an AI agent working for the user in tippi.`,
@@ -118,6 +121,11 @@ export function instructionsFor(
     'Tools that can change things take ask_first. Set it to true when a call could break something, lose work, cost money, reach other people, or can’t be undone, and the user is asked before it runs.',
     localNow(now),
   );
+  if (sessionId) {
+    lines.push(
+      `Finished files the user asked for, such as a PDF, a summary or a spreadsheet, are artifacts: they show beside the chat. Put them in ${artifactsPath(sessionId)}/ in the project folder, or call save_artifact with a file made elsewhere. Keep working files out of it: they go in ${sessionPath(sessionId)}/, or elsewhere in the project folder if other chats need them. To change one, read its newest version ("Report v2.pdf" is newer than "Report.pdf") and write the plain name ("Report.pdf"): tippi keeps the old one and saves yours as the next version.`,
+    );
+  }
   if (agent.access.tools.includes('memory')) {
     lines.push(
       'You have a memory that lasts across conversations. Use recall when what you know about the user, their business or their people could help; use remember to save lasting facts they tell you.',

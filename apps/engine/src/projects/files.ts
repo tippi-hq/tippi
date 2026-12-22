@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
   chmod,
@@ -15,10 +14,8 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
-import { type ArtifactVersion, type ProjectEntry, ProjectPath } from '@tippi/protocol';
-import type { Clock } from '../clock.js';
-import type { Db } from '../db/database.js';
-import { type Tx, transaction } from '../db/transaction.js';
+import { type ProjectEntry, ProjectPath } from '@tippi/protocol';
+import type { Tx } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import {
   enclosingRepository,
@@ -44,21 +41,26 @@ export class ProjectFileMissingError extends Error {
   }
 }
 
-const ARTIFACTS = 'artifacts/';
 /** How many files of one name `create` keeps in a folder. */
 const MAX_COPIES = 1000;
 /** Engine bookkeeping inside the project: artifact versions. Read-only in the sandbox. */
 const INTERNAL = '.tippi';
-const VERSIONS = `${INTERNAL}/versions`;
+export interface WalkedFile {
+  path: string;
+  size: number;
+  modifiedAt: number;
+}
+
+export const VERSIONS = `${INTERNAL}/versions`;
+/** Folders `walk` leaves out: installed packages, not anyone's results. */
+const NOT_WALKED = ['node_modules', '__pycache__'];
 
 /**
- * Project files (WS-2, WS-8), in the same folder sandboxed commands work in. Writes under
- * `artifacts/` keep every version, so outputs have a history.
+ * Project files (WS-2, WS-8), in the same folder sandboxed commands work in. `Artifacts` keeps
+ * the versions of those made for the user.
  */
 export class ProjectFiles {
   constructor(
-    private readonly db: Db,
-    private readonly clock: Clock,
     /** The folder project folders live in (`~/tippi`). */
     private readonly projects: string,
   ) {}
@@ -181,20 +183,58 @@ export class ProjectFiles {
     return where === folder && full.startsWith(real + sep);
   }
 
-  /** Write a file. Under `artifacts/`, the new content becomes the next version. */
-  async write(
-    tenantId: string,
-    projectId: string,
-    path: string,
-    content: Buffer,
-    taskId: string | null = null,
-  ): Promise<{ path: string; size: number; version: number | null }> {
+  async write(projectId: string, path: string, content: Buffer): Promise<{ size: number }> {
     const full = await this.#real(projectId, path, { write: true });
     await mkdir(dirname(full), { recursive: true });
     await replaceFile(full, content, path);
-    if (!path.startsWith(ARTIFACTS)) return { path, size: content.length, version: null };
-    const version = await this.#recordVersion(tenantId, projectId, path, content, taskId);
-    return { path, size: content.length, version };
+    return { size: content.length };
+  }
+
+  /** Whether anything, a link included, has this name. */
+  async has(projectId: string, path: string): Promise<boolean> {
+    const folder = await this.#real(projectId, posix.dirname(path));
+    return exists(join(folder, posix.basename(path)));
+  }
+
+  /**
+   * Every plain file under a folder in the project, by name. Links, hidden files and installed
+   * packages are left out, and a folder that is itself a link counts as empty.
+   */
+  async walk(projectId: string, path: string): Promise<WalkedFile[]> {
+    const real = await this.#real(projectId, path);
+    if (real !== join(await realpath(this.root(projectId)), path)) return [];
+    const entries = await readdir(real, { withFileTypes: true }).catch((error: unknown) => {
+      if (isMissing(error)) return [];
+      throw error;
+    });
+    const found: WalkedFile[] = [];
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const at = `${path}/${entry.name}`;
+      if (entry.name.startsWith('.') || NOT_WALKED.includes(entry.name)) continue;
+      if (entry.isDirectory()) found.push(...(await this.walk(projectId, at)));
+      if (!entry.isFile()) continue;
+      const info = await lstat(join(real, entry.name)).catch((error: unknown) => {
+        if (isMissing(error)) return undefined;
+        throw error;
+      });
+      if (info) found.push({ path: at, size: info.size, modifiedAt: info.mtimeMs });
+    }
+    return found;
+  }
+
+  /** The engine's own files in the project, such as its copies of artifact versions. */
+  async readInternal(projectId: string, path: string): Promise<Buffer> {
+    return readNoFollow(await this.#real(projectId, path, { internal: true }));
+  }
+
+  async putInternal(projectId: string, path: string, content: Buffer): Promise<void> {
+    const full = await this.#real(projectId, path, { internal: true });
+    await mkdir(dirname(full), { recursive: true });
+    await writeFile(full, content, { flag: 'wx' });
+  }
+
+  async removeInternal(projectId: string, path: string): Promise<void> {
+    await rm(await this.#real(projectId, path, { internal: true }), { force: true });
   }
 
   /**
@@ -247,11 +287,9 @@ export class ProjectFiles {
   }
 
   /**
-   * Move a chat's files to another project: its own folder, and each artifact its tasks wrote,
-   * with every version. An artifact another chat wrote too, or one the other project already
-   * has, would be left behind and its links broken: the move is refused, naming it. The caller
-   * moves the database rows in `tx`, and calls `undo` if that fails; `paths` are the artifacts
-   * moved.
+   * Move a chat's files to another project: its own folder, artifacts included, and the engine's
+   * copy of each version. The caller moves the database rows in `tx`, and calls `undo` if that
+   * fails.
    */
   async moveChat(
     tx: Tx,
@@ -259,39 +297,13 @@ export class ProjectFiles {
     from: string,
     to: string,
     sessionId: string,
-    taskIds: readonly string[],
-  ): Promise<{ paths: string[]; undo: () => Promise<void> }> {
-    const rows = await tx.db
+  ): Promise<{ undo: () => Promise<void> }> {
+    const versions = await tx.db
       .selectFrom('artifact_versions')
-      .select(['id', 'path', 'task_id', 'project_id'])
+      .select('id')
       .where('tenant_id', '=', tenantId)
-      .where('project_id', 'in', [from, to])
+      .where('session_id', '=', sessionId)
       .execute();
-    const ours = new Set(taskIds);
-    const isOurs = (row: (typeof rows)[number]) => row.task_id !== null && ours.has(row.task_id);
-    const paths = [
-      ...new Set(
-        rows.filter((row) => row.project_id === from && isOurs(row)).map((row) => row.path),
-      ),
-    ];
-    for (const path of paths) {
-      const versions = rows.filter((row) => row.project_id === from && row.path === path);
-      if (!versions.every(isOurs)) {
-        throw new ProjectError(
-          `${path} was also written in another chat, so this chat can’t move without it.`,
-          'conflict',
-        );
-      }
-      if (
-        rows.some((row) => row.project_id === to && row.path === path) ||
-        (await exists(await this.#real(to, path)))
-      ) {
-        throw new ProjectError(
-          `The other project already has ${path}, so this chat can’t move there.`,
-          'conflict',
-        );
-      }
-    }
     const done: { path: string; internal: boolean }[] = [];
     const move = async (path: string, internal = false) => {
       if (await this.#move(from, to, path, { internal })) done.push({ path, internal });
@@ -303,16 +315,12 @@ export class ProjectFiles {
     };
     try {
       await move(sessionPath(sessionId));
-      for (const path of paths) {
-        await move(path);
-        const versions = rows.filter((row) => row.project_id === from && row.path === path);
-        for (const version of versions) await move(`${VERSIONS}/${version.id}`, true);
-      }
+      for (const { id } of versions) await move(`${VERSIONS}/${id}`, true);
     } catch (error) {
       await undo();
       throw error;
     }
-    return { paths, undo };
+    return { undo };
   }
 
   /** Delete the project's folder and everything in it. */
@@ -337,86 +345,6 @@ export class ProjectFiles {
     await mkdir(dirname(target), { recursive: true });
     await rename(source, target);
     return true;
-  }
-
-  async versions(tenantId: string, projectId: string, path: string): Promise<ArtifactVersion[]> {
-    const rows = await this.db.kysely
-      .selectFrom('artifact_versions')
-      .selectAll()
-      .where('tenant_id', '=', tenantId)
-      .where('project_id', '=', projectId)
-      .where('path', '=', path)
-      .orderBy('version', 'desc')
-      .execute();
-    return rows.map(versionFromRow);
-  }
-
-  /** Artifacts a task wrote: shown with its reply (CHAT-3). */
-  async artifactsOf(tenantId: string, taskId: string): Promise<ArtifactVersion[]> {
-    const rows = await this.db.kysely
-      .selectFrom('artifact_versions')
-      .selectAll()
-      .where('tenant_id', '=', tenantId)
-      .where('task_id', '=', taskId)
-      .orderBy('created_at')
-      .execute();
-    return rows.map(versionFromRow);
-  }
-
-  async readVersion(tenantId: string, projectId: string, versionId: string): Promise<Buffer> {
-    const row = await this.db.kysely
-      .selectFrom('artifact_versions')
-      .select('id')
-      .where('tenant_id', '=', tenantId)
-      .where('project_id', '=', projectId)
-      .where('id', '=', versionId)
-      .executeTakeFirst();
-    if (!row) throw new ProjectFileMissingError(versionId);
-    return readNoFollow(await this.#real(projectId, `${VERSIONS}/${row.id}`, { internal: true }));
-  }
-
-  async #recordVersion(
-    tenantId: string,
-    projectId: string,
-    path: string,
-    content: Buffer,
-    taskId: string | null,
-  ): Promise<number> {
-    const sha256 = createHash('sha256').update(content).digest('hex');
-    const id = newId();
-    const copy = await this.#real(projectId, `${VERSIONS}/${id}`, { internal: true });
-    await mkdir(dirname(copy), { recursive: true });
-    await writeFile(copy, content, { flag: 'wx' });
-    return transaction(this.db, async (tx) => {
-      const latest = await tx.db
-        .selectFrom('artifact_versions')
-        .select(['version', 'sha256'])
-        .where('project_id', '=', projectId)
-        .where('path', '=', path)
-        .orderBy('version', 'desc')
-        .executeTakeFirst();
-      // Writing identical bytes again is not a new version.
-      if (latest?.sha256 === sha256) {
-        await rm(copy, { force: true });
-        return latest.version;
-      }
-      const version = (latest?.version ?? 0) + 1;
-      await tx.db
-        .insertInto('artifact_versions')
-        .values({
-          id,
-          tenant_id: tenantId,
-          project_id: projectId,
-          path,
-          version,
-          size: content.length,
-          sha256,
-          task_id: taskId,
-          created_at: this.clock.now(),
-        })
-        .execute();
-      return version;
-    });
   }
 }
 
@@ -515,24 +443,6 @@ async function listDir(dir: string, root: string, hideInternal: boolean): Promis
   return entries.sort((a, b) =>
     a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'dir' ? -1 : 1,
   );
-}
-
-function versionFromRow(row: {
-  id: string;
-  path: string;
-  version: number;
-  size: number;
-  task_id: string | null;
-  created_at: number;
-}): ArtifactVersion {
-  return {
-    id: row.id,
-    path: row.path,
-    version: Number(row.version),
-    size: Number(row.size),
-    taskId: row.task_id,
-    createdAt: Number(row.created_at),
-  };
 }
 
 /**

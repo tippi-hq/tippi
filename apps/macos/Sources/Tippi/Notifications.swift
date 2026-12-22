@@ -205,6 +205,7 @@ final class NotificationsBridge: NSObject, WKScriptMessageHandlerWithReply {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame else { return (nil, FrameGuard.refusal) }
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else {
             return (nil, "Expected { kind }")
         }

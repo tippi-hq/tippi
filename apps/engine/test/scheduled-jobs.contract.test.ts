@@ -16,6 +16,7 @@ import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { type Tx, transaction } from '../src/db/transaction.js';
 import { lockChat, recordAnswer } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { ProjectStore } from '../src/projects/project-store.js';
 import { jobFromRow } from '../src/queue/job.js';
@@ -93,6 +94,8 @@ function jobModel(state: ModelState) {
         return {
           stream: new ReadableStream({
             start(controller) {
+              // Stopped before the call, as a real provider's fetch would notice.
+              if (abortSignal?.aborted) controller.error(abortSignal.reason);
               abortSignal?.addEventListener('abort', () => controller.error(abortSignal.reason));
             },
           }),
@@ -179,7 +182,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(clock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new ProjectFiles(db, clock, tmpdir()),
+      files: new ProjectFiles(tmpdir()),
+      artifacts: new Artifacts(harness.db, clock, new ProjectFiles(tmpdir())),
       approvals,
       jobs,
     };
@@ -611,9 +615,9 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const other = await hire();
     const job = await createJob(max, { kind: 'cron', cron: '0 * * * *' });
     const kept = await createJob(other, { kind: 'cron', cron: '0 * * * *' });
-    const files = new ProjectFiles(harness.db, clock, tmpdir());
+    const files = new ProjectFiles(tmpdir());
     const folder = `sessions/${max.session.id}`;
-    await files.write(TENANT, max.session.projectId, `${folder}/notes.md`, Buffer.from('Notes'));
+    await files.write(max.session.projectId, `${folder}/notes.md`, Buffer.from('Notes'));
     state.mode = 'hang';
     const { reply } = await service.send(TENANT, max.session.id, {
       content: 'Hi',
@@ -642,6 +646,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       runner: harness.runner,
       jobs,
       files,
+      artifacts: new Artifacts(harness.db, clock, files),
     };
 
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
@@ -661,9 +666,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
 
   it('stops work started while a chat is being deleted, before its folder goes', async () => {
     const max = await hire();
-    const files = new ProjectFiles(harness.db, clock, tmpdir());
+    const files = new ProjectFiles(tmpdir());
     await files.write(
-      TENANT,
       max.session.projectId,
       `sessions/${max.session.id}/notes.md`,
       Buffer.from('Notes'),
@@ -701,6 +705,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
           await files.remove(projectId, path);
         },
       },
+      artifacts: new Artifacts(harness.db, clock, files),
     };
 
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
@@ -736,7 +741,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       chatService: service,
       runner: harness.runner,
       jobs,
-      files: new ProjectFiles(harness.db, clock, tmpdir()),
+      files: new ProjectFiles(tmpdir()),
+      artifacts: new Artifacts(harness.db, clock, new ProjectFiles(tmpdir())),
     };
     const deleting = deleteChat(deps, TENANT, sessionId);
     // Long enough for the delete to be waiting on the writer, where it would deadlock or miss
@@ -840,6 +846,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
           throw new Error('EACCES: permission denied');
         },
       },
+      artifacts: new Artifacts(harness.db, clock, new ProjectFiles(tmpdir())),
     };
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
     expect(await chat.getSession(TENANT, max.session.id)).toBeUndefined();

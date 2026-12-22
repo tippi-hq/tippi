@@ -10,6 +10,7 @@ const { newChat, unarchive, attempt } = useProjectActions();
 const TABS = [
   { label: 'Overview', value: 'overview' },
   { label: 'Chats', value: 'chats' },
+  { label: 'Artifacts', value: 'artifacts' },
   { label: 'Agents', value: 'agents' },
   { label: 'Connectors', value: 'connectors' },
   { label: 'Memory', value: 'memory' },
@@ -98,6 +99,7 @@ async function renameHere() {
               </div>
               <ProjectOverview v-if="tab === 'overview'" :project="project" />
               <ProjectChats v-else-if="tab === 'chats'" :project="project" />
+              <ProjectArtifacts v-else-if="tab === 'artifacts'" :project="project" />
               <ProjectAgents v-else-if="tab === 'agents'" :project="project" />
               <ProjectConnectors v-else-if="tab === 'connectors'" :project="project" />
               <ProjectMemory v-else :project="project" />

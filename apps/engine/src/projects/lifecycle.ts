@@ -16,6 +16,7 @@ import { fireKey, StoredLastRun } from '../schedules/job-store.js';
 import type { Scheduler } from '../schedules/scheduler.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
 import type { TaskRunner } from '../tasks/runner.js';
+import type { Artifacts } from './artifacts.js';
 import type { ProjectFiles } from './files.js';
 import { ProjectError } from './project-error.js';
 import type { ProjectStore } from './project-store.js';
@@ -33,6 +34,7 @@ export interface LifecycleDeps {
   runner: Pick<TaskRunner, 'kill' | 'ended'>;
   sandbox: Pick<Sandbox, 'stop'>;
   files: Pick<ProjectFiles, 'moveChat' | 'removeProject'>;
+  artifacts: Pick<Artifacts, 'exclusive'>;
   snapshots: Pick<Snapshots, 'forget'>;
   /** The project's browser stops with its work; its profile, with its logins, goes with it. */
   browsers: Pick<Browsers, 'stop' | 'removeProfile'>;
@@ -102,12 +104,16 @@ export class ProjectLifecycle {
    * Move a chat, with its files, to another project, once its reply has finished. What agents
    * learned in it and its scheduled jobs stay; each job posts to a new chat in the old project.
    */
-  async moveChat(tenantId: string, sessionId: string, to: string): Promise<void> {
+  moveChat(tenantId: string, sessionId: string, to: string): Promise<void> {
+    return this.deps.artifacts.exclusive(sessionId, () => this.#moveChat(tenantId, sessionId, to));
+  }
+
+  async #moveChat(tenantId: string, sessionId: string, to: string): Promise<void> {
     const session = await this.deps.chat.getSession(tenantId, sessionId);
     if (!session) throw new ProjectError('Chat not found', 'not-found');
     const from = session.projectId;
     if (from === to) return;
-    let moved: { paths: string[]; undo: () => Promise<void> } | undefined;
+    let moved: { undo: () => Promise<void> } | undefined;
     try {
       await transaction(this.deps.db, async (tx) => {
         // Held while its files move: a message sent or a file attached meanwhile waits, then
@@ -152,9 +158,8 @@ export class ProjectLifecycle {
             'conflict',
           );
         }
-        const taskIds = (await tasks.execute()).map((task) => task.id);
-        moved = await this.deps.files.moveChat(tx, tenantId, from, to, sessionId, taskIds);
-        await this.#moveRows(tx, tenantId, held, to, moved.paths);
+        moved = await this.deps.files.moveChat(tx, tenantId, from, to, sessionId);
+        await this.#moveRows(tx, tenantId, held, to);
       });
     } catch (error) {
       // The files go back, so they stay with the chat's rows.
@@ -174,23 +179,14 @@ export class ProjectLifecycle {
     return project;
   }
 
-  async #moveRows(
-    tx: Tx,
-    tenantId: string,
-    session: Session,
-    to: string,
-    moved: readonly string[],
-  ): Promise<void> {
+  async #moveRows(tx: Tx, tenantId: string, session: Session, to: string): Promise<void> {
     const from = session.projectId;
-    if (moved.length > 0) {
-      await tx.db
-        .updateTable('artifact_versions')
-        .set({ project_id: to })
-        .where('tenant_id', '=', tenantId)
-        .where('project_id', '=', from)
-        .where('path', 'in', moved)
-        .execute();
-    }
+    await tx.db
+      .updateTable('artifact_versions')
+      .set({ project_id: to })
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', session.id)
+      .execute();
     await this.deps.chat.moveSession(tx, tenantId, session.id, to);
     const jobs = await this.#leaveJobsBehind(tx, tenantId, session.id, from, to);
     await this.deps.chat.insertMessage(tx, {

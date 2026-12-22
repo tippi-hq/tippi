@@ -3,8 +3,9 @@ import { ProjectPath } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Db } from '../db/database.js';
 import { addedFolders, folderHolding } from '../projects/added-folders.js';
+import type { Artifacts } from '../projects/artifacts.js';
 import type { ProjectFiles } from '../projects/files.js';
-import { sessionPath } from '../projects/paths.js';
+import { artifactChat, sessionPath } from '../projects/paths.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
 import { defineTool, type EngineTool, type ToolContext } from './tool.js';
@@ -49,13 +50,18 @@ export async function placeOf(db: Db, projectId: string, path: string): Promise<
  * Tools for the task's project files (group `files`). Paths are relative to the project, or
  * absolute inside a folder the project added (TP-280).
  */
-export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): EngineTool[] {
+export function fileTools(
+  db: Db,
+  files: ProjectFiles,
+  artifacts: Artifacts,
+  snapshots: Snapshots,
+): EngineTool[] {
   return [
     defineTool({
       name: 'list_files',
       group: 'files',
       description:
-        'List files in the project, or in a folder it added (by absolute path). `shared/` holds project files, `artifacts/` holds your finished outputs (versioned), and `sessions/<id>/` is this conversation’s folder, including `uploads/`.',
+        'List files in the project, or in a folder it added (by absolute path). `shared/` holds project files, and `sessions/<id>/` is this conversation’s folder, with `uploads/` from the user and `artifacts/`, your finished results for them (versioned).',
       input: z.object({ path: ToolPath.default('') }),
       label: ({ path }) => `Looking in ${path || 'the project'}`,
       run: async ({ path }, context) => {
@@ -92,7 +98,7 @@ export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): En
       name: 'write_file',
       group: 'files',
       description:
-        'Write a text file in the project, or in a folder it added. Put finished outputs for the user in `artifacts/` (every write there is kept as a version); use `shared/` for project files.',
+        'Write a text file in the project, or in a folder it added. Put finished results for the user in this conversation’s `artifacts/` folder, always under the plain name: each write there is kept as a version, and the answer says which file it was saved as. Use `shared/` for project files.',
       input: z.object({ path: ToolPath, content: z.string().max(5_000_000) }),
       label: ({ path }) => `Writing ${path}`,
       askFirst: { covers: () => [{ key: 'write_file', label: 'Writing files' }] },
@@ -105,14 +111,19 @@ export function fileTools(db: Db, files: ProjectFiles, snapshots: Snapshots): En
           return { path, ...written, version: null, ...snapshot };
         }
         const snapshot = await snapshotBefore(snapshots, place.projectId, label, place.projectId);
-        const written = await files.write(
-          context.tenantId,
-          place.projectId,
-          place.path,
-          Buffer.from(content),
-          context.taskId,
-        );
-        return { ...written, ...snapshot };
+        const chat = artifactChat(place.path);
+        if (chat) {
+          const { tenantId, taskId } = context;
+          const saved = await artifacts.record(
+            { tenantId, projectId: place.projectId, sessionId: chat, taskId },
+            place.path,
+            Buffer.from(content),
+          );
+          const { size, version, file } = saved;
+          return { path: saved.path, size, version, savedAs: file, ...snapshot };
+        }
+        const written = await files.write(place.projectId, place.path, Buffer.from(content));
+        return { path: place.path, ...written, version: null, ...snapshot };
       },
     }),
   ];

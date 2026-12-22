@@ -51,7 +51,7 @@ describe.each(DATABASE_KINDS)('PDFs in chat (TP-308, %s)', (kind) => {
       defaultModels,
     );
     approvals = new Approvals(harness.db, systemClock, harness.events, harness.tasks);
-    files = new ProjectFiles(harness.db, systemClock, dir);
+    files = new ProjectFiles(dir);
     passwords = new PdfPasswords();
   });
 
@@ -108,7 +108,7 @@ describe.each(DATABASE_KINDS)('PDFs in chat (TP-308, %s)', (kind) => {
       );
     const attach = async (name: string, bytes: Buffer) => {
       const path = `sessions/${session.id}/uploads/${name}`;
-      await files.write(TENANT, session.projectId, path, bytes);
+      await files.write(session.projectId, path, bytes);
       return path;
     };
     return { session, task, call, attach };
@@ -188,7 +188,7 @@ describe.each(DATABASE_KINDS)('PDFs in chat (TP-308, %s)', (kind) => {
     const { session, call } = await chatWith([]);
     const other = await chatWith([]);
     const elsewhere = await other.attach('nov.pdf', pdfOf(['Another chat']));
-    await files.write(TENANT, session.projectId, 'shared/plan.pdf', pdfOf(['Plan']));
+    await files.write(session.projectId, 'shared/plan.pdf', pdfOf(['Plan']));
     const climbing = `sessions/${session.id}/uploads/../../${other.session.id}/uploads/nov.pdf`;
 
     for (const path of [elsewhere, 'shared/plan.pdf', climbing]) {

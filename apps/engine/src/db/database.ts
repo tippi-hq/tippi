@@ -25,6 +25,7 @@ import * as projects from './migrations/0021-projects.js';
 import * as projectPermissions from './migrations/0022-project-permissions.js';
 import * as approvalAlwaysIn from './migrations/0023-approval-always-in.js';
 import * as autoArchive from './migrations/0024-auto-archive.js';
+import * as chatArtifacts from './migrations/0025-chat-artifacts.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -65,6 +66,7 @@ export const migrations: Record<string, Migration> = {
   '0022-project-permissions': projectPermissions,
   '0023-approval-always-in': approvalAlwaysIn,
   '0024-auto-archive': autoArchive,
+  '0025-chat-artifacts': chatArtifacts,
 };
 
 const INT8_OID = 20;

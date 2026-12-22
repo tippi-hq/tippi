@@ -19,6 +19,7 @@ import { CodexInstall } from '../../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../../src/cli-agents/tool-grants.js';
 import { systemClock } from '../../src/clock.js';
 import { openDatabase } from '../../src/db/database.js';
+import { Artifacts } from '../../src/projects/artifacts.js';
 import { ProjectFiles } from '../../src/projects/files.js';
 import type { StageHandlers } from '../../src/tasks/runner.js';
 import { toolCatalog } from '../../src/tools/catalog.js';
@@ -125,7 +126,8 @@ const deps = {
   codex: new CodexInstall(join(dir, 'codex')),
   ...sandboxDeps(systemClock),
   namer: { name: async () => {}, stop: async () => {} },
-  files: new ProjectFiles(db, systemClock, dir),
+  files: new ProjectFiles(dir),
+  artifacts: new Artifacts(db, systemClock, new ProjectFiles(dir)),
   jobs: { get: async () => undefined },
   approvals,
 };

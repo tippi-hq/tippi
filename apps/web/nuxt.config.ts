@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 // The engine serves the static build, so the UI and API share an origin. In `nuxt dev`, API
 // calls are proxied to a dev engine started with a fixed port and token (see README).
 const engineUrl = process.env.TIPPI_ENGINE_URL ?? 'http://127.0.0.1:4100';
@@ -32,6 +34,12 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
+    // pdf.js reads these when a PDF needs them: Asian character maps, and image decoders.
+    publicAssets: ['cmaps', 'wasm'].map((folder) => ({
+      dir: fileURLToPath(new URL(`node_modules/pdfjs-dist/${folder}`, import.meta.url)),
+      baseURL: `/pdfjs/${folder}`,
+      maxAge: 0,
+    })),
     devProxy: {
       '/v1': { target: `${engineUrl}/v1`, changeOrigin: true, ws: true, headers: engineHeaders },
     },

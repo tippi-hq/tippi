@@ -19,10 +19,14 @@
     "@nuxt/ui": "4.13.2",
     "@tippi/protocol": "workspace:*",
     "@tippi/sdk": "workspace:*",
+    "docx-preview": "0.4.1",
     "nuxt": "4.7.1",
+    "pdfjs-dist": "6.5.438",
+    "shiki": "4.7.0",
     "tailwindcss": "4.3.5",
     "vue": "3.5.47",
-    "vue-router": "5.7.1"
+    "vue-router": "5.7.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "typescript": "6.0.3",

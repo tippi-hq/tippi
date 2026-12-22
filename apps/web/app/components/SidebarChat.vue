@@ -14,9 +14,13 @@ const props = defineProps<{
 }>();
 
 const { update, remove } = useSessions();
+const tippi = useTippi();
 const toast = useToast();
 const renaming = ref(false);
 const deleting = ref(false);
+/** The chat's artifacts, counted when the user asks to delete it: until then, deleting waits. */
+const artifacts = ref<number>();
+const saving = ref(false);
 const title = ref('');
 const input = useTemplateRef('input');
 
@@ -24,7 +28,7 @@ const menu: ContextMenuItem[] = [
   { label: 'Rename', icon: 'i-tabler-cursor-text', onSelect: startRenaming },
   { label: 'Archive', icon: 'i-tabler-archive', onSelect: archive },
   { type: 'separator' },
-  { label: 'Delete', icon: 'i-tabler-trash', color: 'error', onSelect: () => (deleting.value = true) },
+  { label: 'Delete', icon: 'i-tabler-trash', color: 'error', onSelect: askToDelete },
 ];
 
 /** Only a failure is shown: a change that worked shows in the sidebar itself. */
@@ -57,6 +61,14 @@ function rename() {
 
 function archive() {
   act(() => update(props.session.id, { archived: true }));
+}
+
+function askToDelete() {
+  deleting.value = true;
+  artifacts.value = undefined;
+  act(async () => {
+    artifacts.value = (await tippi.sessions.artifacts(props.session.id)).length;
+  });
 }
 
 function confirmDelete() {
@@ -101,9 +113,12 @@ function confirmDelete() {
     title="Delete this chat?"
     :description="`“${session.title}” will be deleted forever, with its files and scheduled jobs.`"
   >
+    <template v-if="artifacts" #body>
+      <SaveArtifacts :session-id="session.id" :count="artifacts" v-model:saving="saving" />
+    </template>
     <template #footer>
       <UButton label="Cancel" color="neutral" variant="ghost" @click="deleting = false" />
-      <UButton label="Delete" color="error" @click="confirmDelete" />
+      <UButton label="Delete" color="error" :disabled="saving || artifacts === undefined" @click="confirmDelete" />
     </template>
   </UModal>
 </template>

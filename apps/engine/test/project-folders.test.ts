@@ -13,7 +13,6 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { systemClock } from '../src/clock.js';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/database.js';
 import { checkAddedFolder } from '../src/projects/added-folders.js';
@@ -98,7 +97,7 @@ describe('project files and symlinks', () => {
     outside = join(dir, 'outside');
     mkdirSync(outside);
     writeFileSync(join(outside, 'secret.txt'), 'secret');
-    files = new ProjectFiles(db, systemClock, join(dir, 'projects'));
+    files = new ProjectFiles(join(dir, 'projects'));
     mkdirSync(files.root('W1'), { recursive: true });
     // A sandboxed command can make these; the engine must not follow them out.
     symlinkSync(outside, join(files.root('W1'), 'out'));
@@ -114,10 +113,10 @@ describe('project files and symlinks', () => {
     await expect(files.read('W1', 'secret.txt')).rejects.toThrow(ProjectPathError);
     await expect(files.read('W1', 'out/secret.txt')).rejects.toThrow(ProjectPathError);
     await expect(files.list('W1', 'out')).rejects.toThrow(ProjectPathError);
-    await expect(files.write('t1', 'W1', 'out/new.txt', Buffer.from('x'))).rejects.toThrow(
+    await expect(files.write('W1', 'out/new.txt', Buffer.from('x'))).rejects.toThrow(
       ProjectPathError,
     );
-    await expect(files.write('t1', 'W1', 'dangling.txt', Buffer.from('x'))).rejects.toThrow(
+    await expect(files.write('W1', 'dangling.txt', Buffer.from('x'))).rejects.toThrow(
       ProjectPathError,
     );
     await expect(files.remove('W1', 'out/secret.txt')).rejects.toThrow(ProjectPathError);
@@ -131,7 +130,7 @@ describe('project files and symlinks', () => {
   });
 
   it('follows links that stay inside it', async () => {
-    await files.write('t1', 'W1', 'alias/a.txt', Buffer.from('hello'));
+    await files.write('W1', 'alias/a.txt', Buffer.from('hello'));
     expect((await files.read('W1', 'inside/a.txt')).toString()).toBe('hello');
   });
 
@@ -152,7 +151,7 @@ describe('project files and symlinks', () => {
     await expect(files.read('W1', 'internal/versions/v1')).rejects.toThrow(ProjectPathError);
     await expect(files.remove('W1', 'internal/versions')).rejects.toThrow(ProjectPathError);
     await expect(files.remove('W1', '.tippi')).rejects.toThrow(ProjectPathError);
-    await expect(files.write('t1', 'W1', 'internal/x', Buffer.from('x'))).rejects.toThrow(
+    await expect(files.write('W1', 'internal/x', Buffer.from('x'))).rejects.toThrow(
       ProjectPathError,
     );
     expect(readFileSync(join(files.root('W1'), '.tippi', 'versions', 'v1'), 'utf8')).toBe(
@@ -164,7 +163,7 @@ describe('project files and symlinks', () => {
     mkdirSync(join(files.root('W1'), 'repo', '.git', 'hooks'), { recursive: true });
     symlinkSync(join(files.root('W1'), 'repo', '.git'), join(files.root('W1'), 'meta'));
     for (const path of ['repo/.git/hooks/pre-commit', 'repo/.GIT/config', 'meta/config']) {
-      await expect(files.write('t1', 'W1', path, Buffer.from('x'))).rejects.toThrow('run git');
+      await expect(files.write('W1', path, Buffer.from('x'))).rejects.toThrow('run git');
     }
     const added = join(files.root('W1'), 'repo');
     await expect(
@@ -178,18 +177,18 @@ describe('project files and symlinks', () => {
         'Git runs the files',
       );
     }
-    await expect(files.write('t1', 'W1', 'repo/.husky/pre-push', Buffer.from('x'))).rejects.toThrow(
+    await expect(files.write('W1', 'repo/.husky/pre-push', Buffer.from('x'))).rejects.toThrow(
       'Git runs the files',
     );
     // Reading it, and files named like it elsewhere, are fine.
-    await files.write('t1', 'W1', 'repo/.gitignore', Buffer.from('dist'));
+    await files.write('W1', 'repo/.gitignore', Buffer.from('dist'));
     expect((await files.list('W1', 'repo/.git')).map((entry) => entry.name)).toContain('hooks');
   });
 
   it('keeps a file’s permissions when it writes it', async () => {
     writeFileSync(join(files.root('W1'), 'run.sh'), 'echo old');
     chmodSync(join(files.root('W1'), 'run.sh'), 0o755);
-    await files.write('t1', 'W1', 'run.sh', Buffer.from('echo new'));
+    await files.write('W1', 'run.sh', Buffer.from('echo new'));
     expect(statSync(join(files.root('W1'), 'run.sh')).mode & 0o777).toBe(0o755);
     expect(readdirSync(join(files.root('W1'))).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });

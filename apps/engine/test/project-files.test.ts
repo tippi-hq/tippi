@@ -3,7 +3,6 @@ import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { systemClock } from '../src/clock.js';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/database.js';
 import { Engine } from '../src/engine.js';
@@ -18,7 +17,7 @@ describe.each(DATABASE_KINDS)('project files (%s)', (kind) => {
 
   beforeAll(async () => {
     db = await freshDatabase(kind);
-    files = new ProjectFiles(db, systemClock, mkdtempSync(join(tmpdir(), 'tippi-files-')));
+    files = new ProjectFiles(mkdtempSync(join(tmpdir(), 'tippi-files-')));
   });
 
   afterAll(() => db.close());
@@ -30,26 +29,8 @@ describe.each(DATABASE_KINDS)('project files (%s)', (kind) => {
     expect(files.resolve('W1', 'shared/notes.md')).toMatch(/W1\/shared\/notes\.md$/);
   });
 
-  it('keeps a version for each different write under artifacts/', async () => {
-    const write = (text: string) =>
-      files.write('t1', 'W1', 'artifacts/post.md', Buffer.from(text), 'TASK1');
-    expect((await write('one')).version).toBe(1);
-    expect((await write('one')).version).toBe(1);
-    expect((await write('two')).version).toBe(2);
-    expect((await files.write('t1', 'W1', 'shared/a.txt', Buffer.from('x'))).version).toBeNull();
-
-    const versions = await files.versions('t1', 'W1', 'artifacts/post.md');
-    expect(versions.map((version) => version.version)).toEqual([2, 1]);
-    const first = versions.at(-1);
-    if (!first) throw new Error('no versions');
-    expect((await files.readVersion('t1', 'W1', first.id)).toString()).toBe('one');
-    expect((await files.read('W1', 'artifacts/post.md')).toString()).toBe('two');
-    expect(await files.artifactsOf('t1', 'TASK1')).toHaveLength(2);
-    expect((await files.list('W1')).map((entry) => entry.name)).toEqual(['artifacts', 'shared']);
-  });
-
   it('locates a file on disk, but never a folder, a symlink or a missing file', async () => {
-    await files.write('t1', 'W2', 'artifacts/clip.mp4', Buffer.from('video'));
+    await files.write('W2', 'artifacts/clip.mp4', Buffer.from('video'));
     const located = await files.location('W2', 'artifacts/clip.mp4');
     expect(located).toBe(await realpath(join(files.root('W2'), 'artifacts/clip.mp4')));
 
@@ -90,6 +71,51 @@ describe('file routes', () => {
   afterAll(async () => {
     await app.close();
     await engine.stop();
+  });
+
+  it('runs an HTML artifact walled off from the engine, and plays media by ranges', async () => {
+    const headers = { host, authorization: `Bearer ${engine.config.token}` };
+    const hired = await app.inject({
+      method: 'POST',
+      url: '/v1/agents',
+      headers,
+      payload: { roleId: 'content-writer' },
+    });
+    const { session } = hired.json();
+    const owner = {
+      tenantId: engine.tenantId,
+      projectId: session.projectId,
+      sessionId: session.id,
+      taskId: null,
+    };
+    const save = async (name: string, content: string) => {
+      const path = `sessions/${session.id}/artifacts/${name}`;
+      const { id } = await engine.artifacts.record(owner, path, Buffer.from(content));
+      return `/v1/projects/${session.projectId}/versions/${id}`;
+    };
+    const page = await save('page.html', '<script>1</script>');
+    const live = await app.inject({ method: 'GET', url: `${page}/live`, headers });
+    expect(live.headers['content-type']).toBe('text/html; charset=utf-8');
+    const policy = String(live.headers['content-security-policy']);
+    expect(policy).toContain('sandbox allow-scripts');
+    // With its own origin it has none of the page's: and no source lets it load from the engine.
+    expect(policy).not.toContain('allow-same-origin');
+    expect(policy).not.toMatch(/default-src[^;]*('self'|http:)/);
+    // The same file read as a file is never a page.
+    const read = await app.inject({ method: 'GET', url: page, headers });
+    expect(read.headers['content-type']).toBe('text/plain; charset=utf-8');
+
+    const clip = await save('clip.mp4', '0123456789');
+    const part = await app.inject({
+      method: 'GET',
+      url: clip,
+      headers: { ...headers, range: 'bytes=2-4' },
+    });
+    expect([part.statusCode, part.body]).toEqual([206, '234']);
+    expect(part.headers['content-range']).toBe('bytes 2-4/10');
+    expect((await app.inject({ method: 'GET', url: `${clip}/live`, headers })).statusCode).toBe(
+      404,
+    );
   });
 
   it('uploads an attachment, then serves it sandboxed', async () => {

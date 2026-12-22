@@ -1,3 +1,4 @@
+import type { ArtifactVersion } from '@tippi/protocol';
 import type { TippiClient } from '@tippi/sdk';
 
 /** The Mac app's handler that opens a file on disk (OpenFileBridge in the Swift shell). */
@@ -51,5 +52,11 @@ export function useOpenFile() {
     );
   }
 
-  return { inMacApp, open };
+  /** Open one version of an artifact. The Mac app has its file; a tab gets the engine's copy. */
+  function openVersion(projectId: string, version: ArtifactVersion) {
+    if (inMacApp) open(projectId, version.file);
+    else window.open(tippi.projects.versionUrl(projectId, version.id), '_blank', 'noopener');
+  }
+
+  return { inMacApp, open, openVersion };
 }

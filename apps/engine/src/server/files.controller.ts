@@ -1,9 +1,11 @@
+import { join } from 'node:path';
 import {
   Body,
   ConflictException,
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -14,8 +16,9 @@ import {
   Res,
 } from '@nestjs/common';
 import {
-  type ArtifactVersion,
+  type Artifact,
   type Attachment,
+  ExportArtifacts,
   type FileLocation,
   Id,
   type ProjectEntry,
@@ -25,14 +28,18 @@ import { z } from 'zod';
 import { transaction } from '../db/transaction.js';
 import type { Engine } from '../engine.js';
 import { log } from '../log.js';
+import { exportArtifacts } from '../projects/export-artifacts.js';
 import { mediaTypeOf } from '../projects/media-types.js';
+import { sessionPath } from '../projects/paths.js';
 import { uploadPath } from '../tools/files.js';
+import { byteRange } from './byte-range.js';
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
 
 /** The part of Fastify's reply we use, so the controller needs no Fastify types. */
 interface HeaderSink {
   header(name: string, value: string): HeaderSink;
+  code(status: number): HeaderSink;
 }
 
 const PathQuery = z.object({ path: ProjectPath.default('') });
@@ -77,10 +84,10 @@ export class FilesController {
     @Param('id') id: string,
     @Query() query: unknown,
     @Body() body: unknown,
-  ): Promise<{ path: string; size: number; version: number | null }> {
+  ): Promise<{ path: string; size: number }> {
     const { path } = parseInput(PathQuery, query);
     const projectId = await this.#project(id, true);
-    return this.engine.files.write(this.engine.tenantId, projectId, path, parseInput(Bytes, body));
+    return { path, ...(await this.engine.files.write(projectId, path, parseInput(Bytes, body))) };
   }
 
   @Delete('projects/:id/content')
@@ -90,28 +97,91 @@ export class FilesController {
     await this.engine.files.remove(await this.#project(id, true), path);
   }
 
-  @Get('projects/:id/versions')
-  async versions(@Param('id') id: string, @Query() query: unknown): Promise<ArtifactVersion[]> {
+  /** Every chat's artifacts in the project (TP-310). */
+  @Get('projects/:id/artifacts')
+  async projectArtifacts(@Param('id') id: string): Promise<Artifact[]> {
+    const projectId = await this.#project(id);
+    return this.engine.artifacts.list(this.engine.tenantId, { projectId });
+  }
+
+  @Get('sessions/:id/artifacts')
+  async artifacts(@Param('id') id: string): Promise<Artifact[]> {
+    const sessionId = parseInput(Id, id);
+    return this.engine.artifacts.list(this.engine.tenantId, { sessionId });
+  }
+
+  @Delete('sessions/:id/artifacts')
+  @HttpCode(204)
+  async removeArtifact(@Param('id') id: string, @Query() query: unknown): Promise<void> {
     const { path } = parseInput(PathQuery, query);
-    return this.engine.files.versions(this.engine.tenantId, await this.#project(id), path);
+    const { tenantId, chat, artifacts } = this.engine;
+    const session = await chat.getSession(tenantId, parseInput(Id, id));
+    if (!session) throw new NotFoundException();
+    const projectId = await this.#project(session.projectId, true);
+    const owner = { tenantId, projectId, sessionId: session.id, taskId: null };
+    if (!(await artifacts.remove(owner, path))) throw new NotFoundException();
+  }
+
+  /** Copy a chat's artifacts out before it is deleted, to a folder the user picked (TP-310). */
+  @Post('sessions/:id/artifacts/export')
+  async exportArtifacts(@Param('id') id: string, @Body() body: unknown): Promise<FileLocation> {
+    const { folder } = parseInput(ExportArtifacts, body);
+    const { tenantId, chat, files, artifacts } = this.engine;
+    const sessionId = parseInput(Id, id);
+    // Deleting the chat waits for the copy to finish.
+    return artifacts.exclusive(sessionId, async () => {
+      const session = await chat.getSession(tenantId, sessionId);
+      if (!session) throw new NotFoundException();
+      const chatFolder = join(files.root(session.projectId), sessionPath(sessionId));
+      return { path: await exportArtifacts(artifacts, tenantId, session, folder, chatFolder) };
+    });
   }
 
   @Get('projects/:id/versions/:versionId')
   async version(
     @Param('id') id: string,
     @Param('versionId') versionId: string,
+    @Headers('range') range: string | undefined,
     @Res({ passthrough: true }) reply: HeaderSink,
   ): Promise<Buffer> {
     const projectId = await this.#project(id);
-    const [entry] = await this.engine.db.kysely
-      .selectFrom('artifact_versions')
-      .select('path')
-      .where('id', '=', parseInput(Id, versionId))
-      .execute();
-    if (!entry) throw new NotFoundException();
-    const body = await this.engine.files.readVersion(this.engine.tenantId, projectId, versionId);
-    sendFileHeaders(reply, entry.path);
-    return body;
+    const { version, content } = await this.engine.artifacts.read(
+      this.engine.tenantId,
+      projectId,
+      parseInput(Id, versionId),
+    );
+    sendFileHeaders(reply, version.file);
+    // WebKit plays audio and video only from a server that answers ranges.
+    reply.header('accept-ranges', 'bytes');
+    const part = byteRange(range, content.length);
+    if (!part) return content;
+    reply.code(206).header('content-range', `bytes ${part.start}-${part.end}/${content.length}`);
+    return content.subarray(part.start, part.end + 1);
+  }
+
+  /**
+   * An HTML artifact, running (TP-310). It has an origin of its own and may load from the
+   * internet over https, but not from the engine, which is on http and refuses its origin.
+   */
+  @Get('projects/:id/versions/:versionId/live')
+  async live(
+    @Param('id') id: string,
+    @Param('versionId') versionId: string,
+    @Res({ passthrough: true }) reply: HeaderSink,
+  ): Promise<Buffer> {
+    const { version, content } = await this.engine.artifacts.read(
+      this.engine.tenantId,
+      await this.#project(id),
+      parseInput(Id, versionId),
+    );
+    if (mediaTypeOf(version.path) !== 'text/html') throw new NotFoundException();
+    reply
+      .header('content-type', 'text/html; charset=utf-8')
+      .header('content-security-policy', LIVE_POLICY)
+      .header('referrer-policy', 'no-referrer')
+      .header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'no-store');
+    return content;
   }
 
   /** Upload a file to attach to a message (CHAT-3). The body is the raw bytes. */
@@ -156,6 +226,15 @@ export class FilesController {
     return row.id;
   }
 }
+
+const LIVE_POLICY = [
+  'sandbox allow-scripts allow-forms allow-popups',
+  "default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'",
+  'connect-src https: wss: data: blob:',
+  'form-action https:',
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+].join('; ');
 
 function sendFileHeaders(reply: HeaderSink, path: string): void {
   const type = mediaTypeOf(path);

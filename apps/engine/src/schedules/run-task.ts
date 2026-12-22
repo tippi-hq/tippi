@@ -67,7 +67,7 @@ async function runPrompt(
   };
   return {
     message: turn,
-    instructions: `${instructionsFor(agent, await projectBrief(deps.db, task.tenantId, task.projectId), now)}\n\n${RUN_NOTE}`,
+    instructions: `${instructionsFor(agent, await projectBrief(deps.db, task.tenantId, task.projectId), now, job.sessionId)}\n\n${RUN_NOTE}`,
     messages: await conversation(deps, task.tenantId, turn),
   };
 }

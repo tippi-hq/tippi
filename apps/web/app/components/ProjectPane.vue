@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import type { Attachment, ProjectEntry } from '@tippi/protocol';
+import type { Artifact, ProjectEntry } from '@tippi/protocol';
 import { CHAT_MIN, fitPaneWidth, PANE_MIN } from '~/composables/usePaneWidth';
 
 /** The chat's side panel: its artifacts, its browser tabs and the project's files (WS-4). */
-const props = defineProps<{ projectId: string; sessionId: string; artifacts: Attachment[] }>();
+const props = defineProps<{ projectId: string; sessionId: string; artifacts: Artifact[] }>();
 const emit = defineEmits<{ close: []; 'hand-back': [approvalId: string] }>();
 const tab = defineModel<string>('tab', { required: true });
+const shown = defineModel<ShownArtifact>('shown');
 const tippi = useTippi();
 const openFile = useOpenFile();
 
@@ -122,7 +123,7 @@ watch(tab, (value) => value === 'files' && loadFiles());
       />
     </div>
 
-    <ArtifactsView v-if="tab === 'artifacts'" :project-id="projectId" :artifacts="artifacts" />
+    <ArtifactsView v-if="tab === 'artifacts'" v-model:shown="shown" :project-id="projectId" :artifacts="artifacts" />
     <BrowserView
       v-else-if="tab === 'browser'"
       :project-id="projectId"

@@ -1,169 +1,178 @@
 <script setup lang="ts">
-import type { ArtifactVersion, Attachment } from '@tippi/protocol';
+import type { DropdownMenuItem } from '@nuxt/ui';
+import type { Artifact } from '@tippi/protocol';
 
-/** What this chat's agents wrote, with every version kept (CHAT-3, WS-8). Newest first. */
-const props = defineProps<{ projectId: string; artifacts: Attachment[] }>();
-
-const tippi = useTippi();
-const toast = useToast();
+/** What this chat's agents made: one entry per artifact, with its versions and a preview (WS-8). */
+const props = defineProps<{ projectId: string; artifacts: Artifact[] }>();
+const shown = defineModel<ShownArtifact>('shown');
 const openFile = useOpenFile();
+const mac = useFileActions();
 
-const TEXT_TYPES = ['application/json', 'application/xml', 'application/javascript', 'application/x-yaml'];
-/** Larger files open in a new tab rather than load into the pane. */
-const PREVIEW_LIMIT = 512 * 1024;
+const picking = ref(false);
+const filter = ref('');
+const type = ref('all');
+const order = ref<'newest' | 'name'>('newest');
+const now = Date.now();
 
-const versions = ref<Record<string, ArtifactVersion[]>>({});
-const selectedPath = ref<string>();
-const selectedVersion = ref<string>();
-const text = ref<string>();
-
-const selected = computed(() => props.artifacts.find((artifact) => artifact.path === selectedPath.value));
-const history = computed(() => (selectedPath.value ? (versions.value[selectedPath.value] ?? []) : []));
-const version = computed(() => history.value.find((each) => each.id === selectedVersion.value));
-const url = computed(() =>
-  version.value && tippi.projects.versionUrl(props.projectId, version.value.id),
+const artifact = computed(() =>
+  shown.value ? props.artifacts.find((each) => each.path === shown.value?.path) : props.artifacts[0],
 );
-/** The Mac app opens the file on disk, which is the newest version: older ones only preview here. */
-const opensOnMac = computed(
-  () => openFile.inMacApp && version.value !== undefined && version.value.id === history.value[0]?.id,
+const version = computed(
+  // A version asked for that is gone was deleted; another may have its name and number since.
+  () => shown.value?.versionId
+    ? artifact.value?.versions.find((each) => each.id === shown.value?.versionId)
+    : artifact.value?.versions[0],
 );
-const openHint = computed(() => {
-  if (!openFile.inMacApp) return 'Open it in a new tab.';
-  if (opensOnMac.value) return 'Open it on your Mac.';
-  return version.value ? 'Only the newest version opens on your Mac.' : '';
+const picked = computed({
+  get: () => version.value?.id,
+  set: (next) => {
+    if (artifact.value && next) shown.value = { path: artifact.value.path, versionId: next };
+  },
 });
-const isImage = computed(() => selected.value?.mediaType.startsWith('image/') ?? false);
-const isText = computed(() => {
-  const type = selected.value?.mediaType ?? '';
-  return type.startsWith('text/') || TEXT_TYPES.includes(type);
+const versions = computed(() => {
+  const all = artifact.value?.versions ?? [];
+  return all.map((each) => ({
+    label: `v${each.version} of ${all.length}`,
+    description: new Date(each.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
+    value: each.id,
+  }));
 });
-const isMarkdown = computed(() => selected.value?.mediaType === 'text/markdown');
-const lines = computed(() => text.value?.split('\n') ?? []);
-
-const shortName = (artifact: Attachment) => artifact.path.replace(/^artifacts\//, '');
-const kind = (artifact: Attachment) => artifact.name.split('.').at(-1)?.slice(0, 4) ?? 'file';
-
-async function loadVersions() {
-  const entries = await Promise.all(
-    props.artifacts.map(async (artifact) => [
-      artifact.path,
-      await tippi.projects.versions(props.projectId, artifact.path),
-    ] as const),
-  );
-  versions.value = Object.fromEntries(entries);
-  if (!selectedPath.value || !selected.value) selectedPath.value = props.artifacts[0]?.path;
-  selectedVersion.value = history.value[0]?.id;
-}
-
-async function loadText() {
-  text.value = undefined;
-  if (!url.value || !isText.value || (version.value?.size ?? 0) > PREVIEW_LIMIT) return;
-  const response = await fetch(url.value);
-  if (!response.ok) throw new Error(`Could not open the file (${response.status})`);
-  text.value = await response.text();
-}
-
-async function copy() {
-  if (text.value === undefined) return;
-  await navigator.clipboard.writeText(text.value);
-  toast.add({ title: 'Copied', color: 'success' });
-}
-
-function report(error: unknown) {
-  toast.add({ title: 'Could not load the artifact', description: errorMessage(error), color: 'error' });
-}
-
-watch(() => props.artifacts, () => loadVersions().catch(report), { immediate: true });
-watch(selectedPath, () => {
-  selectedVersion.value = history.value[0]?.id;
+const types = computed(() => [
+  { label: 'All types', value: 'all' },
+  ...[...new Set(props.artifacts.map((each) => fileType(each.name)))].sort().map((each) => ({ label: each, value: each })),
+]);
+const listed = computed(() => {
+  const found = filterArtifacts(props.artifacts, { name: filter.value, type: type.value, chat: 'all', date: 'any' }, now);
+  return order.value === 'name' ? found.toSorted((a, b) => a.name.localeCompare(b.name)) : found;
 });
-watch(url, () => loadText().catch(report));
+
+function pick(next: Artifact) {
+  shown.value = { path: next.path };
+  picking.value = false;
+}
+
+const act = (action: FileAction) => version.value && mac.run(action, props.projectId, version.value.file);
+const more: DropdownMenuItem[] = [
+  { label: 'Copy file', icon: 'i-tabler-copy', onSelect: () => act('copy') },
+  { label: 'Quick Look', icon: 'i-tabler-eye', onSelect: () => act('quickLook') },
+];
+
+function open() {
+  if (!version.value) return;
+  openFile.openVersion(props.projectId, version.value);
+}
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <p v-if="artifacts.length === 0" class="p-3.5 text-[12.5px] text-(--text-3)">
-      Files the agent writes for you appear here, with every version.
+    <p v-if="!artifacts.length" class="p-3.5 text-[12.5px] text-(--text-3)">
+      Files the agent makes for you appear here, with every version.
     </p>
     <template v-else>
-      <ul class="flex shrink-0 flex-col gap-px p-1.5" aria-label="Artifacts">
-        <li v-for="artifact in artifacts" :key="artifact.path">
+      <div class="flex h-10 shrink-0 items-center gap-1 ps-1.5 pe-2">
+        <UPopover v-model:open="picking" :content="{ align: 'start' }">
           <button
             type="button"
-            :aria-pressed="artifact.path === selectedPath"
-            class="flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px]"
-            :class="artifact.path === selectedPath ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
-            @click="selectedPath = artifact.path"
+            class="flex h-7 min-w-0 items-center gap-2 rounded-md ps-1.5 pe-2 text-[12.5px] font-medium text-(--strong) hover:bg-(--hover)"
+            :class="picking && 'bg-(--selected)'"
+            :aria-label="artifact ? `Choose artifact, ${artifact.name} selected` : 'Choose artifact'"
           >
-            <span class="w-7.5 shrink-0 font-mono text-[10.5px] text-(--text-3)">{{ kind(artifact) }}</span>
-            <span class="flex-1 truncate font-mono text-[12px]">{{ shortName(artifact) }}</span>
-            <span class="text-[11px] text-(--text-3)">v{{ versions[artifact.path]?.[0]?.version ?? 1 }}</span>
+            <FileBadge v-if="artifact" :name="artifact.name" class="size-5 rounded-[5px] text-[8.5px]" />
+            <span class="truncate">{{ artifact?.name ?? 'Choose an artifact' }}</span>
+            <UIcon :name="picking ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'" class="size-3 shrink-0 text-(--text-3)" />
           </button>
-        </li>
-      </ul>
-
-      <div v-if="selected" class="flex h-10 shrink-0 items-center gap-1 border-t border-(--border) ps-3.5 pe-2">
-        <span class="flex-1 truncate font-mono text-[12px] text-(--strong)">{{ selected.name }}</span>
+          <template #content>
+            <div class="flex w-110 max-w-[calc(100vw-2rem)] flex-col">
+              <div class="flex items-center gap-1 p-2 pb-1">
+                <UInput
+                  v-model="filter"
+                  icon="i-tabler-search"
+                  :placeholder="`Filter ${count(artifacts.length, 'file')}`"
+                  aria-label="Filter artifacts"
+                  class="flex-1"
+                />
+                <USelect v-model="type" :items="types" variant="ghost" aria-label="File type" />
+                <USelect
+                  v-model="order"
+                  :items="[{ label: 'Newest', value: 'newest' }, { label: 'Name', value: 'name' }]"
+                  variant="ghost"
+                  aria-label="Sort"
+                />
+              </div>
+              <ul class="flex max-h-85 flex-col gap-px overflow-auto p-1.5 pt-0.5" aria-label="Artifacts in this chat">
+                <li v-for="each in listed" :key="each.path">
+                  <button
+                    type="button"
+                    :aria-current="each.path === artifact?.path"
+                    class="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] hover:bg-(--hover)"
+                    :class="each.path === artifact?.path ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
+                    @click="pick(each)"
+                  >
+                    <FileBadge :name="each.name" />
+                    <span class="flex-1 truncate">{{ each.name }}</span>
+                    <span class="text-[11px] text-(--text-3)">v{{ each.versions[0]?.version }}</span>
+                    <span class="w-12 shrink-0 text-end text-[11px] text-(--text-3)">{{ ago(changedAt(each), now) }}</span>
+                  </button>
+                </li>
+                <li v-if="!listed.length" class="px-2 py-1.5 text-[12.5px] text-(--text-3)">No artifacts match.</li>
+              </ul>
+            </div>
+          </template>
+        </UPopover>
+        <span class="flex-1" />
         <USelect
-          v-if="history.length > 1"
-          v-model="selectedVersion"
-          :items="history.map((each) => ({ label: `v${each.version} of ${history.length}`, value: each.id }))"
+          v-if="versions.length > 1"
+          v-model="picked"
+          :items="versions"
           variant="ghost"
           aria-label="Version"
-          :ui="{ base: 'h-6 text-(--text-2)' }"
+          :ui="{ base: 'h-6.5 shrink-0 text-(--text-2)', content: 'min-w-48' }"
         />
+        <UButton v-if="version" label="Open" color="neutral" variant="soft" class="h-6.5 shrink-0" @click="open" />
+        <template v-if="mac.available && version">
+          <UButton
+            icon="i-tabler-grip-vertical"
+            color="neutral"
+            variant="ghost"
+            square
+            draggable="true"
+            aria-label="Drag this version to Finder or another app"
+            title="Drag to Finder or another app"
+            class="size-6.5 shrink-0 cursor-grab"
+            @dragstart.prevent="act('drag')"
+          />
+          <UButton
+            icon="i-tabler-folder"
+            color="neutral"
+            variant="ghost"
+            square
+            aria-label="Show in Finder"
+            title="Show in Finder"
+            class="size-6.5 shrink-0"
+            @click="act('reveal')"
+          />
+          <UDropdownMenu :items="more">
+            <UButton icon="i-tabler-dots" color="neutral" variant="ghost" square aria-label="More" class="size-6.5 shrink-0" />
+          </UDropdownMenu>
+        </template>
         <UButton
-          v-if="text !== undefined"
-          icon="i-tabler-copy"
+          :to="`/projects/${projectId}?tab=artifacts`"
+          icon="i-tabler-folders"
           color="neutral"
           variant="ghost"
           square
-          aria-label="Copy"
-          class="size-6.5"
-          :ui="{ leadingIcon: 'size-3.5' }"
-          @click="copy().catch(report)"
-        />
-        <UButton
-          v-if="selected && opensOnMac"
-          icon="i-tabler-external-link"
-          color="neutral"
-          variant="ghost"
-          square
-          aria-label="Open"
-          class="size-6.5"
-          :ui="{ leadingIcon: 'size-3.5' }"
-          @click="openFile.open(projectId, selected.path)"
-        />
-        <UButton
-          v-else-if="url && !openFile.inMacApp"
-          icon="i-tabler-external-link"
-          color="neutral"
-          variant="ghost"
-          square
-          :to="url"
-          target="_blank"
-          aria-label="Open in a new tab"
-          class="size-6.5"
-          :ui="{ leadingIcon: 'size-3.5' }"
+          aria-label="All artifacts in the project"
+          title="All in project"
+          class="size-6.5 shrink-0"
         />
       </div>
-
-      <div class="min-h-0 flex-1 overflow-auto border-t border-(--border) select-text">
-        <img v-if="url && isImage" :src="url" :alt="selected?.name" class="m-auto max-w-full p-3" />
-        <ChatMarkdown v-else-if="isMarkdown && text !== undefined" :value="text" class="p-3.5 text-[13px] leading-5" />
-        <div
-          v-else-if="text !== undefined"
-          class="min-h-full bg-(--code-bg) py-2 font-mono text-[12px] leading-5 text-(--code)"
-        >
-          <div v-for="(line, index) in lines" :key="index" class="flex whitespace-pre-wrap">
-            <span class="w-8.5 shrink-0 pe-2.5 text-right text-(--ln) select-none">{{ index + 1 }}</span>
-            <span class="min-w-0 break-all">{{ line }}</span>
-          </div>
-        </div>
-        <p v-else-if="selected" class="p-3.5 text-[12.5px] text-(--text-3)">
-          No preview for this file. {{ openHint }}
-        </p>
-      </div>
+      <ArtifactPreview
+        v-if="artifact && version"
+        :project-id="projectId"
+        :version="version"
+        :name="artifact.name"
+      />
+      <p v-else class="border-t border-(--border) p-3.5 text-[12.5px] text-(--text-3)">This artifact was deleted.</p>
     </template>
   </div>
 </template>

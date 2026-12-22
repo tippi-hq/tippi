@@ -232,18 +232,18 @@ Each journey lists its acceptance criteria.
 ### Chat
 - **CHAT-1** One task per message. The conversation is shared context.
 - **CHAT-2** Streaming replies, visible tool activity, stop and retry.
-- **CHAT-3** File attachments. Artifacts preview inline.
+- **CHAT-3** File attachments. A reply shows a card for each artifact it made, which opens in the side panel. *(Changed 2026-12-22, TP-310: artifacts preview in the panel, not in the reply.)*
 - **CHAT-4** Chats can be archived and unarchived. An archived chat can be read but not continued. Each project archives chats left without activity for a number of days, set in its settings: 30 by default, on in every project. Chats with scheduled jobs, unfinished work, or a question waiting on the user are never auto-archived. *(Added 2026-12-20, TP-246.)*
 
 ### Projects, sandboxes and files
 - **WS-1** A project holds chats, files, memory and instructions. Agents and connector accounts are added once for the app and switched on per project. *(Changed 2026-12-20, TP-280: workspaces became projects.)*
-- **WS-2** Each project has its own folder, `~/tippi/<project id>`. Each session has its own folder in it. `shared/` holds project files, and `artifacts/` holds versioned outputs. A project can also add existing folders, which its agents reach by their full path.
+- **WS-2** Each project has its own folder, `~/tippi/<project id>`. Each session has its own folder in it, with its artifacts in `artifacts/` there. `shared/` holds project files. *(Changed 2026-12-22, TP-310: artifacts are kept per chat, not per project.)* A project can also add existing folders, which its agents reach by their full path.
 - **WS-3** Every command and coding agent runs sandboxed to its project's folders: it can change files only there and can't read the rest of the Mac. Nothing to start or pause. Without a working sandbox, nothing runs.
 - **WS-4** The project pane shows the chat's artifacts, the project's browser tabs and a file browser. *(Changed 2026-12-20, TP-304: no terminal tab. The agent's commands and their output show in the chat.)*
 - **WS-5** Packages are installed into the project folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
 - **WS-6** *(Removed 2026-12-19, TP-272: no registered services. A background process runs until the app quits.)*
 - **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.
-- **WS-8** Upload and download files. Each artifact has a version history.
+- **WS-8** Upload and download files. Artifacts are the files an agent makes as a result for the user. Each has a version history, and each version is its own file. The user can see every chat's artifacts on the project page, and delete one with all its versions. Previews are read-only. *(Changed 2026-12-22, TP-310.)*
 - **WS-9** tippi's own secrets (connector and model credentials) never enter the sandbox. The user's own command-line logins (Keychain, `gh`, `gcloud`, `az`, `aws` and the like) work in it, read-only. A coding agent's sign-in folder is reachable only in that agent's runs. *(Changed 2026-12-19, TP-272.)*
 - **WS-10 (Mac)** Desktop computer use: an agent can drive the user's own browser and apps, after an explicit permission prompt, with a visible "agent is in control" indicator and a stop control.
 - **WS-11** Undo: the project, and each folder it added, is snapshotted before each command, file write and coding agent run. The user asks the agent to put files back. Snapshots are kept for 14 days, up to 1 GB per folder.

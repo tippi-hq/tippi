@@ -2,6 +2,7 @@
 import {
   type Agent,
   type Approval,
+  type Artifact,
   type Attachment,
   DEFAULT_PERMISSION_MODE,
   type DecideApproval,
@@ -37,6 +38,11 @@ const { text: prompt, files } = useDraft(() => sessionId.value);
 const sending = ref(false);
 const paneOpen = ref(false);
 const paneTab = ref('artifacts');
+/** What the chat's agents made for the user, last changed first (WS-8). */
+const artifacts = ref<Artifact[]>([]);
+/** The artifact the panel shows; without a version, its newest. */
+const shown = ref<ShownArtifact>();
+const openFile = useOpenFile();
 
 const session = computed(() => sessions.value.find((each) => each.id === sessionId.value));
 const project = computed(() => findProject(session.value?.projectId));
@@ -53,15 +59,6 @@ const timeline = computed(() =>
     ...approvals.value.map((approval) => ({ kind: 'approval' as const, id: approval.id, at: approval.createdAt, approval })),
   ].sort((a, b) => a.at - b.at),
 );
-/** Files the agents wrote in this chat, newest first, each path once. */
-const artifacts = computed(() => {
-  const byPath = new Map<string, Attachment>();
-  for (const message of [...messages.value].reverse()) {
-    if (message.author !== 'agent') continue;
-    for (const file of message.attachments) if (!byPath.has(file.path)) byPath.set(file.path, file);
-  }
-  return [...byPath.values()];
-});
 const status = computed(() => {
   if (sending.value) return 'submitted';
   return streamingReply.value ? 'streaming' : 'ready';
@@ -92,6 +89,25 @@ function openPane(tab: string) {
   paneOpen.value = true;
 }
 
+function showArtifact(next: ShownArtifact) {
+  shown.value = next;
+  openPane('artifacts');
+}
+
+/** From its card in a reply. A narrow window has no side panel, so the file itself opens. */
+function openCard(next: ShownArtifact) {
+  const versions = artifacts.value.find((each) => each.path === next.path)?.versions;
+  const version = next.versionId ? versions?.find((each) => each.id === next.versionId) : versions?.[0];
+  if (!version || !session.value || window.matchMedia('(min-width: 48rem)').matches) showArtifact(next);
+  else openFile.openVersion(session.value.projectId, version);
+}
+
+async function loadArtifacts() {
+  const id = sessionId.value;
+  const found = await tippi.sessions.artifacts(id);
+  if (id === sessionId.value) artifacts.value = found;
+}
+
 /** Live events that came while the chat was read, one list per read: applied again to what it read. */
 const arrivedWhileLoading = new Set<LiveEvent[]>();
 
@@ -103,6 +119,7 @@ async function load() {
     [messages.value, approvals.value] = await Promise.all([
       tippi.sessions.messages(id),
       tippi.approvals.list(id),
+      loadArtifacts(),
       appMode.load(),
     ]);
     for (const event of arrived) applyLive(event);
@@ -112,6 +129,7 @@ async function load() {
     // Not the chat shown before it, while the tab closes.
     messages.value = [];
     approvals.value = [];
+    artifacts.value = [];
     discardDraft(id);
     await closeTab(id, sessionId.value);
     return;
@@ -147,7 +165,8 @@ function onEvent(event: ServerEvent) {
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
     upsert(event.message);
     scheduledJobs.loadFor([event.message]);
-    if (event.message.author === 'agent' && event.message.attachments.length) openPane('artifacts');
+    const made = event.message.author === 'agent' && event.message.attachments.at(-1);
+    if (made) act(loadArtifacts).then(() => showArtifact({ path: made.path, versionId: made.versionId }));
     return;
   }
   if (event.type !== 'message.delta' && event.type !== 'message.step') return;
@@ -223,6 +242,12 @@ function retry(message: Message) {
   return act(() => tippi.messages.retry(message.id).then(upsert));
 }
 
+/** The project's Artifacts list opens the chat at one of them. */
+function showFromLink() {
+  const path = route.query.artifact;
+  if (typeof path === 'string') showArtifact({ path });
+}
+
 /** A notification opens the chat at what it was about. */
 async function scrollToFocus() {
   const focus = route.query.focus;
@@ -241,13 +266,16 @@ watch(
     openTab(id);
     if (previous) await macNotifications.left(previous);
     await macNotifications.viewing(id);
+    shown.value = undefined;
     await load();
     paneOpen.value = artifacts.value.length > 0;
+    showFromLink();
     await scrollToFocus();
   },
   { immediate: true },
 );
 watch(() => route.query.focus, scrollToFocus);
+watch(() => route.query.artifact, showFromLink);
 // New chats start in the project the user was last in.
 watch(project, (current) => {
   if (current?.archivedAt === null) lastProject.value = current.id;
@@ -318,6 +346,7 @@ onUnmounted(() => {
                 :project-id="session?.projectId"
                 :archived="readOnly"
                 @retry="retry(entry.message)"
+                @show-artifact="openCard"
               />
               <ApprovalCard
                 v-else
@@ -374,6 +403,7 @@ onUnmounted(() => {
       <ProjectPane
         v-if="paneOpen && session"
         v-model:tab="paneTab"
+        v-model:shown="shown"
         :project-id="session.projectId"
         :session-id="session.id"
         :artifacts="artifacts"

@@ -29,9 +29,11 @@ import {
   SYSTEM_FOLDERS,
   snapshotKept,
 } from './projects/added-folders.js';
+import { Artifacts } from './projects/artifacts.js';
 import { ProjectFiles } from './projects/files.js';
 import { ProjectLifecycle } from './projects/lifecycle.js';
 import { moveProjectFolders, removeOldSandbox } from './projects/migrate.js';
+import { moveOldArtifacts } from './projects/old-artifacts.js';
 import { ProjectStore } from './projects/project-store.js';
 import { projectTools } from './projects/tools.js';
 import { type Job, LANES } from './queue/job.js';
@@ -57,6 +59,7 @@ import { StepGate } from './tasks/step-gate.js';
 import { TaskStore } from './tasks/task-store.js';
 import { REQUEST_TASK, requestHandlers } from './team/requests.js';
 import { teamTools } from './team/tools.js';
+import { artifactTools } from './tools/artifacts.js';
 import { toolCatalog } from './tools/catalog.js';
 import { codingTool } from './tools/coding.js';
 import { fileTools } from './tools/files.js';
@@ -88,6 +91,7 @@ interface EngineParts {
   codex: CodexInstall;
   port: { value: number };
   files: ProjectFiles;
+  artifacts: Artifacts;
   approvals: Approvals;
   sandbox: Sandbox;
   snapshots: Snapshots;
@@ -144,6 +148,8 @@ export class Engine {
   readonly codex: CodexInstall;
   /** Project folders on this machine (WS-2). */
   readonly files: ProjectFiles;
+  /** What agents made for the user, per chat, with every version (WS-8). */
+  readonly artifacts: Artifacts;
   /** Runs commands and coding agents sandboxed to their project (WS-3). */
   readonly sandbox: Sandbox;
   /** Undo for project files (WS-11). */
@@ -194,6 +200,7 @@ export class Engine {
     this.grants = parts.grants;
     this.codex = parts.codex;
     this.files = parts.files;
+    this.artifacts = parts.artifacts;
     this.sandbox = parts.sandbox;
     this.snapshots = parts.snapshots;
     this.approvals = parts.approvals;
@@ -273,7 +280,9 @@ export class Engine {
     removeOldSandbox(config.home).catch((error: unknown) =>
       log.warn('sandbox.old_files_left', { error: String(error) }),
     );
-    const files = new ProjectFiles(db, clock, config.projects);
+    const files = new ProjectFiles(config.projects);
+    const artifacts = new Artifacts(db, clock, files);
+    await moveOldArtifacts(db, files);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const codex = options.codex ?? new CodexInstall(join(config.home, 'tools', 'codex'));
     const sandbox = createSandbox(config, db, events);
@@ -320,7 +329,8 @@ export class Engine {
     const builtInTools = [
       webFetch,
       ...shellTools({ sandbox, snapshots, files }),
-      ...fileTools(db, files, snapshots),
+      ...fileTools(db, files, artifacts, snapshots),
+      ...artifactTools(db, files, artifacts),
       ...snapshotTools(snapshots, sandbox),
       ...memoryTools(memory),
       ...teamTools({ db, clock, agents, projects, roles }),
@@ -361,6 +371,7 @@ export class Engine {
       models,
       tools,
       files,
+      artifacts,
       grants,
       codex,
       approvals,
@@ -397,6 +408,7 @@ export class Engine {
         runner,
         sandbox,
         files,
+        artifacts,
         snapshots,
         browsers: browser.browsers,
         tippiHome: config.home,
@@ -410,6 +422,7 @@ export class Engine {
       codex,
       port,
       files,
+      artifacts,
       sandbox,
       snapshots,
       connectors,

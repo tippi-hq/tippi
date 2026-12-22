@@ -12,6 +12,7 @@ import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import type { ProjectStore } from '../src/projects/project-store.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
@@ -129,7 +130,8 @@ describe.each(DATABASE_KINDS)('team (%s)', (kind) => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(tmpdir()),
+      artifacts: new Artifacts(harness.db, systemClock, new ProjectFiles(tmpdir())),
       jobs: { get: async () => undefined },
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
     };

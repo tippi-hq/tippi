@@ -18,6 +18,8 @@ const UI_POLICY = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://img.logo.dev",
+  // Fonts inside a Word file being previewed.
+  "font-src 'self' data:",
   // WebKit (the Mac and iOS shells) does not count ws: as 'self', so loopback sockets are named.
   "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
   "frame-ancestors 'none'",

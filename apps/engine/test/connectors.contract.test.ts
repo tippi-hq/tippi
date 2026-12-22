@@ -16,6 +16,7 @@ import { systemClock } from '../src/clock.js';
 import { ComposioError } from '../src/connectors/composio.js';
 import { accountNames, Connectors, freeLabel } from '../src/connectors/connectors.js';
 import { newId } from '../src/ids.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { ProjectStore } from '../src/projects/project-store.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
@@ -141,7 +142,8 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(tmpdir()),
+      artifacts: new Artifacts(harness.db, systemClock, new ProjectFiles(tmpdir())),
       jobs: { get: async () => undefined },
       approvals,
     };

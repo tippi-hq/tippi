@@ -21,6 +21,7 @@ final class LoginItemBridge: NSObject, WKScriptMessageHandlerWithReply {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame else { return (nil, FrameGuard.refusal) }
         if let enabled = message.body as? Bool {
             do {
                 try LoginItem.set(enabled)

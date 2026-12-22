@@ -8,7 +8,7 @@ import { replyBlocks, waitingBetweenSteps } from '~/composables/replyBlocks';
  * A scheduled run's post starts with its run line; job cards and lists come after the text.
  */
 const props = defineProps<{ message: Message; projectId?: string; archived?: boolean }>();
-defineEmits<{ retry: [] }>();
+defineEmits<{ retry: []; 'show-artifact': [artifact: ShownArtifact] }>();
 
 const { jobs } = useScheduledJobs();
 const fromUser = computed(() => props.message.author === 'user');
@@ -18,6 +18,9 @@ const waiting = computed(() => streaming.value && waitingBetweenSteps(blocks.val
 const run = computed(() => props.message.parts.find((part) => part.type === 'run'));
 const lists = computed(() => props.message.parts.filter((part): part is JobsPart => part.type === 'jobs'));
 const projectParts = computed(() => props.message.parts.filter(isProjectPart));
+/** What the agent made is a card that opens it in the side panel; anything else opens as a file. */
+const made = computed(() => props.message.attachments.filter((file) => isArtifactPath(file.path)));
+const attached = computed(() => props.message.attachments.filter((file) => !isArtifactPath(file.path)));
 const chromeDownload = computed(() => props.message.parts.some((part) => part.type === 'chrome-download'));
 const jobCards = computed(() =>
   props.message.parts.flatMap((part) => {
@@ -45,7 +48,13 @@ const retryable = computed(
     <RunHeader v-if="run" :part="run" :message="message" />
     <ReplyBlocks :blocks="blocks" :steps="message.steps" :streaming="streaming" />
     <UChatShimmer v-if="waiting" text="Thinking…" class="text-[12.5px]" />
-    <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="message.attachments" />
+    <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="attached" />
+    <ArtifactCard
+      v-for="file in made"
+      :key="file.path"
+      :file="file"
+      @open="$emit('show-artifact', { path: file.path, versionId: file.versionId })"
+    />
     <ProjectPartCard v-for="(part, index) in projectParts" :key="`project-${index}`" :part="part" />
     <ChromeDownloadCard v-if="chromeDownload" />
     <template v-if="projectId">

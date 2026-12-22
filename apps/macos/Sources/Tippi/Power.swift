@@ -142,6 +142,7 @@ final class WakeHelperBridge: NSObject, WKScriptMessageHandlerWithReply {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame else { return (nil, FrameGuard.refusal) }
         do {
             switch message.body as? String {
             case "register": return (try helper.register().rawValue, nil)

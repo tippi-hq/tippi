@@ -36,8 +36,12 @@ export interface ArtifactVersionRow {
   id: string;
   tenant_id: string;
   project_id: string;
-  /** Path in the project, under `artifacts/`. */
+  /** The chat it belongs to; null for one left in the old project-level `artifacts/`. */
+  session_id: string | null;
+  /** The artifact, by its first version's path in the project. */
   path: string;
+  /** Where this version is on disk, by its path in the project. */
+  file: string;
   version: number;
   size: number;
   sha256: string;

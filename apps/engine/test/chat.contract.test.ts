@@ -22,6 +22,7 @@ import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import type { ProjectStore } from '../src/projects/project-store.js';
 import { readJournal } from '../src/tasks/journal.js';
@@ -56,9 +57,15 @@ const usage = {
 
 /** Replies with `text`, or, while `hang` is set, thinks, starts writing, and waits to be aborted. */
 function chatModel() {
-  const state = { text: 'Hello from the agent.', hang: false };
+  const state = {
+    text: 'Hello from the agent.',
+    hang: false,
+    /** What the agent's commands do while it answers. */
+    work: async () => {},
+  };
   const model = new MockLanguageModelV4({
     doStream: async (options) => {
+      await state.work();
       if (state.hang) {
         return {
           stream: new ReadableStream({
@@ -67,6 +74,8 @@ function chatModel() {
               controller.enqueue({ type: 'reasoning-delta', id: 'r', delta: 'Weighing it' });
               controller.enqueue({ type: 'text-start', id: 't' });
               controller.enqueue({ type: 'text-delta', id: 't', delta: 'Halfway' });
+              // Stopped before the call, as a real provider's fetch would notice.
+              if (options.abortSignal?.aborted) controller.error(options.abortSignal.reason);
               options.abortSignal?.addEventListener('abort', () =>
                 controller.error(options.abortSignal?.reason),
               );
@@ -137,7 +146,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       grants,
       codex,
       ...sandboxDeps(systemClock),
-      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(tmpdir()),
+      artifacts: new Artifacts(harness.db, systemClock, new ProjectFiles(tmpdir())),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
       jobs: { get: async () => undefined },
       namer: {
@@ -205,6 +215,75 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     const totals = await agents.usage(TENANT, agent.id);
     expect(totals).toMatchObject({ inputTokens: 2000, outputTokens: 400, tasks: 2 });
     expect(totals.costMicros).toBeGreaterThan(0);
+  });
+
+  it('shows what a reply made: artifacts by version, not its working files', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const files = new ProjectFiles(tmpdir());
+    const folder = `sessions/${session.id}`;
+    const put = (path: string, text: string) =>
+      files.write(session.projectId, `${folder}/${path}`, Buffer.from(text));
+    const replyTo = async (content: string) => {
+      const sent = await service.send(TENANT, session.id, { content, attachments: [] });
+      await reply(sent.reply.id, 'complete');
+      return chat.getMessage(TENANT, sent.reply.id);
+    };
+    mock.state.work = async () => {
+      await put('artifacts/plan.md', 'first');
+      await put('work/raw.csv', 'a,b');
+    };
+    const first = await replyTo('Write a plan');
+    expect(first?.attachments).toMatchObject([
+      { name: 'plan.md', path: `${folder}/artifacts/plan.md`, version: 1 },
+    ]);
+    expect(first?.parts).toEqual([]);
+
+    // Changed by the user between replies: a version, but not one the next reply made.
+    mock.state.work = async () => {};
+    await put('artifacts/plan.md', 'mine');
+    expect((await replyTo('Thanks'))?.attachments).toEqual([]);
+    mock.state.work = async () => void (await put('artifacts/plan.md', 'third'));
+    expect((await replyTo('Change it'))?.attachments).toMatchObject([
+      { path: `${folder}/artifacts/plan.md`, version: 3 },
+    ]);
+
+    // Two at once: one that starts doesn't take what the other has made so far.
+    mock.state.hang = true;
+    mock.state.work = async () => void (await put('artifacts/first.md', 'first'));
+    const { reply: slow } = await service.send(TENANT, session.id, {
+      content: 'Go',
+      attachments: [],
+    });
+    const made = (name: string) => files.has(session.projectId, `${folder}/artifacts/${name}`);
+    await expect.poll(() => made('first.md'), { timeout: 5000 }).toBe(true);
+    const calls = mock.model.doStreamCalls.length;
+    mock.state.work = async () => {};
+    const { reply: other } = await service.send(TENANT, session.id, {
+      content: 'And',
+      attachments: [],
+    });
+    await expect.poll(() => mock.model.doStreamCalls.length, { timeout: 5000 }).toBe(calls + 1);
+    await service.stop(TENANT, slow.id);
+    await expect
+      .poll(async () => (await chat.getMessage(TENANT, slow.id))?.attachments, { timeout: 5000 })
+      .toMatchObject([
+        { path: `${folder}/artifacts/first.md`, version: 1, versionId: expect.any(String) },
+      ]);
+    await service.stop(TENANT, other.id);
+    // Its last look at the folder comes after the stop, and must not see the next reply's file.
+    await harness.runner.ended([slow.taskId, other.taskId].filter((id) => id !== null));
+
+    // Stopped midway: what it had made by then is still its own.
+    mock.state.work = async () => void (await put('artifacts/half.md', 'half'));
+    const { reply: half } = await service.send(TENANT, session.id, {
+      content: 'More',
+      attachments: [],
+    });
+    await expect.poll(() => made('half.md'), { timeout: 5000 }).toBe(true);
+    await service.stop(TENANT, half.id);
+    await expect
+      .poll(async () => (await chat.getMessage(TENANT, half.id))?.attachments, { timeout: 5000 })
+      .toMatchObject([{ path: `${folder}/artifacts/half.md`, version: 1 }]);
   });
 
   it('names a new chat after its first message', async () => {

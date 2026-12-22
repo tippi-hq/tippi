@@ -25,15 +25,33 @@ export type ProjectEntry = z.infer<typeof ProjectEntry>;
 export const FileLocation = z.object({ path: z.string().min(1) });
 export type FileLocation = z.infer<typeof FileLocation>;
 
+/** One version of an artifact. `path` names the artifact; `file` is this version on disk. */
 export const ArtifactVersion = z.object({
   id: Id,
   path: z.string(),
+  file: z.string(),
   version: z.number().int().positive(),
   size: z.number().int().nonnegative(),
   taskId: Id.nullable(),
   createdAt: Timestamp,
 });
 export type ArtifactVersion = z.infer<typeof ArtifactVersion>;
+
+/** A file an agent made for the user, in its chat's folder (WS-8). Versions are newest first. */
+export const Artifact = z.object({
+  path: z.string(),
+  name: z.string(),
+  mediaType: z.string(),
+  sessionId: Id,
+  /** The chat's title. */
+  chat: z.string(),
+  versions: z.array(ArtifactVersion).min(1),
+});
+export type Artifact = z.infer<typeof Artifact>;
+
+/** Copy a chat's artifacts, every version, into a new folder in this one, by its absolute path. */
+export const ExportArtifacts = z.object({ folder: z.string().min(1).max(4096) });
+export type ExportArtifacts = z.infer<typeof ExportArtifacts>;
 
 /** The icon a project shows beside its name: a Tabler icon's name, such as `rocket`. */
 export const ProjectIcon = z

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,11 +13,14 @@ import { loadRoles } from '../src/agents/roles.js';
 import { AutoArchive } from '../src/chat/auto-archive.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { searchChats } from '../src/chat/search.js';
+import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
 import { recordProjectAllow } from '../src/permissions/project-permissions.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { ProjectLifecycle } from '../src/projects/lifecycle.js';
+import { moveOldArtifacts } from '../src/projects/old-artifacts.js';
 import type { ProjectStore } from '../src/projects/project-store.js';
 import { projectTools } from '../src/projects/tools.js';
 import { JobStore } from '../src/schedules/job-store.js';
@@ -61,7 +65,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     const runs = new Runs({ db, clock, queue, tasks, chat, agents, jobs, projects });
     scheduler = new Scheduler({ db, clock, agents, projects, jobs, runs });
     autoArchive = new AutoArchive({ db, clock, queue, chat });
-    files = new ProjectFiles(db, clock, dir);
+    files = new ProjectFiles(dir);
     forgotten = [];
     stopped = [];
     browserCalls = [];
@@ -75,6 +79,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       runner: harness.runner,
       sandbox: { stop: async (id) => void stopped.push(id) },
       files,
+      artifacts: new Artifacts(harness.db, clock, files),
       snapshots: { forget: async (keys) => void forgotten.push([...keys]) },
       browsers: {
         stop: async (id) => void browserCalls.push(`stop ${id}`),
@@ -368,6 +373,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       db: harness.db,
       clock: { now: () => 5_000_000 },
       events: harness.events,
+      artifacts: new Artifacts(harness.db, systemClock, files),
       projects,
       chat,
       scheduler,
@@ -418,7 +424,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
         now: 1,
       }),
     );
-    await files.write(TENANT, launch.id, 'notes.md', Buffer.from('hi'));
+    await files.write(launch.id, 'notes.md', Buffer.from('hi'));
     await harness.db.kysely
       .insertInto('memories')
       .values({
@@ -575,71 +581,130 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     await expect(lifecycle.moveChat(TENANT, moving.id, off.id)).rejects.toThrow('archived');
   });
 
-  it('moves a chat with its artifacts, or not at all when one would be left behind', async () => {
-    const { agent, session } = await hire('Ada');
-    const general = session.projectId;
+  /** A finished task in a chat, for artifacts to be written by. */
+  const doneTask = async (projectId: string, agentId: string, sessionId: string) => {
+    const task = await transaction(harness.db, (tx) =>
+      harness.tasks.create(tx, {
+        tenantId: TENANT,
+        kind: 'chat',
+        input: {},
+        goal: 'Write',
+        doneWhen: 'Written',
+        trigger: { kind: 'user' },
+        owner: 'user',
+        scope: { tools: [], connectors: [] },
+        budget: {},
+        agentId,
+        sessionId,
+        projectId,
+      }),
+    );
+    await harness.db.kysely
+      .updateTable('tasks')
+      .set({ state: 'done' })
+      .where('id', '=', task.id)
+      .execute();
+    return task.id;
+  };
+
+  it('moves a chat with its artifacts and every version of them', async () => {
+    const { agent, session: hired } = await hire('Ada');
+    const general = hired.projectId;
     const launch = await projects.create(TENANT, { name: 'Launch' });
-    const taskIn = (sessionId: string) =>
-      transaction(harness.db, (tx) =>
-        harness.tasks.create(tx, {
-          tenantId: TENANT,
-          kind: 'chat.reply',
-          goal: 'Reply',
-          doneWhen: 'Replied',
-          trigger: { kind: 'user' },
-          owner: 'user',
-          scope: { tools: [], connectors: [] },
-          budget: {},
-          agentId: agent.id,
-          sessionId,
-          projectId: general,
-        }),
-      );
-    const moving = await newChat(general, agent.id, 'Draft');
-    const other = await newChat(general, agent.id, 'Other');
-    const mine = await taskIn(moving.id);
-    const theirs = await taskIn(other.id);
-    const write = (path: string, taskId: string) =>
-      files.write(TENANT, general, path, Buffer.from(taskId), taskId);
-    await write('artifacts/plan.md', mine.id);
-    await write('artifacts/shared.md', mine.id);
-    await write('artifacts/shared.md', theirs.id);
-    const settled = () =>
-      harness.db.kysely
-        .updateTable('tasks')
-        .set({ state: 'done' })
-        .where('id', 'in', [mine.id, theirs.id])
+    const session = await newChat(general, agent.id, 'Draft');
+    const artifacts = new Artifacts(harness.db, systemClock, files);
+    const owner = { tenantId: TENANT, projectId: general, sessionId: session.id, taskId: null };
+    const path = `sessions/${session.id}/artifacts/plan.md`;
+    await artifacts.record(owner, path, Buffer.from('one'));
+    await artifacts.record(owner, path, Buffer.from('two'));
+
+    await lifecycle.moveChat(TENANT, session.id, launch.id);
+
+    expect(await artifacts.list(TENANT, { projectId: general })).toEqual([]);
+    const [plan] = await artifacts.list(TENANT, { projectId: launch.id });
+    expect(plan?.versions.map((version) => version.version)).toEqual([2, 1]);
+    for (const [index, text] of ['two', 'one'].entries()) {
+      const version = plan?.versions[index];
+      if (!version) throw new Error('no version');
+      expect((await artifacts.read(TENANT, launch.id, version.id)).content.toString()).toBe(text);
+      expect((await files.read(launch.id, version.file)).toString()).toBe(text);
+    }
+  });
+
+  it('moves old project-level artifacts into the one chat that wrote them, once', async () => {
+    const { agent, session: hired } = await hire('Ada');
+    const general = hired.projectId;
+    const mine = await newChat(general, agent.id, 'Mine');
+    const theirs = await newChat(general, agent.id, 'Theirs');
+    const myTask = await doneTask(general, agent.id, mine.id);
+    const theirTask = await doneTask(general, agent.id, theirs.id);
+    const old = async (path: string, version: number, text: string, taskId: string) => {
+      const id = newId();
+      await files.putInternal(general, `.tippi/versions/${id}`, Buffer.from(text));
+      await files.write(general, path, Buffer.from(text));
+      await harness.db.kysely
+        .insertInto('artifact_versions')
+        .values({
+          id,
+          tenant_id: TENANT,
+          project_id: general,
+          session_id: null,
+          path,
+          file: path,
+          version,
+          size: text.length,
+          sha256: createHash('sha256').update(text).digest('hex'),
+          task_id: taskId,
+          created_at: version,
+        })
         .execute();
-    await settled();
-
-    await expect(lifecycle.moveChat(TENANT, moving.id, launch.id)).rejects.toThrow(
-      'artifacts/shared.md was also written in another chat',
+    };
+    await old('artifacts/plan.md', 1, 'one', myTask);
+    await old('artifacts/plan.md', 2, 'two', myTask);
+    await old('artifacts/plan v2.md', 1, 'its own', myTask);
+    await old('artifacts/both.md', 1, 'mine', myTask);
+    await old('artifacts/both.md', 2, 'theirs', theirTask);
+    await old('artifacts/edited.md', 1, 'written', myTask);
+    await files.write(general, 'artifacts/edited.md', Buffer.from('edited since'));
+    await files.write(general, 'artifacts/loose.txt', Buffer.from('from a command'));
+    const reply = await transaction(harness.db, (tx) =>
+      chat.insertMessage(tx, {
+        tenantId: TENANT,
+        sessionId: mine.id,
+        author: 'agent',
+        agentId: agent.id,
+        taskId: myTask,
+        replyTo: null,
+        content: 'Done',
+        attachments: [
+          { name: 'plan.md', path: 'artifacts/plan.md', mediaType: 'text/markdown', size: 3 },
+        ],
+        status: 'complete',
+      }),
     );
-    expect((await chat.getSession(TENANT, moving.id))?.projectId).toBe(general);
 
-    await harness.db.kysely
-      .deleteFrom('artifact_versions')
-      .where('task_id', '=', theirs.id)
-      .execute();
-    await files.write(TENANT, launch.id, 'artifacts/shared.md', Buffer.from('theirs'));
-    await expect(lifecycle.moveChat(TENANT, moving.id, launch.id)).rejects.toThrow(
-      'already has artifacts/shared.md',
-    );
-    // A file of the same name there, from a command and so with no versions, counts too.
-    await harness.db.kysely
-      .deleteFrom('artifact_versions')
-      .where('project_id', '=', launch.id)
-      .execute();
-    await expect(lifecycle.moveChat(TENANT, moving.id, launch.id)).rejects.toThrow(
-      'already has artifacts/shared.md',
-    );
-    expect(existsSync(join(dir, general, 'artifacts', 'shared.md'))).toBe(true);
+    await moveOldArtifacts(harness.db, files);
+    await moveOldArtifacts(harness.db, files);
 
-    const clean = await projects.create(TENANT, { name: 'Clean' });
-    await lifecycle.moveChat(TENANT, moving.id, clean.id);
-    expect(existsSync(join(dir, clean.id, 'artifacts', 'shared.md'))).toBe(true);
-    const [plan] = await files.versions(TENANT, clean.id, 'artifacts/plan.md');
-    expect(plan && (await files.readVersion(TENANT, clean.id, plan.id)).toString()).toBe(mine.id);
+    const folder = `sessions/${mine.id}/artifacts`;
+    expect((await files.read(general, `${folder}/plan.md`)).toString()).toBe('one');
+    expect((await files.read(general, `${folder}/plan v2.md`)).toString()).toBe('its own');
+    expect((await files.read(general, `${folder}/plan v2 (1).md`)).toString()).toBe('two');
+    expect((await chat.getMessage(TENANT, reply.id))?.attachments[0]?.path).toBe(
+      `${folder}/plan.md`,
+    );
+    const listed = await new Artifacts(harness.db, systemClock, files).list(TENANT, {
+      projectId: general,
+    });
+    expect(listed.map((artifact) => artifact.name).sort()).toEqual([
+      'edited.md',
+      'plan v2.md',
+      'plan.md',
+    ]);
+    // Written in two chats, changed since its last version, or never recorded: all still there.
+    const left = await files.list(general, 'artifacts');
+    expect(left.map((entry) => entry.name)).toEqual(['both.md', 'edited.md', 'loose.txt']);
+    expect((await files.read(general, 'artifacts/edited.md')).toString()).toBe('edited since');
   });
 
   it('finds chats by title and by what was said, across projects', async () => {

@@ -36,16 +36,21 @@ enum ProjectFile {
     /// a symlink or `..` in it, outside `folder`, or naming a folder isn't what it located. An
     /// executable is never opened, whatever its name says: Finder runs one without an extension.
     static func outcome(for file: URL, in folder: URL) throws -> Outcome {
-        guard file.isFileURL, let real = realPath(file), real == file.path,
-            let root = realPath(folder), real.hasPrefix(root + "/")
-        else { throw NotAFile() }
-        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey])
-        guard values.isRegularFile == true else { throw NotAFile() }
-        guard values.isExecutable != true, let type = contentType(of: file),
+        try check(file, in: folder)
+        guard try file.resourceValues(forKeys: [.isExecutableKey]).isExecutable != true,
+            let type = contentType(of: file),
             viewable.contains(where: type.conforms(to:)) || officeDocuments.contains(type),
             !runnable.contains(where: type.conforms(to:))
         else { return .reveal }
         return .open
+    }
+
+    /// Throws unless `file` is a plain file really in `folder`, by its real path.
+    static func check(_ file: URL, in folder: URL) throws {
+        guard file.isFileURL, let real = realPath(file), real == file.path,
+            let root = realPath(folder), real.hasPrefix(root + "/")
+        else { throw NotAFile() }
+        guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw NotAFile() }
     }
 
     /// Opens the file in the default app for its type. The app is picked by type, never by the

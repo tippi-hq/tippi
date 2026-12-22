@@ -33,6 +33,9 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(
             PickFolderBridge(), contentWorld: .page, name: PickFolderBridge.name
         )
+        configuration.userContentController.addScriptMessageHandler(
+            FileActionsBridge(), contentWorld: .page, name: FileActionsBridge.name
+        )
         let view = WKWebView(frame: .zero, configuration: configuration)
         notifications.webView = view
         view.navigationDelegate = context.coordinator
@@ -91,7 +94,7 @@ struct WebView: NSViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let window = message.webView?.window else { return }
+            guard message.frameInfo.isMainFrame, let window = message.webView?.window else { return }
             guard message.body as? String == "double-click" else {
                 if let event = NSApp.currentEvent { window.performDrag(with: event) }
                 return
@@ -108,6 +111,12 @@ struct WebView: NSViewRepresentable {
             url?.host() == origin.host() && url?.port == origin.port
         }
 
+        /// The engine's pages load in the web view, and markup the page itself puts in a frame,
+        /// such as the preview of a Word file (TP-310).
+        nonisolated static func staysInside(_ url: URL?, inFrame: Bool, origin: URL) -> Bool {
+            isEngine(url, origin: origin) || (inFrame && url?.absoluteString == "about:srcdoc")
+        }
+
         /// Web and mail links open in their apps. The engine's own pages never do: a browser
         /// has no token for its API, and project files open through OpenFileBridge instead.
         nonisolated static func opensOutside(_ url: URL, origin: URL) -> Bool {
@@ -118,8 +127,13 @@ struct WebView: NSViewRepresentable {
             _ webView: WKWebView,
             decidePolicyFor action: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            if Self.isEngine(action.request.url, origin: origin) { return .allow }
-            if let url = action.request.url, Self.opensOutside(url, origin: origin) { NSWorkspace.shared.open(url) }
+            let inFrame = action.targetFrame?.isMainFrame == false
+            if Self.staysInside(action.request.url, inFrame: inFrame, origin: origin) { return .allow }
+            // A page an agent wrote runs in a frame: only the user's click there opens the browser.
+            let asked = action.sourceFrame.isMainFrame || action.navigationType == .linkActivated
+            if asked, let url = action.request.url, Self.opensOutside(url, origin: origin) {
+                NSWorkspace.shared.open(url)
+            }
             return .cancel
         }
 
@@ -129,7 +143,10 @@ struct WebView: NSViewRepresentable {
             for action: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            if let url = action.request.url, Self.opensOutside(url, origin: origin) { NSWorkspace.shared.open(url) }
+            let asked = action.sourceFrame.isMainFrame || action.navigationType == .linkActivated
+            if asked, let url = action.request.url, Self.opensOutside(url, origin: origin) {
+                NSWorkspace.shared.open(url)
+            }
             return nil
         }
 
@@ -150,6 +167,12 @@ struct WebView: NSViewRepresentable {
     }
 }
 
+/// Bridges are in every frame's reach, and an HTML artifact an agent wrote runs in one (TP-310):
+/// only tippi's own page is answered.
+enum FrameGuard {
+    static let refusal = "Only tippi’s own page can ask for this."
+}
+
 /// Settings' text size. The page posts a zoom factor and the web view zooms as ⌘+ would: CSS zoom
 /// would leave viewport units and popover positions measured at the unzoomed size.
 final class PageZoomBridge: NSObject, WKScriptMessageHandler {
@@ -161,7 +184,7 @@ final class PageZoomBridge: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let zoom = message.body as? Double, (0.5...3).contains(zoom), let view = message.webView else { return }
+        guard message.frameInfo.isMainFrame, let zoom = message.body as? Double, (0.5...3).contains(zoom), let view = message.webView else { return }
         view.pageZoom = zoom
         // Zoomed, the page still needs its minimum width in CSS pixels, as far as the screen allows.
         let screen = view.window?.screen ?? NSScreen.main

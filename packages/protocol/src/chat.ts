@@ -93,6 +93,9 @@ export const Attachment = z.object({
   path: z.string(),
   mediaType: z.string(),
   size: z.number().int().nonnegative(),
+  /** For an artifact the reply made: which version of it. */
+  version: z.number().int().positive().optional(),
+  versionId: Id.optional(),
 });
 export type Attachment = z.infer<typeof Attachment>;
 

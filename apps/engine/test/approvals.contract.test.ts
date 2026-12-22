@@ -33,6 +33,7 @@ import { listAnswers } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
 import { listProjectAllows } from '../src/permissions/project-permissions.js';
 import { permissionTools } from '../src/permissions/tools.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import type { ProjectStore } from '../src/projects/project-store.js';
 import { readJournal } from '../src/tasks/journal.js';
@@ -323,7 +324,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
-      files: new ProjectFiles(harness.db, systemClock, tmpdir()),
+      files: new ProjectFiles(tmpdir()),
+      artifacts: new Artifacts(harness.db, systemClock, new ProjectFiles(tmpdir())),
       approvals,
       jobs: { get: async () => undefined },
     };

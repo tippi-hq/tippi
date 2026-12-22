@@ -1,4 +1,10 @@
-import { type Agent, FINAL_TASK_STATES, type Message, type SendMessage } from '@tippi/protocol';
+import {
+  type Agent,
+  type Attachment,
+  FINAL_TASK_STATES,
+  type Message,
+  type SendMessage,
+} from '@tippi/protocol';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AgentStore } from '../agents/agent-store.js';
@@ -6,7 +12,9 @@ import { type RunAgentDeps, type RunAgentOptions, runAgent } from '../agents/run
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import { log } from '../log.js';
 import { modeFor } from '../permissions/modes.js';
+import type { ArtifactOwner, Artifacts } from '../projects/artifacts.js';
 import type { ProjectFiles } from '../projects/files.js';
 import { mediaTypeOf } from '../projects/media-types.js';
 import type { ProjectStore } from '../projects/project-store.js';
@@ -18,7 +26,7 @@ import {
   type StageContext,
 } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
-import type { TaskStore } from '../tasks/task-store.js';
+import type { StoredTask, TaskStore } from '../tasks/task-store.js';
 import { requestOutcomes } from '../team/requests.js';
 import { type ChatStore, titleFrom, UNTITLED } from './chat-store.js';
 import type { ChatNamer } from './chat-title.js';
@@ -38,6 +46,7 @@ export const CHAT_TASK = 'chat';
 const ReplyEnding = z.enum(['answer', 'question', 'failure']);
 type ReplyEnding = z.infer<typeof ReplyEnding>;
 const REPLY_ENDING = 'reply-ending';
+const ARTIFACTS_CHECKED = 'artifacts-checked';
 /** The message the reply ended in: after an approval, a later one than the first. */
 const REPLY_MESSAGE = 'reply-message';
 
@@ -61,6 +70,7 @@ export interface ChatDeps extends RunAgentDeps {
   chat: ChatStore;
   agents: AgentStore;
   files: ProjectFiles;
+  artifacts: Pick<Artifacts, 'check' | 'ofTask'>;
   jobs: ConversationDeps['jobs'];
   namer: Pick<ChatNamer, 'name' | 'stop'>;
   projects: Pick<ProjectStore, 'row' | 'agentOn'>;
@@ -318,6 +328,7 @@ async function replyPrompt(
       agent,
       await projectBrief(deps.db, task.tenantId, task.projectId),
       deps.clock.now(),
+      message.sessionId,
     ),
     messages: await conversation(deps, task.tenantId, message),
     cliResume: async () => {
@@ -401,6 +412,48 @@ export interface ReplyPromptResult {
 /** The agent's prompt for one reply, or undefined if its source is gone. */
 export type ReplyPrompt = (agent: Agent) => Promise<ReplyPromptResult | undefined>;
 
+/** A reply already written isn't lost to a file that can't be read: the next check tries again. */
+async function checkArtifacts(deps: ChatDeps, owner: ArtifactOwner): Promise<void> {
+  await deps.artifacts
+    .check(owner)
+    .catch((error: unknown) =>
+      log.error('artifacts.check_failed', error, { sessionId: owner.sessionId }),
+    );
+}
+
+/** Whether another reply in the chat has started and not ended. */
+async function othersAtWork(deps: ChatDeps, task: StoredTask, sessionId: string) {
+  const other = await deps.db.kysely
+    .selectFrom('tasks')
+    .select('id')
+    .where('tenant_id', '=', task.tenantId)
+    .where('session_id', '=', sessionId)
+    .where('id', '!=', task.id)
+    .where('state', 'in', ['running', 'waiting'])
+    .executeTakeFirst();
+  return other !== undefined;
+}
+
+/** What the task made, shown with its reply: its artifacts (CHAT-3). */
+async function results(
+  deps: ChatDeps,
+  owner: Omit<ArtifactOwner, 'taskId'> | undefined,
+  task: StoredTask,
+): Promise<Attachment[]> {
+  if (!owner) return [];
+  await checkArtifacts(deps, { ...owner, taskId: task.id });
+  const artifacts = await deps.artifacts.ofTask(task.tenantId, task.id);
+  const latest = new Map(artifacts.map((artifact) => [artifact.path, artifact]));
+  return [...latest.values()].map((artifact) => ({
+    name: artifact.path.split('/').at(-1) ?? artifact.path,
+    path: artifact.path,
+    mediaType: mediaTypeOf(artifact.path),
+    size: artifact.size,
+    version: artifact.version,
+    versionId: artifact.id,
+  }));
+}
+
 /** Run the agent and write what it says into the task's reply, streaming as it goes. */
 export async function writeReply(
   deps: ChatDeps,
@@ -420,6 +473,19 @@ export async function writeReply(
   if (!built) return { kind: 'fail', reason: 'The agent or message no longer exists' };
   const { message, ...options } = built;
 
+  const owner = task.projectId
+    ? { tenantId: task.tenantId, projectId: task.projectId, sessionId: message.sessionId }
+    : undefined;
+  // What the user changed since the last reply is theirs, not this one's. Once per task: after a
+  // crash or an approval, the agent's own files are there too.
+  if (owner) {
+    await context.step(ARTIFACTS_CHECKED, z.boolean(), async () => {
+      // With another reply at work in the chat, new files are likely its own: it claims them.
+      if (await othersAtWork(deps, task, owner.sessionId)) return false;
+      await checkArtifacts(deps, { ...owner, taskId: null });
+      return true;
+    });
+  }
   const replies = await ReplyMessages.open(deps, context, message, replyId);
   let content: string | undefined;
   let ending: ReplyEnding = 'answer';
@@ -440,25 +506,15 @@ export async function writeReply(
     }
     // In chat, a question for the user is the reply: their next message answers it.
     if (!(error instanceof EscalationError)) {
-      // Stopped or broken mid-run: the reply keeps what it showed. Its task says how it ended.
-      await replies.save({});
+      // Stopped or broken mid-run: the reply keeps what it showed and made. Its task says how it
+      // ended.
+      await replies.save({ attachments: await results(deps, owner, task) });
       throw error;
     }
     content = error.message;
     ending = error.failure ? 'failure' : 'question';
   }
-  // Artifacts the task wrote are shown with the reply and preview inline (CHAT-3).
-  const artifacts = await deps.files.artifactsOf(task.tenantId, task.id);
-  const latest = new Map(artifacts.map((artifact) => [artifact.path, artifact]));
-  await replies.save({
-    content,
-    attachments: [...latest.values()].map((artifact) => ({
-      name: artifact.path.split('/').at(-1) ?? artifact.path,
-      path: artifact.path,
-      mediaType: mediaTypeOf(artifact.path),
-      size: artifact.size,
-    })),
-  });
+  await replies.save({ content, attachments: await results(deps, owner, task) });
   await replies.stopLeftovers();
   await context.step(REPLY_MESSAGE, z.string(), async () => replies.id);
   await context.step(REPLY_ENDING, ReplyEnding, async () => ending);

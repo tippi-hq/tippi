@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../src/db/database.js';
 import { transaction } from '../src/db/transaction.js';
 import { type NewJob, RetryableError } from '../src/queue/job.js';
@@ -161,6 +161,26 @@ describe.each(DATABASE_KINDS)('queue contract (%s)', (kind) => {
     await worker.stop();
     expect(seen.sort()).toEqual(['1', '2', '3']);
     expect(await db.kysely.selectFrom('jobs').selectAll().execute()).toEqual([]);
+  });
+
+  it('starts no job claimed while the worker stops, and hands it back', async () => {
+    await enqueue();
+    const started: string[] = [];
+    const worker = new LaneWorker('llm', db, queue, clock, async (job) => {
+      started.push(job.id);
+    });
+    const claim = queue.claim.bind(queue);
+    let stopping: Promise<void> | undefined;
+    vi.spyOn(queue, 'claim').mockImplementationOnce(async (...args) => {
+      const jobs = await claim(...args);
+      stopping = worker.stop();
+      return jobs;
+    });
+    worker.start();
+    await vi.waitFor(() => expect(stopping).toBeDefined());
+    await stopping;
+    expect(started).toEqual([]);
+    expect(await queue.claim('llm', 10, 'next')).toHaveLength(1);
   });
 
   /** Whether `wait` returned within `ms`. */

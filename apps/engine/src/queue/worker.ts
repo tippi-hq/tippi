@@ -70,6 +70,8 @@ export class LaneWorker {
         log.error('queue.claim_failed', error, { lane: this.lane });
         return [];
       });
+      // Stopped during the claim: a job started now would never hear of it. `stop` hands it back.
+      if (this.#stop.signal.aborted) return;
       for (const job of jobs) {
         const running = this.#execute(job)
           .catch((error: unknown) => log.error('job.unhandled', error, { jobId: job.id }))

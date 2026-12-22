@@ -45,7 +45,7 @@ function toggle(step: ToolStep) {
     <li v-for="step in shown" :key="step.id" class="flex flex-col gap-1">
       <button
         type="button"
-        class="flex max-w-full min-w-0 items-start gap-2 self-start text-start"
+        class="flex max-w-full min-w-0 items-start gap-2 text-start"
         :class="[
           STATE_COLOR[state(step)],
           opens(step) ? 'hover:text-(--text)' : 'cursor-default',

@@ -12,7 +12,17 @@ export function withTilde(path: string, home: string): string {
   return path.startsWith(root + sep) ? `~${path.slice(root.length)}` : path;
 }
 
-/** Each session works in its own folder; `shared/` and `artifacts/` sit beside them. */
+/** Each session works in its own folder; `shared/` sits beside them. */
 export function sessionPath(sessionId: string): string {
   return `sessions/${sessionId}`;
+}
+
+/** Where a chat's artifacts are (TP-310). */
+export function artifactsPath(sessionId: string): string {
+  return `${sessionPath(sessionId)}/artifacts`;
+}
+
+/** The chat whose artifacts folder a project path is in, if any. */
+export function artifactChat(path: string): string | undefined {
+  return /^sessions\/([^/]+)\/artifacts\/./.exec(path)?.[1];
 }

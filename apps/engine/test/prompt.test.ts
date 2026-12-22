@@ -11,7 +11,6 @@ import {
   PDF_LEFT_OUT,
   withoutMedia,
 } from '../src/chat/prompt.js';
-import { systemClock } from '../src/clock.js';
 import type { Db } from '../src/db/database.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { freshDatabase } from './databases.js';
@@ -172,8 +171,8 @@ describe('attachments in the conversation (CHAT-3)', () => {
 
   it('sends no file that a link put in an attachment’s place leads to', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tippi-prompt-'));
-    const projectFiles = new ProjectFiles(db, systemClock, dir);
-    await projectFiles.write('tenant', SESSION.projectId, 'shared/plan.pdf', REPORT);
+    const projectFiles = new ProjectFiles(dir);
+    await projectFiles.write(SESSION.projectId, 'shared/plan.pdf', REPORT);
     const uploads = join(projectFiles.root(SESSION.projectId), 'uploads');
     mkdirSync(uploads, { recursive: true });
     symlinkSync(

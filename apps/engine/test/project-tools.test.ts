@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/database.js';
+import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { nextMidnight } from '../src/snapshots/cleanup.js';
 import { snapshotTools } from '../src/snapshots/tools.js';
@@ -37,12 +38,12 @@ describe('undo through the agent’s tools (WS-11)', () => {
     let now = 1_000;
     const clock = { now: () => (now += 1_000) };
     const { sandbox, snapshots, projects } = testSandbox(clock, { db });
-    const files = new ProjectFiles(db, clock, projects);
+    const files = new ProjectFiles(projects);
     root = files.root('W1');
     tools = new Map(
       [
         ...shellTools({ sandbox, snapshots, files }),
-        ...fileTools(db, files, snapshots),
+        ...fileTools(db, files, new Artifacts(db, clock, files), snapshots),
         ...snapshotTools(snapshots, sandbox),
       ].map((tool) => [tool.name, tool]),
     );

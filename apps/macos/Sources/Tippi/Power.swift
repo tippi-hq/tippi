@@ -5,6 +5,16 @@ import ServiceManagement
 import TippiWakeShared
 import WebKit
 
+/// How the wake helper is registered with macOS: SMAppService, or a stand-in in tests.
+@MainActor
+protocol WakeHelperService {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() async throws
+}
+
+extension SMAppService: WakeHelperService {}
+
 /// The wake helper, from the app's side. Only builds signed by a team can use it: ad hoc builds
 /// run jobs when the Mac next wakes.
 @MainActor
@@ -13,14 +23,35 @@ final class WakeHelper {
         case unavailable, off, needsApproval, on
     }
 
-    private let service = SMAppService.daemon(plistName: WakeService.plistName)
-    private let team = WakeService.teamIdentifier()
+    private let service: any WakeHelperService
+    /// Opens a connection to the helper. Nil when this build may not use it.
+    private let connect: (() -> NSXPCConnection)?
     /// The wake last asked for, sent again once the user turns the helper on.
     private var wakeAt: Date?
+    private var restarted = false
     private let logger = Logger(subsystem: "dev.tippi.mac", category: "power")
 
+    convenience init() {
+        let team = WakeService.teamIdentifier()
+        self.init(
+            service: SMAppService.daemon(plistName: WakeService.plistName),
+            connect: team.map { team in
+                {
+                    let connection = NSXPCConnection(machServiceName: WakeService.name, options: .privileged)
+                    connection.setCodeSigningRequirement(WakeService.requirement(identifier: WakeService.name, team: team))
+                    return connection
+                }
+            }
+        )
+    }
+
+    init(service: any WakeHelperService, connect: (() -> NSXPCConnection)?) {
+        self.service = service
+        self.connect = connect
+    }
+
     var status: Status {
-        guard team != nil else { return .unavailable }
+        guard connect != nil else { return .unavailable }
         switch service.status {
         case .enabled: return .on
         case .requiresApproval: return .needsApproval
@@ -48,21 +79,38 @@ final class WakeHelper {
 
     /// Hands the helper the latest wake time; it replaces any earlier one.
     func send() {
-        guard status == .on, let team else { return }
+        guard status == .on, let connect else { return }
         // Invalidated from XPC's reply queue; NSXPCConnection is thread-safe but not marked Sendable.
-        nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: WakeService.name, options: .privileged)
+        nonisolated(unsafe) let connection = connect()
         connection.remoteObjectInterface = NSXPCInterface(with: WakeScheduling.self)
-        connection.setCodeSigningRequirement(WakeService.requirement(identifier: WakeService.name, team: team))
         connection.resume()
         let logger = logger
-        let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+        // XPC calls this on its own queue. Without @Sendable it would belong to the main actor, and
+        // Swift would crash the app there.
+        let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
             logger.error("wake helper unreachable: \(error.localizedDescription, privacy: .public)")
             connection.invalidate()
+            Task { await self.restart() }
         } as? WakeScheduling
         proxy?.schedule(wakeAt: wakeAt) { failure in
             if let failure { logger.error("wake not scheduled: \(failure, privacy: .public)") }
             connection.invalidate()
         }
+    }
+
+    /// An app update leaves the old helper running, and macOS refuses its replies. Registering again
+    /// stops it, and launchd starts the new one for the next message. Once per launch, so a helper
+    /// that stays unreachable is not restarted forever.
+    private func restart() async {
+        guard !restarted else { return }
+        restarted = true
+        do {
+            try await service.unregister()
+            try service.register()
+        } catch {
+            logger.error("wake helper not restarted: \(error.localizedDescription, privacy: .public)")
+        }
+        send()
     }
 }
 

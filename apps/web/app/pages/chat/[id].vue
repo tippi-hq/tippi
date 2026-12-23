@@ -337,7 +337,7 @@ onUnmounted(() => {
           </UDashboardNavbar>
         </Teleport>
         <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto select-text">
-          <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 pt-6 pb-5">
+          <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 pt-6 pb-5 wrap-break-word">
             <template v-for="entry in timeline" :key="entry.id">
               <ChatMessage
                 v-if="entry.kind === 'message'"

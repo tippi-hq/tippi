@@ -98,7 +98,7 @@ function sendPassword() {
         class="size-3.75 shrink-0"
         :class="pending ? 'text-(--warn)' : 'text-(--icon)'"
       />
-      <span class="flex-1">{{ approval.action.label }}</span>
+      <span class="min-w-0 flex-1">{{ approval.action.label }}</span>
       <span class="text-[12px] font-normal" :class="pending ? 'text-(--warn)' : 'text-(--text-3)'">
         {{ pending && !handover && !unlock ? '' : outcome }}
       </span>

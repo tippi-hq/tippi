@@ -135,7 +135,7 @@ const last = computed(() => props.blocks.at(-1)?.key);
         :class="entry.status === 'completed' ? 'text-(--text-3) line-through' : 'text-(--text-2)'"
       >
         <UIcon :name="PLAN_ICON[entry.status]" class="mt-1 size-3 shrink-0" />
-        <span :class="{ 'text-(--text)': entry.status === 'in_progress' }">{{ entry.content }}</span>
+        <span class="min-w-0" :class="{ 'text-(--text)': entry.status === 'in_progress' }">{{ entry.content }}</span>
       </li>
     </ul>
   </template>

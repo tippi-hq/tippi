@@ -60,7 +60,7 @@ async function runNow() {
   </p>
   <p v-if="part.retryAt" class="flex items-start gap-2 text-[12.5px] text-(--text-3)">
     <UIcon name="i-tabler-refresh" class="mt-0.75 size-3.5 shrink-0" />
-    <span>{{ error }}. {{ retryIn }}</span>
+    <span class="min-w-0">{{ error }}. {{ retryIn }}</span>
   </p>
   <section
     v-else-if="status.word === 'failed'"
@@ -69,7 +69,7 @@ async function runNow() {
   >
     <div class="flex items-center gap-2 text-[13px] font-medium text-(--strong)">
       <UIcon name="i-tabler-alert-circle" class="size-3.75 shrink-0 text-(--danger)" />
-      {{ error }}
+      <span class="min-w-0">{{ error }}</span>
     </div>
     <div v-if="job?.status === 'active'" class="text-[12.5px] leading-4.5 text-(--text-2)">The job is still active.{{ nextRun }}</div>
     <div v-if="canRun" class="flex justify-end">

@@ -69,7 +69,7 @@ const retryable = computed(
     <template v-for="{ part, job } in jobCards" :key="job.id">
       <p v-if="part.view === 'updated'" class="flex items-start gap-2 text-[12.5px] text-(--text-2)">
         <UIcon name="i-tabler-pencil" class="mt-0.75 size-3.5 shrink-0" />
-        <span>{{ job.name }} updated{{ part.note ? `: ${part.note}` : '' }}.</span>
+        <span class="min-w-0">{{ job.name }} updated{{ part.note ? `: ${part.note}` : '' }}.</span>
       </p>
       <JobCard v-else :job="job" :view="part.view" :session-id="message.sessionId" />
     </template>

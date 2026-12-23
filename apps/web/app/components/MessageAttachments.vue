@@ -18,16 +18,16 @@ function open(event: MouseEvent, file: Attachment) {
 
 <template>
   <ul v-if="attachments.length" class="flex flex-wrap gap-2" aria-label="Attached files">
-    <li v-for="file in attachments" :key="file.path">
+    <li v-for="file in attachments" :key="file.path" class="min-w-0">
       <a
         v-if="isImage(file)"
         :href="url(file)"
         target="_blank"
         rel="noopener"
-        class="block overflow-hidden rounded-md border border-default"
+        class="block max-w-xs overflow-hidden rounded-md border border-default"
         @click="open($event, file)"
       >
-        <img :src="url(file)" :alt="file.name" class="max-h-48 max-w-xs object-contain" />
+        <img :src="url(file)" :alt="file.name" class="max-h-48 max-w-full object-contain" />
       </a>
       <UButton
         v-else
@@ -38,6 +38,7 @@ function open(event: MouseEvent, file: Attachment) {
         color="neutral"
         variant="outline"
         size="sm"
+        class="max-w-full"
         @click="open($event, file)"
       />
     </li>

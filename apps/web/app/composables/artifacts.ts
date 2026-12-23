@@ -1,9 +1,21 @@
-import type { Artifact } from '@tippi/protocol';
+import type { Artifact, ArtifactVersion } from '@tippi/protocol';
 
 /** The artifact the side panel shows; without a version, its newest. */
 export interface ShownArtifact {
   path: string;
   versionId?: string;
+}
+
+/**
+ * The version `shown` asks for. One that is gone was deleted: another may have its name and number
+ * since, so none is given instead.
+ */
+export function findVersion(
+  artifacts: readonly Artifact[],
+  shown: ShownArtifact,
+): ArtifactVersion | undefined {
+  const versions = artifacts.find((each) => each.path === shown.path)?.versions;
+  return shown.versionId ? versions?.find((each) => each.id === shown.versionId) : versions?.[0];
 }
 
 /** Whether a project path is in a chat's artifacts folder. */

@@ -18,10 +18,7 @@ const artifact = computed(() =>
   shown.value ? props.artifacts.find((each) => each.path === shown.value?.path) : props.artifacts[0],
 );
 const version = computed(
-  // A version asked for that is gone was deleted; another may have its name and number since.
-  () => shown.value?.versionId
-    ? artifact.value?.versions.find((each) => each.id === shown.value?.versionId)
-    : artifact.value?.versions[0],
+  () => artifact.value && findVersion(props.artifacts, shown.value ?? { path: artifact.value.path }),
 );
 const picked = computed({
   get: () => version.value?.id,
@@ -70,55 +67,61 @@ function open() {
     </p>
     <template v-else>
       <div class="flex h-10 shrink-0 items-center gap-1 ps-1.5 pe-2">
-        <UPopover v-model:open="picking" :content="{ align: 'start' }">
-          <button
-            type="button"
-            class="flex h-7 min-w-0 items-center gap-2 rounded-md ps-1.5 pe-2 text-[12.5px] font-medium text-(--strong) hover:bg-(--hover)"
-            :class="picking && 'bg-(--selected)'"
-            :aria-label="artifact ? `Choose artifact, ${artifact.name} selected` : 'Choose artifact'"
-          >
-            <FileBadge v-if="artifact" :name="artifact.name" class="size-5 rounded-[5px] text-[8.5px]" />
-            <span class="truncate">{{ artifact?.name ?? 'Choose an artifact' }}</span>
-            <UIcon :name="picking ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'" class="size-3 shrink-0 text-(--text-3)" />
-          </button>
-          <template #content>
-            <div class="flex w-110 max-w-[calc(100vw-2rem)] flex-col">
-              <div class="flex items-center gap-1 p-2 pb-1">
-                <UInput
-                  v-model="filter"
-                  icon="i-tabler-search"
-                  :placeholder="`Filter ${count(artifacts.length, 'file')}`"
-                  aria-label="Filter artifacts"
-                  class="flex-1"
-                />
-                <USelect v-model="type" :items="types" variant="ghost" aria-label="File type" />
-                <USelect
-                  v-model="order"
-                  :items="[{ label: 'Newest', value: 'newest' }, { label: 'Name', value: 'name' }]"
-                  variant="ghost"
-                  aria-label="Sort"
-                />
-              </div>
-              <ul class="flex max-h-85 flex-col gap-px overflow-auto p-1.5 pt-0.5" aria-label="Artifacts in this chat">
-                <li v-for="each in listed" :key="each.path">
-                  <button
-                    type="button"
-                    :aria-current="each.path === artifact?.path"
-                    class="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] hover:bg-(--hover)"
-                    :class="each.path === artifact?.path ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
-                    @click="pick(each)"
-                  >
-                    <FileBadge :name="each.name" />
-                    <span class="flex-1 truncate">{{ each.name }}</span>
-                    <span class="text-[11px] text-(--text-3)">v{{ each.versions[0]?.version }}</span>
-                    <span class="w-12 shrink-0 text-end text-[11px] text-(--text-3)">{{ ago(changedAt(each), now) }}</span>
-                  </button>
-                </li>
-                <li v-if="!listed.length" class="px-2 py-1.5 text-[12.5px] text-(--text-3)">No artifacts match.</li>
-              </ul>
-            </div>
-          </template>
-        </UPopover>
+        <ArtifactMenu :project-id="projectId" :file="version?.file">
+          <div class="flex min-w-0">
+            <UPopover v-model:open="picking" :content="{ align: 'start' }">
+              <button
+                type="button"
+                class="flex h-7 min-w-0 items-center gap-2 rounded-md ps-1.5 pe-2 text-[12.5px] font-medium text-(--strong) hover:bg-(--hover)"
+                :class="picking && 'bg-(--selected)'"
+                :aria-label="artifact ? `Choose artifact, ${artifact.name} selected` : 'Choose artifact'"
+              >
+                <FileBadge v-if="artifact" :name="artifact.name" class="size-5 rounded-[5px] text-[8.5px]" />
+                <span class="truncate">{{ artifact?.name ?? 'Choose an artifact' }}</span>
+                <UIcon :name="picking ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'" class="size-3 shrink-0 text-(--text-3)" />
+              </button>
+              <template #content>
+                <div class="flex w-110 max-w-[calc(100vw-2rem)] flex-col">
+                  <div class="flex items-center gap-1 p-2 pb-1">
+                    <UInput
+                      v-model="filter"
+                      icon="i-tabler-search"
+                      :placeholder="`Filter ${count(artifacts.length, 'file')}`"
+                      aria-label="Filter artifacts"
+                      class="flex-1"
+                    />
+                    <USelect v-model="type" :items="types" variant="ghost" aria-label="File type" />
+                    <USelect
+                      v-model="order"
+                      :items="[{ label: 'Newest', value: 'newest' }, { label: 'Name', value: 'name' }]"
+                      variant="ghost"
+                      aria-label="Sort"
+                    />
+                  </div>
+                  <ul class="flex max-h-85 flex-col gap-px overflow-auto p-1.5 pt-0.5" aria-label="Artifacts in this chat">
+                    <li v-for="each in listed" :key="each.path">
+                      <ArtifactMenu :project-id="projectId" :file="each.versions[0]?.file">
+                        <button
+                          type="button"
+                          :aria-current="each.path === artifact?.path"
+                          class="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] hover:bg-(--hover)"
+                          :class="each.path === artifact?.path ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
+                          @click="pick(each)"
+                        >
+                          <FileBadge :name="each.name" />
+                          <span class="flex-1 truncate">{{ each.name }}</span>
+                          <span class="text-[11px] text-(--text-3)">v{{ each.versions[0]?.version }}</span>
+                          <span class="w-12 shrink-0 text-end text-[11px] text-(--text-3)">{{ ago(changedAt(each), now) }}</span>
+                        </button>
+                      </ArtifactMenu>
+                    </li>
+                    <li v-if="!listed.length" class="px-2 py-1.5 text-[12.5px] text-(--text-3)">No artifacts match.</li>
+                  </ul>
+                </div>
+              </template>
+            </UPopover>
+          </div>
+        </ArtifactMenu>
         <span class="flex-1" />
         <USelect
           v-if="versions.length > 1"
@@ -166,12 +169,9 @@ function open() {
           class="size-6.5 shrink-0"
         />
       </div>
-      <ArtifactPreview
-        v-if="artifact && version"
-        :project-id="projectId"
-        :version="version"
-        :name="artifact.name"
-      />
+      <ArtifactMenu v-if="artifact && version" :project-id="projectId" :file="version.file">
+        <ArtifactPreview :project-id="projectId" :version="version" :name="artifact.name" />
+      </ArtifactMenu>
       <p v-else class="border-t border-(--border) p-3.5 text-[12.5px] text-(--text-3)">This artifact was deleted.</p>
     </template>
   </div>

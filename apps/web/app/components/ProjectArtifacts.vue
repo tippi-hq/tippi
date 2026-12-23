@@ -55,18 +55,20 @@ function confirmDelete() {
       {{ artifacts.length ? 'No artifacts match.' : 'No artifacts in this project yet.' }}
     </p>
     <div v-for="artifact in found" :key="artifact.path" class="tp-r flex items-center pe-2">
-      <NuxtLink
-        :to="{ path: `/chat/${artifact.sessionId}`, query: { artifact: artifact.path } }"
-        class="flex h-12 min-w-0 flex-1 items-center gap-3 px-3"
-      >
-        <FileBadge :name="artifact.name" class="size-7 text-[9.5px]" />
-        <span class="flex min-w-0 flex-1 flex-col leading-4.25">
-          <span class="truncate text-[13px] text-(--strong)">{{ artifact.name }}</span>
-          <span class="truncate text-[12px] text-(--text-3)">{{ artifact.chat }}</span>
-        </span>
-        <span class="w-20 shrink-0 text-end text-[12px] text-(--text-3)">{{ artifact.versions.length > 1 ? `${artifact.versions.length} versions` : '' }}</span>
-        <span class="w-18 shrink-0 text-end text-[12px] text-(--text-3)">{{ ago(changedAt(artifact), now) }}</span>
-      </NuxtLink>
+      <ArtifactMenu :project-id="project.id" :file="artifact.versions[0]?.file">
+        <NuxtLink
+          :to="{ path: `/chat/${artifact.sessionId}`, query: { artifact: artifact.path } }"
+          class="flex h-12 min-w-0 flex-1 items-center gap-3 px-3"
+        >
+          <FileBadge :name="artifact.name" class="size-7 text-[9.5px]" />
+          <span class="flex min-w-0 flex-1 flex-col leading-4.25">
+            <span class="truncate text-[13px] text-(--strong)">{{ artifact.name }}</span>
+            <span class="truncate text-[12px] text-(--text-3)">{{ artifact.chat }}</span>
+          </span>
+          <span class="w-20 shrink-0 text-end text-[12px] text-(--text-3)">{{ artifact.versions.length > 1 ? `${artifact.versions.length} versions` : '' }}</span>
+          <span class="w-18 shrink-0 text-end text-[12px] text-(--text-3)">{{ ago(changedAt(artifact), now) }}</span>
+        </NuxtLink>
+      </ArtifactMenu>
       <UButton
         v-if="!project.archivedAt"
         icon="i-tabler-trash"

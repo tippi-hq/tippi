@@ -19,14 +19,22 @@ export function useFileActions() {
   const tippi = useTippi();
   const toast = useToast();
 
-  async function run(action: FileAction, projectId: string, path: string) {
+  /** Without a `path`, the file is an artifact's version that isn't listed: deleted, most likely. */
+  async function run(action: FileAction, projectId: string, path: string | undefined) {
     if (!mac) return;
     try {
+      if (!path) throw new Error('It isn’t there any more. It may have been deleted.');
       const location = await tippi.projects.location(projectId, path);
       await mac.postMessage({ action, path: location.path });
-      if (action === 'copy') toast.add({ title: 'Copied', color: 'success' });
+      // With its name: text selected in a preview isn't what was copied.
+      if (action === 'copy')
+        toast.add({ title: `Copied ${path.split('/').at(-1)}`, color: 'success' });
     } catch (error) {
-      toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
+      toast.add({
+        title: action === 'copy' ? 'Could not copy the file' : 'That didn’t work',
+        description: errorMessage(error),
+        color: 'error',
+      });
     }
   }
 

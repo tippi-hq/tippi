@@ -262,6 +262,7 @@ Each journey lists its acceptance criteria.
 - **WS-8** Upload and download files. Artifacts are the files an agent makes as a result for the user. *(Changed 2026-12-22, TP-310.)*
   - The user can mark a file the agent missed as an artifact.
   - Each artifact is one entry with a version picker, and each version is its own file.
+  - In the Mac app, right-clicking an artifact offers Copy, which puts that version's file on the clipboard. HTML and Word previews are sealed frames: there, it's the name above the preview. *(Added 2026-12-23, TP-319.)*
   - The project page lists every chat's artifacts, with search by name and filters by type, chat and date. The list only points to the files.
   - Artifacts move with their chat. Deleting a chat deletes them, after a warning that counts them and offers to save them elsewhere. An artifact can also be deleted alone, with all its versions.
   - Previews are read-only and open inside the app. HTML runs live, walled off from tippi, with internet access. PowerPoint, iWork, `.heic` and `.doc` files use Quick Look on Mac and iPhone, and open in another app elsewhere.

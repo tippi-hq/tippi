@@ -96,8 +96,7 @@ function showArtifact(next: ShownArtifact) {
 
 /** From its card in a reply. A narrow window has no side panel, so the file itself opens. */
 function openCard(next: ShownArtifact) {
-  const versions = artifacts.value.find((each) => each.path === next.path)?.versions;
-  const version = next.versionId ? versions?.find((each) => each.id === next.versionId) : versions?.[0];
+  const version = findVersion(artifacts.value, next);
   if (!version || !session.value || window.matchMedia('(min-width: 48rem)').matches) showArtifact(next);
   else openFile.openVersion(session.value.projectId, version);
 }
@@ -344,6 +343,7 @@ onUnmounted(() => {
                 :id="entry.id"
                 :message="entry.message"
                 :project-id="session?.projectId"
+                :artifacts="artifacts"
                 :archived="readOnly"
                 @retry="retry(entry.message)"
                 @show-artifact="openCard"

@@ -24,15 +24,23 @@ final class FileActionsBridge: NSObject, WKScriptMessageHandlerWithReply {
             switch action {
             case .reveal: NSWorkspace.shared.activateFileViewerSelecting([file])
             case .quickLook: preview.show(file)
-            case .copy:
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.writeObjects([file as NSURL])
+            case .copy: try Self.copy(file, to: .general)
             case .drag: if let view = message.webView { drag(file, from: view) }
             }
             return (true, nil)
         } catch {
             return (nil, error.localizedDescription)
         }
+    }
+
+    struct NotCopied: LocalizedError {
+        var errorDescription: String? { "The Mac didn't take the file on its clipboard. Try again." }
+    }
+
+    /// Puts the file itself on the clipboard: pasted in Finder, it's a copy with the same name.
+    static func copy(_ file: URL, to clipboard: NSPasteboard) throws {
+        clipboard.clearContents()
+        guard clipboard.writeObjects([file as NSURL]) else { throw NotCopied() }
     }
 
     static func request(_ body: Any, in folder: URL) throws -> (Action, URL) {

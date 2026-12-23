@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import Tippi
@@ -6,6 +6,20 @@ import Testing
 /// The page may act on files in the projects folder, by an action the app knows, and nothing else.
 @MainActor
 final class FileActionsTests {
+    @Test func copiesTheFileItself() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "Report v2 \(UUID().uuidString).html")
+        try Data("x".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        clipboard.setString("copied before", forType: .string)
+
+        try FileActionsBridge.copy(file, to: clipboard)
+
+        let copied = clipboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        #expect((copied as? [URL])?.map(\.path) == [file.path])
+    }
+
     @Test func acceptsKnownActionsOnProjectFilesOnly() throws {
         let made = FileManager.default.temporaryDirectory.appending(path: "tippi-actions-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)

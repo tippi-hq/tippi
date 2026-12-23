@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { JobsPart, Message } from '@tippi/protocol';
+import type { Artifact, JobsPart, Message } from '@tippi/protocol';
 import { replyBlocks, waitingBetweenSteps } from '~/composables/replyBlocks';
 
 /**
@@ -7,7 +7,13 @@ import { replyBlocks, waitingBetweenSteps } from '~/composables/replyBlocks';
  * they happened (CHAT-2).
  * A scheduled run's post starts with its run line; job cards and lists come after the text.
  */
-const props = defineProps<{ message: Message; projectId?: string; archived?: boolean }>();
+const props = defineProps<{
+  message: Message;
+  projectId?: string;
+  /** The chat's, to find the file of the version a card shows. */
+  artifacts: Artifact[];
+  archived?: boolean;
+}>();
 defineEmits<{ retry: []; 'show-artifact': [artifact: ShownArtifact] }>();
 
 const { jobs } = useScheduledJobs();
@@ -49,12 +55,14 @@ const retryable = computed(
     <ReplyBlocks :blocks="blocks" :steps="message.steps" :streaming="streaming" />
     <UChatShimmer v-if="waiting" text="Thinking…" class="text-[12.5px]" />
     <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="attached" />
-    <ArtifactCard
+    <ArtifactMenu
       v-for="file in made"
       :key="file.path"
-      :file="file"
-      @open="$emit('show-artifact', { path: file.path, versionId: file.versionId })"
-    />
+      :project-id="projectId"
+      :file="findVersion(artifacts, file)?.file"
+    >
+      <ArtifactCard :file="file" @open="$emit('show-artifact', { path: file.path, versionId: file.versionId })" />
+    </ArtifactMenu>
     <ProjectPartCard v-for="(part, index) in projectParts" :key="`project-${index}`" :part="part" />
     <ChromeDownloadCard v-if="chromeDownload" />
     <template v-if="projectId">

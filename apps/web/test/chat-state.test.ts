@@ -1,26 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, type Ref, ref } from 'vue';
+import { fakePreferences } from './fake-preferences.js';
 
 // The composables use Nuxt auto-imports; stand in the few they need.
 const states = new Map<string, Ref<unknown>>();
 const navigateTo = vi.fn();
-const storage = new Map<string, string>();
+let kept = fakePreferences();
 vi.stubGlobal('computed', computed);
 vi.stubGlobal('navigateTo', navigateTo);
 vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   if (!states.has(key)) states.set(key, ref(init()));
   return states.get(key);
 });
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => storage.set(key, value),
-});
+vi.stubGlobal('usePreferences', () => kept);
 
 const { useChatStatus } = await import('../app/composables/useChatStatus.js');
 const { useChatTabs } = await import('../app/composables/useChatTabs.js');
 
 beforeEach(() => {
   states.clear();
+  kept = fakePreferences();
   navigateTo.mockClear();
 });
 

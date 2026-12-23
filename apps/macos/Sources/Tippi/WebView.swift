@@ -18,6 +18,7 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.addUserScript(Self.shellScript)
         configuration.userContentController.add(context.coordinator, name: "window")
         configuration.userContentController.add(PageZoomBridge(setMinWidth: setMinWidth), name: PageZoomBridge.name)
+        configuration.userContentController.add(ThemeBridge(), name: ThemeBridge.name)
         configuration.userContentController.addScriptMessageHandler(
             LoginItemBridge(), contentWorld: .page, name: LoginItemBridge.name
         )
@@ -189,5 +190,31 @@ final class PageZoomBridge: NSObject, WKScriptMessageHandler {
         // Zoomed, the page still needs its minimum width in CSS pixels, as far as the screen allows.
         let screen = view.window?.screen ?? NSScreen.main
         setMinWidth(min(WindowChrome.minWidth * zoom, screen?.visibleFrame.width ?? .infinity))
+    }
+}
+
+/// Settings' theme. The engine keeps it, but the window opens before the engine is up: the app
+/// remembers it too, so its window, and the web view in it, never start in the Mac's own (TP-312).
+final class ThemeBridge: NSObject, WKScriptMessageHandler {
+    static let name = "theme"
+
+    /// Puts the whole app in the theme the page last showed.
+    @MainActor static func applySaved(from defaults: UserDefaults = .standard) {
+        NSApplication.shared.appearance = appearance(for: defaults.string(forKey: name))
+    }
+
+    /// None, for `system`, follows the Mac.
+    static func appearance(for theme: String?) -> NSAppearance? {
+        switch theme {
+        case "dark": NSAppearance(named: .darkAqua)
+        case "light": NSAppearance(named: .aqua)
+        default: nil
+        }
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let theme = message.body as? String else { return }
+        UserDefaults.standard.set(theme, forKey: Self.name)
+        Self.applySaved()
     }
 }

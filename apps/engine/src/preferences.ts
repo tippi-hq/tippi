@@ -1,70 +1,104 @@
 import {
-  type AppPreferences,
+  AppPreferences,
+  changePreferences,
   DEFAULT_APP_PREFERENCES,
-  UpdateAppPreferences,
+  type UpdateAppPreferences,
 } from '@tippi/protocol';
 import type { Clock } from './clock.js';
 import type { Db } from './db/database.js';
-import { transaction } from './db/transaction.js';
+import { type Tx, transaction } from './db/transaction.js';
 import { log } from './log.js';
 
-/**
- * One settings row per choice: a change writes only its own rows, so two at once never undo each
- * other, and a stored choice that no longer fits reads as its default without losing the rest.
- */
-const PREFIX = 'preferences.';
-const KEYS = Object.keys(DEFAULT_APP_PREFERENCES).map((field) => PREFIX + field);
+/** One settings row holds them all, as JSON (TP-312). */
+const KEY = 'preferences';
+const StoredPreferences = AppPreferences.partial();
 
-/** How the app looks and behaves, from Settings (TP-309). */
+/** How the app looks and behaves, and where the user left off in it (TP-309, TP-312). */
 export async function appPreferences(db: Db, tenantId: string): Promise<AppPreferences> {
-  const rows = await db.kysely
+  const row = await db.kysely
     .selectFrom('settings')
-    .select(['key', 'value'])
+    .select('value')
     .where('tenant_id', '=', tenantId)
-    .where('key', 'in', KEYS)
-    .execute();
+    .where('key', '=', KEY)
+    .executeTakeFirst();
+  return row ? fromStored(storedChoices(row.value)) : DEFAULT_APP_PREFERENCES;
+}
+
+/** Each choice is read alone, so one that no longer fits is its default without losing the rest. */
+function fromStored(stored: object): AppPreferences {
   let preferences = DEFAULT_APP_PREFERENCES;
-  for (const row of rows) {
-    const field = row.key.slice(PREFIX.length);
-    const parsed = UpdateAppPreferences.safeParse({ [field]: storedValue(row.value) });
-    if (parsed.success && Object.values(parsed.data).some((choice) => choice !== undefined)) {
-      preferences = { ...preferences, ...parsed.data };
-    } else {
-      log.warn('preferences.invalid_stored', { field });
-    }
+  for (const [field, choice] of Object.entries(stored)) {
+    const parsed = StoredPreferences.safeParse({ [field]: choice });
+    if (parsed.success) preferences = { ...preferences, ...parsed.data };
+    else log.warn('preferences.invalid_stored', { field });
   }
   return preferences;
 }
 
-function storedValue(text: string): unknown {
+function storedChoices(text: string): object {
   try {
-    return JSON.parse(text);
+    const stored: unknown = JSON.parse(text);
+    if (typeof stored === 'object' && stored !== null) return stored;
   } catch {
-    // Reads as invalid, and so as the default, below.
-    return undefined;
+    // Logged below, with JSON that isn't an object.
   }
+  log.warn('preferences.invalid_stored', { field: 'all' });
+  return {};
 }
 
-/** Changes only the choices given, and returns them all. */
-export async function updateAppPreferences(
+/** Changes only what is given, and returns them all. */
+export function updateAppPreferences(
   db: Db,
   clock: Clock,
   tenantId: string,
   change: UpdateAppPreferences,
 ): Promise<AppPreferences> {
-  const now = clock.now();
-  await transaction(db, async (tx) => {
-    for (const [field, choice] of Object.entries(change)) {
-      if (choice === undefined) continue;
-      const value = JSON.stringify(choice);
-      await tx.db
-        .insertInto('settings')
-        .values({ tenant_id: tenantId, key: PREFIX + field, value, updated_at: now })
-        .onConflict((conflict) =>
-          conflict.columns(['tenant_id', 'key']).doUpdateSet({ value, updated_at: now }),
-        )
-        .execute();
-    }
-  });
-  return appPreferences(db, tenantId);
+  return transaction(db, (tx) => changeStored(tx, clock.now(), tenantId, () => change));
+}
+
+/** Deleted chats' tabs and unsent messages go with them, and so does what a deleted project had. */
+export async function forgetChats(
+  tx: Tx,
+  now: number,
+  tenantId: string,
+  chatIds: string[],
+  projectId?: string,
+): Promise<void> {
+  const gone = Object.fromEntries(chatIds.map((id) => [id, null]));
+  await changeStored(tx, now, tenantId, ({ lastProject }) => ({
+    drafts: gone,
+    tabs: projectId ? { ...gone, [`project:${projectId}`]: null } : gone,
+    openProjects: projectId ? { [projectId]: null } : {},
+    lastProject: lastProject === projectId ? null : lastProject,
+  }));
+}
+
+async function changeStored(
+  tx: Tx,
+  now: number,
+  tenantId: string,
+  changeOf: (kept: AppPreferences) => UpdateAppPreferences,
+): Promise<AppPreferences> {
+  // Writing first locks the row, so two changes at once are made one after the other.
+  const row = await tx.db
+    .insertInto('settings')
+    .values({ tenant_id: tenantId, key: KEY, value: '{}', updated_at: now })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'key']).doUpdateSet({ updated_at: now }),
+    )
+    .returning('value')
+    .executeTakeFirstOrThrow();
+  const stored = storedChoices(row.value);
+  const kept = fromStored(stored);
+  const change = changeOf(kept);
+  const preferences = changePreferences(kept, change);
+  // Only what changed is written: a choice from a newer version stays, for when it's back.
+  const changed = Object.entries(preferences).filter(([field]) => field in change);
+  await tx.db
+    .updateTable('settings')
+    .set({ value: JSON.stringify({ ...stored, ...Object.fromEntries(changed) }) })
+    .where('tenant_id', '=', tenantId)
+    .where('key', '=', KEY)
+    .execute();
+  return preferences;
 }

@@ -39,7 +39,10 @@ function open(entry: ProjectEntry) {
 }
 
 // Width: dragged from the panel's edge, so the chat beside it can be as narrow as the user likes.
-const { width, reset } = usePaneWidth(tab);
+const { width: savedWidth, reset } = usePaneWidth(tab);
+/** The width while the edge is dragged: only where it's let go is saved. */
+const dragged = ref<number>();
+const width = computed(() => dragged.value ?? savedWidth.value);
 const aside = ref<HTMLElement>();
 const resizing = ref(false);
 const room = () => aside.value?.parentElement?.clientWidth ?? window.innerWidth;
@@ -51,7 +54,7 @@ function startResize(event: PointerEvent) {
   const startWidth = aside.value?.offsetWidth ?? width.value;
   const available = room();
   const move = (each: PointerEvent) => {
-    width.value = fitPaneWidth(startWidth + startX - each.clientX, available);
+    dragged.value = fitPaneWidth(startWidth + startX - each.clientX, available);
   };
   handle.setPointerCapture(event.pointerId);
   resizing.value = true;
@@ -61,13 +64,15 @@ function startResize(event: PointerEvent) {
     () => {
       handle.removeEventListener('pointermove', move);
       resizing.value = false;
+      if (dragged.value !== undefined) savedWidth.value = dragged.value;
+      dragged.value = undefined;
     },
     { once: true },
   );
 }
 
 function nudge(by: number) {
-  width.value = fitPaneWidth((aside.value?.offsetWidth ?? width.value) + by, room());
+  savedWidth.value = fitPaneWidth((aside.value?.offsetWidth ?? width.value) + by, room());
 }
 
 watch(path, loadFiles);

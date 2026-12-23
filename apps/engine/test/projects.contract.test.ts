@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { ServerEvent } from '@tippi/protocol';
+import { DEFAULT_APP_PREFERENCES, type ServerEvent } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentStore } from '../src/agents/agent-store.js';
 import { modelChain } from '../src/agents/model-chain.js';
@@ -17,6 +17,7 @@ import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
 import { newId } from '../src/ids.js';
 import { recordProjectAllow } from '../src/permissions/project-permissions.js';
+import { appPreferences, updateAppPreferences } from '../src/preferences.js';
 import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { ProjectLifecycle } from '../src/projects/lifecycle.js';
@@ -425,6 +426,13 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       }),
     );
     await files.write(launch.id, 'notes.md', Buffer.from('hi'));
+    const draft = { text: 'Not sent', filesId: null };
+    await updateAppPreferences(harness.db, systemClock, TENANT, {
+      drafts: { [doomed.id]: draft, [session.id]: draft },
+      openProjects: { [launch.id]: true, [session.projectId]: true },
+      tabs: { [doomed.id]: 1, [`project:${launch.id}`]: 2, [session.id]: 3 },
+      lastProject: launch.id,
+    });
     await harness.db.kysely
       .insertInto('memories')
       .values({
@@ -476,6 +484,12 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     expect(events).toContainEqual({ type: 'project.deleted', projectId: launch.id });
     // Another project's chats are untouched.
     expect(await chat.getSession(TENANT, session.id)).toBeDefined();
+    expect(await appPreferences(harness.db, TENANT)).toEqual({
+      ...DEFAULT_APP_PREFERENCES,
+      drafts: { [session.id]: draft },
+      openProjects: { [session.projectId]: true },
+      tabs: { [session.id]: 3 },
+    });
   });
 
   it('moves a chat with its files, leaving its jobs posting to a new chat in the old project', async () => {

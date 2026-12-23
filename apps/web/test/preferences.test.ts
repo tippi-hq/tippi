@@ -1,6 +1,11 @@
-import type { AppPreferences, UpdateAppPreferences } from '@tippi/protocol';
+import {
+  type AppPreferences,
+  changePreferences,
+  DEFAULT_APP_PREFERENCES,
+  type UpdateAppPreferences,
+} from '@tippi/protocol';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, type Ref, ref } from 'vue';
+import { computed, type Ref, readonly, ref } from 'vue';
 
 // The composable uses Nuxt auto-imports and the engine; stand in for them. The engine keeps the
 // preferences; the page keeps nothing, as when the Mac app opens it on a new port.
@@ -9,6 +14,8 @@ let kept: AppPreferences;
 let failing: (change: UpdateAppPreferences) => boolean;
 /** How long a read takes to come back; what it says is as the engine had it when asked. */
 let readDelay = 0;
+/** Every change asked for, saved yet or not. */
+const asked: UpdateAppPreferences[] = [];
 const sent: UpdateAppPreferences[] = [];
 const toasts: { title: string }[] = [];
 const engine = {
@@ -19,11 +26,12 @@ const engine = {
       return answer;
     },
     update: async (change: UpdateAppPreferences) => {
+      asked.push(change);
       // Each later change answers sooner, so only a queue keeps them in order.
       await new Promise((resolve) => setTimeout(resolve, 20 - sent.length * 5));
       if (failing(change)) throw new Error('engine stopped');
       sent.push(change);
-      kept = { ...kept, ...change };
+      kept = changePreferences(kept, change);
       return kept;
     },
   },
@@ -33,6 +41,7 @@ vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   return states.get(key);
 });
 vi.stubGlobal('computed', computed);
+vi.stubGlobal('readonly', readonly);
 vi.stubGlobal('useTippi', () => engine);
 vi.stubGlobal('useToast', () => ({ add: (toast: { title: string }) => toasts.push(toast) }));
 vi.stubGlobal('errorMessage', (error: Error) => error.message);
@@ -56,9 +65,10 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 describe('preferences', () => {
   beforeEach(() => {
-    kept = { textSize: 'compact', sendWith: 'enter', newChatAgent: 'last' };
+    kept = DEFAULT_APP_PREFERENCES;
     failing = () => false;
     readDelay = 0;
+    asked.length = 0;
     sent.length = 0;
     toasts.length = 0;
   });
@@ -75,6 +85,85 @@ describe('preferences', () => {
     expect(after.sendWith.value).toBe('enter');
   });
 
+  it('keeps the theme and where the user left off across a restart', async () => {
+    const before = await launch();
+    before.theme.value = 'dark';
+    before.remember({ tabs: { a: 1 }, drafts: { a: { text: 'Half a thought', filesId: null } } });
+    before.remember({ paneWidth: 500 });
+    await settled();
+
+    const after = await launch();
+    expect(after.preferences.value).toEqual({
+      ...DEFAULT_APP_PREFERENCES,
+      theme: 'dark',
+      tabs: { a: 1 },
+      drafts: { a: { text: 'Half a thought', filesId: null } },
+      paneWidth: 500,
+    });
+  });
+
+  it('keeps the saved tabs when one is opened before a slow engine has answered', async () => {
+    kept = { ...DEFAULT_APP_PREFERENCES, tabs: { a: 1, b: 2 } };
+    readDelay = 50;
+    const preferences = await open();
+    const loading = preferences.load();
+    preferences.remember({ tabs: { c: 3 } });
+    await loading;
+    await settled();
+
+    expect(preferences.preferences.value.tabs).toEqual({ a: 1, b: 2, c: 3 });
+    expect(kept.tabs).toEqual({ a: 1, b: 2, c: 3 });
+  });
+
+  it('sends where the user left off as one change, with the latest of each', async () => {
+    const draft = (text: string) => ({ drafts: { a: { text, filesId: null } } });
+    const preferences = await launch();
+    preferences.textSize.value = 'large';
+    preferences.remember(draft('He'));
+    preferences.remember({ tabs: { a: 1 } });
+    preferences.remember(draft('Hey'));
+    await settled();
+
+    expect(asked).toHaveLength(2);
+    expect(kept).toEqual({
+      ...DEFAULT_APP_PREFERENCES,
+      ...draft('Hey'),
+      textSize: 'large',
+      tabs: { a: 1 },
+    });
+  });
+
+  it('sends what is waiting at once when the page is about to go', async () => {
+    const preferences = await launch();
+    preferences.textSize.value = 'large';
+    preferences.remember({ paneWidth: 400 });
+    // Text size is still on its way.
+    await Promise.resolve();
+    preferences.flush();
+    expect(asked).toEqual([{ textSize: 'large' }, { paneWidth: 400 }]);
+    await settled();
+  });
+
+  it('goes on quietly when where the user left off doesn’t save, and sends it with the next', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const preferences = await launch();
+    failing = () => true;
+    preferences.remember({ tabs: { a: 1 }, paneWidth: 400 });
+    await settled();
+    expect(preferences.preferences.value.tabs).toEqual({ a: 1 });
+    expect(toasts).toEqual([]);
+    expect(warned).toHaveBeenCalledOnce();
+    warned.mockRestore();
+
+    // Reading again doesn't lose it either.
+    await preferences.load();
+    expect(preferences.preferences.value.tabs).toEqual({ a: 1 });
+    failing = () => false;
+    preferences.remember({ paneWidth: 500 });
+    await settled();
+    expect(kept).toEqual({ ...DEFAULT_APP_PREFERENCES, tabs: { a: 1 }, paneWidth: 500 });
+  });
+
   it('sends each change alone, in the order it was made', async () => {
     const preferences = await launch();
     preferences.textSize.value = 'large';
@@ -87,7 +176,11 @@ describe('preferences', () => {
       { sendWith: 'meta-enter' },
       { textSize: 'default' },
     ]);
-    expect(kept).toEqual({ textSize: 'default', sendWith: 'meta-enter', newChatAgent: 'last' });
+    expect(kept).toEqual({
+      ...DEFAULT_APP_PREFERENCES,
+      textSize: 'default',
+      sendWith: 'meta-enter',
+    });
     expect(toasts).toEqual([]);
   });
 
@@ -140,7 +233,7 @@ describe('preferences', () => {
   });
 
   it('keeps a choice picked while a slow engine was still answering', async () => {
-    kept = { textSize: 'large', sendWith: 'meta-enter', newChatAgent: 'last' };
+    kept = { ...DEFAULT_APP_PREFERENCES, textSize: 'large', sendWith: 'meta-enter' };
     const preferences = await open();
     const loading = preferences.load();
     preferences.textSize.value = 'default';
@@ -153,12 +246,13 @@ describe('preferences', () => {
   });
 
   it('never overwrites the saved choices with the defaults when they couldn’t be read', async () => {
-    kept = { textSize: 'large', sendWith: 'meta-enter', newChatAgent: 'last' };
+    kept = { ...DEFAULT_APP_PREFERENCES, textSize: 'large', sendWith: 'meta-enter' };
     const preferences = await open();
     preferences.newChatAgent.value = '01JH7Z4ZP8Q8M2G0Q3S6V9W1XY';
     await settled();
 
     expect(kept).toEqual({
+      ...DEFAULT_APP_PREFERENCES,
       textSize: 'large',
       sendWith: 'meta-enter',
       newChatAgent: '01JH7Z4ZP8Q8M2G0Q3S6V9W1XY',
@@ -166,7 +260,7 @@ describe('preferences', () => {
   });
 
   it('shows what the engine kept when a change made while it was still answering fails', async () => {
-    kept = { textSize: 'large', sendWith: 'enter', newChatAgent: 'last' };
+    kept = { ...DEFAULT_APP_PREFERENCES, textSize: 'large' };
     readDelay = 50;
     const preferences = await open();
     const loading = preferences.load();
@@ -194,7 +288,7 @@ describe('preferences', () => {
   });
 
   it('goes back to what the engine kept, not the defaults, when a change fails before any read', async () => {
-    kept = { textSize: 'compact', sendWith: 'enter', newChatAgent: '01JH7Z4ZP8Q8M2G0Q3S6V9W1XY' };
+    kept = { ...DEFAULT_APP_PREFERENCES, newChatAgent: '01JH7Z4ZP8Q8M2G0Q3S6V9W1XY' };
     const preferences = await open();
     failing = () => true;
     preferences.newChatAgent.value = 'last';

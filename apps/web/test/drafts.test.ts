@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, effectScope, onScopeDispose, ref, shallowReactive, watch } from 'vue';
+import { fakePreferences } from './fake-preferences.js';
 
-// The composable uses Nuxt auto-imports, the browser's storage and IndexedDB; stand in for them.
-const stored = new Map<string, string>();
-const storedFiles = new Map<string, File[]>();
-let storageFull = false;
+// The composable uses Nuxt auto-imports, the kept preferences and IndexedDB; stand in for them.
+let kept = fakePreferences();
+/** The text kept of a draft, as the engine has it. */
+const stored = (key: string) => kept.preferences.value.drafts[key];
+const store = (key: string, text: string, filesId: string | null = null) =>
+  kept.remember({ drafts: { [key]: { text, filesId } } });
+/** Puts files in this page's store, as the draft's own when it has the same ID. */
+const storeFiles = (key: string, id: string, files: File[]) => storedFiles.set(key, { id, files });
+const storedFiles = new Map<string, { id: string; files: File[] }>();
 let readFails = false;
 const windowEvents = new Map<string, Array<() => void>>();
 const fire = (type: string) => {
@@ -13,24 +19,18 @@ const fire = (type: string) => {
 for (const [name, value] of Object.entries({ computed, onScopeDispose, shallowReactive, watch })) {
   vi.stubGlobal(name, value);
 }
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => stored.get(key) ?? null,
-  setItem: (key: string, value: string) => {
-    if (storageFull) throw new Error('QuotaExceededError');
-    stored.set(key, value);
-  },
-  removeItem: (key: string) => stored.delete(key),
-});
+vi.stubGlobal('usePreferences', () => kept);
 vi.stubGlobal('addEventListener', (type: string, listener: () => void) =>
   windowEvents.set(type, [...(windowEvents.get(type) ?? []), listener]),
 );
 vi.stubGlobal('errorMessage', (error: unknown) => String(error));
-vi.stubGlobal('loadDraftFiles', async (key: string) => {
+vi.stubGlobal('loadDraftFiles', async (key: string, id: string) => {
   if (readFails) throw new Error('IndexedDB unavailable');
-  return storedFiles.get(key) ?? [];
+  const stored = storedFiles.get(key);
+  return stored?.id === id ? stored.files : [];
 });
-vi.stubGlobal('saveDraftFiles', async (key: string, files: File[]) => {
-  if (files.length) storedFiles.set(key, files);
+vi.stubGlobal('saveDraftFiles', async (key: string, id: string, files: File[]) => {
+  if (files.length) storedFiles.set(key, { id, files });
   else storedFiles.delete(key);
 });
 
@@ -56,9 +56,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('drafts', () => {
   beforeEach(async () => {
-    stored.clear();
+    kept = fakePreferences();
     storedFiles.clear();
-    storageFull = false;
     readFails = false;
     windowEvents.clear();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -106,18 +105,18 @@ describe('drafts', () => {
   it('writes typing once it pauses, not on every key', () => {
     const chat = open('A');
     for (const text of ['H', 'He', 'Hey']) chat.text.value = text;
-    expect(stored.size).toBe(0);
+    expect(stored('A')).toBeUndefined();
     vi.advanceTimersByTime(300);
-    expect(JSON.parse(stored.get('tippi.draft.A') ?? '')).toEqual({ text: 'Hey', hasFiles: false });
+    expect(stored('A')).toEqual({ text: 'Hey', filesId: null });
   });
 
   it('writes typing straight away when the chat is left', () => {
     const chat = open('A');
     chat.text.value = 'Left quickly';
     chat.close();
-    expect(JSON.parse(stored.get('tippi.draft.A') ?? '')).toEqual({
+    expect(stored('A')).toEqual({
       text: 'Left quickly',
-      hasFiles: false,
+      filesId: null,
     });
   });
 
@@ -142,7 +141,7 @@ describe('drafts', () => {
     const small = file('notes.txt', 3);
     chat.files.value = [big, tooBig, small];
     await settle();
-    expect(storedFiles.get('A')).toEqual([big, small]);
+    expect(storedFiles.get('A')?.files).toEqual([big, small]);
     chat.close();
     expect(open('A').files.value).toEqual([big, tooBig, small]);
   });
@@ -166,7 +165,7 @@ describe('drafts', () => {
     drafts.discardDraft('A');
     await settle();
     expect([chat.text.value, chat.files.value]).toEqual(['', []]);
-    expect(stored.has('tippi.draft.A')).toBe(false);
+    expect(stored('A')).toBeUndefined();
     expect(storedFiles.has('A')).toBe(false);
   });
 
@@ -181,8 +180,8 @@ describe('drafts', () => {
   });
 
   it('files read after the draft was sent are not brought back', async () => {
-    storedFiles.set('A', [file('old.txt', 3)]);
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'old', hasFiles: true }));
+    storeFiles('A', 'set', [file('old.txt', 3)]);
+    store('A', 'old', 'set');
     const chat = open('A');
     drafts.discardDraft('A');
     await settle();
@@ -195,34 +194,27 @@ describe('drafts', () => {
     vi.advanceTimersByTime(300);
     chat.text.value = '';
     vi.advanceTimersByTime(300);
-    expect(stored.has('tippi.draft.A')).toBe(false);
-  });
-
-  it('the latest save from any window wins when a chat is opened again', () => {
-    open('A').text.value = 'from this window';
-    vi.advanceTimersByTime(300);
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'from another window' }));
-    expect(open('A').text.value).toBe('from another window');
+    expect(stored('A')).toBeUndefined();
   });
 
   it('writes typing still waiting when the page is reloaded or closed', () => {
     open('A').text.value = 'Reloaded at once';
     fire('pagehide');
-    expect(JSON.parse(stored.get('tippi.draft.A') ?? '')).toEqual({
+    expect(stored('A')).toEqual({
       text: 'Reloaded at once',
-      hasFiles: false,
+      filesId: null,
     });
   });
 
   it('writes typing still waiting when the app goes to the background', () => {
     open('A').text.value = 'Switched apps at once';
     fire('visibilitychange');
-    expect(JSON.parse(stored.get('tippi.draft.A') ?? '').text).toBe('Switched apps at once');
+    expect(stored('A')?.text).toBe('Switched apps at once');
   });
 
   it('a draft of only files keeps them though the box is emptied while they are read', async () => {
-    storedFiles.set('A', [file('brief.pdf', 10)]);
-    stored.set('tippi.draft.A', JSON.stringify({ text: '', hasFiles: true }));
+    storeFiles('A', 'set', [file('brief.pdf', 10)]);
+    store('A', '', 'set');
     const chat = open('A');
     chat.text.value = 'x';
     chat.text.value = '';
@@ -236,8 +228,8 @@ describe('drafts', () => {
 
   it('files that couldn’t be read are tried again next time, not forgotten', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    storedFiles.set('A', [file('brief.pdf', 10)]);
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'old', hasFiles: true }));
+    storeFiles('A', 'set', [file('brief.pdf', 10)]);
+    store('A', 'old', 'set');
     readFails = true;
     const chat = open('A');
     await settle();
@@ -249,31 +241,9 @@ describe('drafts', () => {
     expect(again.files.value.map((each) => each.name)).toEqual(['brief.pdf']);
   });
 
-  it('keeps showing a draft that full storage couldn’t take, not an older stored one', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'older' }));
-    const chat = open('A');
-    storageFull = true;
-    chat.text.value = 'newer';
-    chat.close();
-    expect(open('A').text.value).toBe('newer');
-  });
-
-  it('files saved later in another window win when the chat is opened again', async () => {
-    const chat = open('A');
-    chat.text.value = 'Same chat, two windows';
-    chat.files.value = [file('first.txt', 3)];
-    chat.close();
-    await settle();
-    storedFiles.set('A', [file('second.txt', 3)]);
-    const again = open('A');
-    await settle();
-    expect(again.files.value.map((each) => each.name)).toEqual(['second.txt']);
-  });
-
   it('files read before a send don’t come back into the next message', async () => {
-    storedFiles.set('A', [file('old.txt', 3)]);
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'old', hasFiles: true }));
+    storeFiles('A', 'set', [file('old.txt', 3)]);
+    store('A', 'old', 'set');
     const chat = open('A');
     drafts.discardDraft('A');
     chat.text.value = 'The next message';
@@ -282,7 +252,7 @@ describe('drafts', () => {
   });
 
   it('files a failed delete left behind don’t come back with later typing', async () => {
-    storedFiles.set('A', [file('already-sent.txt', 3)]);
+    storeFiles('A', 'set', [file('already-sent.txt', 3)]);
     open('A').text.value = 'Typed after sending';
     vi.advanceTimersByTime(300);
     await reload();
@@ -293,8 +263,8 @@ describe('drafts', () => {
   });
 
   it('typing before stored files are read still keeps them for the next reload', async () => {
-    storedFiles.set('A', [file('brief.pdf', 10)]);
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'old', hasFiles: true }));
+    storeFiles('A', 'set', [file('brief.pdf', 10)]);
+    store('A', 'old', 'set');
     open('A').text.value = 'old, and more';
     vi.advanceTimersByTime(300);
     await settle();
@@ -304,23 +274,11 @@ describe('drafts', () => {
     expect(back.files.value.map((each) => each.name)).toEqual(['brief.pdf']);
   });
 
-  it('a draft sent in another window, then started again there, shows its new files here', async () => {
+  it('files left on this port by an earlier launch are not the draft’s', async () => {
+    storeFiles('A', 'sent-long-ago', [file('old.pdf', 3)]);
+    store('A', 'New words', 'set');
     const chat = open('A');
-    chat.files.value = [file('huge.mov', 30 * 1024 * 1024)];
-    chat.close();
-    stored.delete('tippi.draft.A');
-    open('A').close();
-    storedFiles.set('A', [file('small.txt', 3)]);
-    stored.set('tippi.draft.A', JSON.stringify({ text: 'new', hasFiles: true }));
-    const again = open('A');
     await settle();
-    expect(again.files.value.map((each) => each.name)).toEqual(['small.txt']);
-  });
-
-  it('a damaged stored draft reads as none', () => {
-    stored.set('tippi.draft.A', '{not json');
-    stored.set('tippi.draft.B', JSON.stringify({ text: 7 }));
-    expect(open('A').text.value).toBe('');
-    expect(open('B').text.value).toBe('');
+    expect([chat.text.value, chat.files.value]).toEqual(['New words', []]);
   });
 });

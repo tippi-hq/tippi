@@ -11,6 +11,7 @@ import { parseJson } from '../db/json.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
+import { forgetChats } from '../preferences.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
 import { fireKey, StoredLastRun } from '../schedules/job-store.js';
 import type { Scheduler } from '../schedules/scheduler.js';
@@ -317,7 +318,9 @@ export class ProjectLifecycle {
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();
-    return [...chats, ...folders].map(({ id }) => id);
+    const chatIds = chats.map((chat) => chat.id);
+    await forgetChats(tx, this.deps.clock.now(), tenantId, chatIds, id);
+    return [...chatIds, ...folders.map((folder) => folder.id)];
   }
 
   /** One project always stays open, for new chats to go to. */

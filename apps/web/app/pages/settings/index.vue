@@ -4,12 +4,12 @@ import {
   type PermissionMode,
   type SendKey,
   type TextSize,
+  type Theme,
   type UpdateMode,
 } from '@tippi/protocol';
 
 const toast = useToast();
-const colorMode = useColorMode();
-const { textSize, sendWith } = usePreferences();
+const { theme, textSize, sendWith } = usePreferences();
 const loginItem = useLoginItem();
 const updates = useUpdates();
 const permissionMode = usePermissionMode();
@@ -18,18 +18,11 @@ const defaultMode = computed<PermissionMode>({
   set: (mode) => permissionMode.set(mode),
 });
 
-const THEMES = [
+const THEMES: { label: string; value: Theme; icon: string }[] = [
   { label: 'Light', value: 'light', icon: 'i-tabler-sun' },
   { label: 'Dark', value: 'dark', icon: 'i-tabler-moon' },
   { label: 'System', value: 'system', icon: 'i-tabler-device-desktop' },
-] as const;
-type Theme = (typeof THEMES)[number]['value'];
-const theme = computed<Theme>({
-  get: () => THEMES.find((each) => each.value === colorMode.preference)?.value ?? 'system',
-  set: (value) => {
-    colorMode.preference = value;
-  },
-});
+];
 
 const TEXT_SIZES: { label: string; value: TextSize }[] = [
   { label: 'Compact', value: 'compact' },
@@ -67,7 +60,7 @@ onMounted(async () => {
   <SettingsPage title="General" description="How tippi looks and behaves on this Mac.">
     <SettingsSection title="Appearance">
       <SettingsRow label="Theme" description="Light, dark, or follow your Mac.">
-        <SegmentedControl v-model="theme" :options="[...THEMES]" label="Theme" />
+        <SegmentedControl v-model="theme" :options="THEMES" label="Theme" />
       </SettingsRow>
       <SettingsRow label="Text size" description="Applies to the whole window.">
         <SegmentedControl v-model="textSize" :options="TEXT_SIZES" label="Text size" />

@@ -27,6 +27,7 @@ import * as approvalAlwaysIn from './migrations/0023-approval-always-in.js';
 import * as autoArchive from './migrations/0024-auto-archive.js';
 import * as chatArtifacts from './migrations/0025-chat-artifacts.js';
 import * as defaultTools from './migrations/0026-default-tools.js';
+import * as onePreferencesRow from './migrations/0027-one-preferences-row.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -69,6 +70,7 @@ export const migrations: Record<string, Migration> = {
   '0024-auto-archive': autoArchive,
   '0025-chat-artifacts': chatArtifacts,
   '0026-default-tools': defaultTools,
+  '0027-one-preferences-row': onePreferencesRow,
 };
 
 const INT8_OID = 20;

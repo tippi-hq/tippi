@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { MCP_PATH } from '../cli-agents/tool-grants.js';
 import type { Engine } from '../engine.js';
+import { appPreferences } from '../preferences.js';
 import { appModule } from './app.module.js';
 import { decide, SESSION_COOKIE } from './auth.js';
 import { attachEventsSocket, requestFacts } from './events-socket.js';
@@ -26,6 +27,12 @@ const UI_POLICY = [
   "base-uri 'none'",
   "form-action 'self'",
 ].join('; ');
+
+/**
+ * Where the page's color-mode script reads the theme before the first paint (nuxt.config.ts). Sent
+ * with the page each time, from what the engine keeps, so it never opens in another one (TP-312).
+ */
+const THEME_COOKIE = 'tippi-theme';
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
@@ -74,6 +81,10 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
     const path = new URL(request.url, 'http://local').pathname;
     const file = path.startsWith('/v1/') ? undefined : await serve(path);
     if (!file) return reply.code(404).send({ error: 'not found' });
+    if (file.type.startsWith('text/html')) {
+      const { theme } = await appPreferences(engine.db, engine.tenantId);
+      reply.header('set-cookie', `${THEME_COOKIE}=${theme}; SameSite=Strict; Path=/`);
+    }
     return reply
       .header('content-type', file.type)
       .header('cache-control', file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache')

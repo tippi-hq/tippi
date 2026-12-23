@@ -1,7 +1,5 @@
 import type { MessagePart, Project, Session } from '@tippi/protocol';
 
-const LAST_KEY = 'tippi.project';
-
 /** The default project first, then the rest oldest first: the order the sidebar shows. */
 export function sortProjects(list: readonly Project[]): Project[] {
   return list.toSorted(
@@ -72,17 +70,13 @@ export function useProjects() {
   return { projects, loaded, refresh, upsert, remove, find };
 }
 
-/** The project the user was last in, kept in this browser: new chats start there. */
+/** The project the user was last in, kept across restarts: new chats start there. */
 export function useLastProject() {
-  const last = useState<string | undefined>(
-    LAST_KEY,
-    () => localStorage.getItem(LAST_KEY) ?? undefined,
-  );
+  const { preferences, remember } = usePreferences();
   return computed({
-    get: () => last.value,
+    get: () => preferences.value.lastProject ?? undefined,
     set: (id: string | undefined) => {
-      last.value = id;
-      if (id) localStorage.setItem(LAST_KEY, id);
+      if (id && id !== preferences.value.lastProject) remember({ lastProject: id });
     },
   });
 }

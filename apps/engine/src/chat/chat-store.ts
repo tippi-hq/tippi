@@ -18,6 +18,7 @@ import type { MessageRow, SessionRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
+import { forgetChats } from '../preferences.js';
 import { LiveReplies } from './live-replies.js';
 
 /** A tool step as replies stored it in `parts` before steps had their own column. */
@@ -252,6 +253,7 @@ export class ChatStore {
         .execute();
     }
     if (deleted.numDeletedRows === 0n) return;
+    await forgetChats(tx, this.clock.now(), tenantId, [id]);
     tx.afterCommit(() =>
       this.events.emit({ tenantId, event: { type: 'session.deleted', sessionId: id } }),
     );

@@ -1,4 +1,3 @@
-const TABS_KEY = 'tippi.tabs';
 const PROJECT_TAB = 'project:';
 
 /** A project page's tab, beside the chats' own. */
@@ -15,27 +14,17 @@ export function tabPath(tab: string): string {
 export const tabProject = (tab: string) =>
   tab.startsWith(PROJECT_TAB) ? tab.slice(PROJECT_TAB.length) : undefined;
 
-function readTabs(): string[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(TABS_KEY) ?? '[]');
-    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    // A damaged value only means no tabs are reopened.
-    return [];
-  }
-}
-
-/** Chats and project pages open as tabs, in order. Kept in this browser, like a browser's own tabs. */
+/** Chats and project pages open as tabs, in the order they were opened. Kept across restarts. */
 export function useChatTabs() {
-  const tabs = useState<string[]>('chat-tabs', readTabs);
-
-  function save(next: string[]) {
-    tabs.value = next;
-    localStorage.setItem(TABS_KEY, JSON.stringify(next));
-  }
+  const { preferences, remember } = usePreferences();
+  const tabs = computed(() =>
+    Object.entries(preferences.value.tabs)
+      .toSorted(([, a], [, b]) => a - b)
+      .map(([tab]) => tab),
+  );
 
   const open = (tab: string) => {
-    if (!tabs.value.includes(tab)) save([...tabs.value, tab]);
+    if (!tabs.value.includes(tab)) remember({ tabs: { [tab]: Date.now() } });
   };
 
   /** Closes a tab; closing the one in view moves to its neighbour, or to a new chat. */
@@ -44,14 +33,17 @@ export function useChatTabs() {
     // Already closed, as a deleted chat's tab is both on the event and when its page can't load.
     if (index === -1) return;
     const next = tabs.value.filter((id) => id !== tab);
-    save(next);
+    remember({ tabs: { [tab]: null } });
     if (tab !== current) return;
     const neighbour = next[Math.min(index, next.length - 1)];
     await navigateTo(neighbour ? tabPath(neighbour) : '/');
   }
 
   /** Drops tabs whose chat or project is gone, e.g. with a deleted project. */
-  const drop = (gone: (tab: string) => boolean) => save(tabs.value.filter((tab) => !gone(tab)));
+  const drop = (gone: (tab: string) => boolean) => {
+    const dropped = tabs.value.filter(gone);
+    if (dropped.length) remember({ tabs: Object.fromEntries(dropped.map((tab) => [tab, null])) });
+  };
 
   return { tabs, open, close, drop };
 }

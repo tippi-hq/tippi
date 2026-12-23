@@ -7,7 +7,6 @@ import type { Project } from '@tippi/protocol';
  */
 const props = defineProps<{ now: number }>();
 
-const OPEN_KEY = 'tippi.projects.open';
 /** Chats shown under a project; View all opens the rest on the project's page. */
 const FIRST_CHATS = 8;
 
@@ -18,22 +17,13 @@ const { activity } = useChatStatus();
 const lastProject = useLastProject();
 const { rename, newChat, dialog, attempt } = useProjectActions();
 
-function readOpen(): string[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
-    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    // A damaged value only means every project starts closed.
-    return [];
-  }
-}
-const opened = ref(new Set(readOpen()));
+const { preferences, remember } = usePreferences();
+const opened = computed(() => new Set(Object.keys(preferences.value.openProjects)));
 const renaming = ref<string>();
 const newName = ref('');
 
 function toggle(id: string) {
-  if (!opened.value.delete(id)) opened.value.add(id);
-  localStorage.setItem(OPEN_KEY, JSON.stringify([...opened.value]));
+  remember({ openProjects: { [id]: opened.value.has(id) ? null : true } });
 }
 // The project in view, or the one new chats go to, shows its chats.
 watch(

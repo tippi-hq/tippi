@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -32,7 +32,8 @@ describe('engine API v1', () => {
       integrity: '',
     };
     const neverAnswers = (() => new Promise<Response>(() => undefined)) as typeof fetch;
-    engine = await Engine.open(loadConfig({ TIPPI_HOME: home, HOME: home }), {
+    writeFileSync(join(home, 'index.html'), '<html>app</html>');
+    engine = await Engine.open(loadConfig({ TIPPI_HOME: home, HOME: home, TIPPI_WEB_DIR: home }), {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
       codex: new CodexInstall(join(home, 'codex'), codexRelease, neverAnswers),
@@ -264,11 +265,24 @@ describe('engine API v1', () => {
     const changed = await inject('PATCH', '/v1/preferences', auth, { textSize: 'large' });
     expect(changed.json()).toEqual(large);
     expect((await inject('GET', '/v1/preferences')).json()).toEqual(large);
-    for (const wrong of [{ textSize: 'huge' }, { newChatAgent: 'coder' }, { sendWith: null }]) {
+    for (const wrong of [
+      { theme: 'blue' },
+      { textSize: 'huge' },
+      { newChatAgent: 'coder' },
+      { sendWith: null },
+      { tabs: ['a'] },
+    ]) {
       const response = await inject('PATCH', '/v1/preferences', auth, wrong);
       expect(response.statusCode).toBe(400);
     }
     expect((await inject('GET', '/v1/preferences')).json()).toEqual(large);
+  });
+
+  it('sends the page with the theme picked, for its first paint', async () => {
+    const themeSent = async () => (await inject('GET', '/settings')).headers['set-cookie'];
+    expect(await themeSent()).toBe('tippi-theme=system; SameSite=Strict; Path=/');
+    await inject('PATCH', '/v1/preferences', auth, { theme: 'dark' });
+    expect(await themeSent()).toBe('tippi-theme=dark; SameSite=Strict; Path=/');
   });
 
   it('reports updates, keeps the install setting, and checks as the user', async () => {

@@ -181,6 +181,37 @@ describe('migration 0014: agent model chains', () => {
   });
 });
 
+describe('migration 0027: one preferences row', () => {
+  it('puts each choice in the one row, and leaves the old rows for an older engine', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'tippi-migration-')), 'engine.db');
+    const db = new Kysely<unknown>({ dialect: nodeSqliteDialect(path) });
+    const migrator = new Migrator({
+      db,
+      provider: { getMigrations: async () => migrations },
+      allowUnorderedMigrations: true,
+    });
+    try {
+      expect((await migrator.migrateTo('0026-default-tools')).error).toBeUndefined();
+      await sql`insert into settings (tenant_id, key, value, updated_at) values
+        ('t', 'preferences.textSize', '"large"', 5), ('t', 'preferences.sendWith', '{', 7),
+        ('u', 'preferences.sendWith', '"meta-enter"', 3), ('u', 'other', '1', 1)`.execute(db);
+
+      expect((await migrator.migrateToLatest()).error).toBeUndefined();
+      const { rows } = await sql`
+        select tenant_id, value, updated_at from settings where key = 'preferences'
+        order by tenant_id`.execute(db);
+      expect(rows).toEqual([
+        { tenant_id: 't', value: '{"textSize":"large"}', updated_at: 7 },
+        { tenant_id: 'u', value: '{"sendWith":"meta-enter"}', updated_at: 3 },
+      ]);
+      const old = await sql`select key from settings where key like 'preferences.%'`.execute(db);
+      expect(old.rows).toHaveLength(3);
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
 /** A migrated database, and how to open it again. */
 async function reopenable(kind: DatabaseKind): Promise<{ db: Db; config: DatabaseConfig }> {
   if (kind === 'postgres') {

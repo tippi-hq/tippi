@@ -63,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    /// Before the window is made, so it's never drawn in another theme.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        ThemeBridge.applySaved()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Writing to an engine that just exited must fail the write, not kill the app.
         signal(SIGPIPE, SIG_IGN)

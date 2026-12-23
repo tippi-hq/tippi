@@ -307,7 +307,15 @@ export class TippiClient {
   preferences = {
     get: () => this.#request(AppPreferences, 'GET', '/v1/preferences'),
     update: (change: UpdateAppPreferences) =>
-      this.#request(AppPreferences, 'PATCH', '/v1/preferences', change),
+      this.#request(
+        AppPreferences,
+        'PATCH',
+        '/v1/preferences',
+        change,
+        // One made as the page goes away still gets there. Browsers refuse bodies over 64 KB, and
+        // a character is up to 3 bytes.
+        JSON.stringify(change).length < 20_000,
+      ),
   };
 
   notifications = {
@@ -347,6 +355,7 @@ export class TippiClient {
     method: Method,
     path: string,
     body?: unknown,
+    keepalive = false,
   ): Promise<z.infer<T>> {
     const headers: Record<string, string> = {};
     if (this.#token) headers.authorization = `Bearer ${this.#token}`;
@@ -359,6 +368,7 @@ export class TippiClient {
       headers,
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
       credentials: 'same-origin',
+      keepalive,
     });
     const text = await response.text();
     const json: unknown = text ? JSON.parse(text) : undefined;

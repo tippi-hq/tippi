@@ -23,8 +23,9 @@ export default defineNuxtConfig({
   },
   // Everything ships in the build: no font or icon requests leave the machine.
   ui: { fonts: false },
-  // Light, dark or the Mac's own setting, chosen in Settings.
-  colorMode: { storageKey: 'tippi-theme' },
+  // Light, dark or the Mac's own setting, chosen in Settings. The engine keeps it and sends this
+  // cookie with the page, so the first paint is already in it (server.ts).
+  colorMode: { storageKey: 'tippi-theme', storage: 'cookie' },
   icon: {
     // Inline SVG, so the design's 1.75 stroke can be set in CSS.
     mode: 'svg',

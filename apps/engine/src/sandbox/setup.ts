@@ -13,7 +13,7 @@ import type { EngineEvents } from '../events.js';
 import { addedFolders } from '../projects/added-folders.js';
 import { bubblewrapCommand } from './bubblewrap.js';
 import { gitConfigFiles } from './git-config.js';
-import { CERTIFICATE_ENV, NETWORK_ENV, userPath } from './process-env.js';
+import { CERTIFICATE_ENV, developerToolCache, NETWORK_ENV, userPath } from './process-env.js';
 import { type BackendCheck, Sandbox } from './sandbox.js';
 import { SANDBOX_EXEC, seatbeltCommand } from './seatbelt.js';
 import { sshConfigFiles } from './ssh-config.js';
@@ -41,7 +41,10 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
       // Certificate files the proxy settings name, too.
       engineFiles: [...engineFiles(), join(config.home, 'tools'), ...certificates],
       // Read once: the user's git and ssh configs rarely change while the app runs.
-      userFiles: () => (included ??= gitConfigFiles(config.userHome)),
+      userFiles: () =>
+        (included ??= Promise.all([gitConfigFiles(config.userHome), developerToolCache()]).then(
+          (files) => files.flat(),
+        )),
       sshFiles: () => (sshIncluded ??= sshConfigFiles(config.userHome)),
     },
     events,

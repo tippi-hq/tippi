@@ -10,13 +10,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EngineEvents } from '../src/events.js';
 import { bubblewrapCommand } from '../src/sandbox/bubblewrap.js';
 import { sandboxPolicy } from '../src/sandbox/policy.js';
-import { commandOutput, userPath } from '../src/sandbox/process-env.js';
+import { commandOutput, developerToolCache, userPath } from '../src/sandbox/process-env.js';
 import { Sandbox } from '../src/sandbox/sandbox.js';
 import { detectBackend } from '../src/sandbox/setup.js';
 import { sshConfigFiles } from '../src/sandbox/ssh-config.js';
@@ -384,13 +384,12 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
         tippiHome: join(home, 'Library', 'tippi'),
         projects,
         engineFiles: [],
-        userFiles: async () => [],
+        userFiles: developerToolCache,
         sshFiles: () => sshFiles(home),
       },
       events: new EngineEvents(),
       backend: detectBackend,
-      // The developer tools' own git: /usr/bin/git only forwards to it, through a cache the
-      // sandbox doesn't allow.
+      // The developer tools' own git comes first, as in the user's PATH.
       path: async () => ({
         path: `${developerBin()}:/usr/bin:/bin:/usr/sbin:/sbin`,
         complete: true,
@@ -419,6 +418,17 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     expect(await run(`echo hi > "${home}/escaped.txt"`)).not.toBe(0);
     expect(await run('echo hi > /tmp/escaped.txt')).not.toBe(0);
     expect(await run('echo hi > ../W2/escaped.txt')).not.toBe(0);
+  });
+
+  it('lets /usr/bin/git find the developer tools at once, through a cache it can’t change', async () => {
+    const { run } = setup();
+    // Without its cache it searches on every call, and complains that it can't make one. The
+    // cache is kept by home folder, so this is the user's, as in the app, without its git config.
+    const git = `GIT_CONFIG_GLOBAL=/dev/null HOME="${homedir()}" /usr/bin/git --version`;
+    expect(await run(`[ -z "$(${git} 2>&1 >/dev/null)" ]`)).toBe(0);
+    const cache = '"$(getconf DARWIN_USER_TEMP_DIR)/xcrun_db"';
+    expect(await run(`[ -r ${cache} ]`)).toBe(0);
+    expect(await run(`[ -w ${cache} ]`)).not.toBe(0);
   });
 
   it('lets commands use the user’s logins, without changing their settings', async () => {

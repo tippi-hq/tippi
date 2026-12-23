@@ -73,8 +73,11 @@ export interface Launch {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /** Called once it starts in its own process group, so it can be stopped. */
-  started?(child: ChildProcess): void;
+  /**
+   * Called once it starts in its own process group, so it can be stopped. One no longer `busy`
+   * is stopped with what the project's commands left running.
+   */
+  started?(child: ChildProcess, busy?: () => boolean): void;
 }
 
 const OUTPUT_TAIL = 16_000;
@@ -229,7 +232,7 @@ export class Sandbox {
   forCli(projectId: string): CliSandbox {
     return async (cli, argv, env, readable, cwd) => ({
       ...(await this.launch(projectId, { kind: 'cli', cli }, argv, env, readable, cwd)),
-      started: (child) => this.#track(projectId, child, 'cli'),
+      started: (child, busy = () => true) => this.#track(projectId, child, busy),
     });
   }
 
@@ -244,9 +247,9 @@ export class Sandbox {
   }
 
   /**
-   * Stop what a project's commands left running in the background, such as dev servers, and
-   * any command still running. A coding agent's run still going is left to finish: it may be the
-   * one asking.
+   * Stop what a project's commands left running in the background, such as dev servers, any
+   * command still running, and coding agents left open between replies. A coding agent's run
+   * still going is left to finish: it may be the one asking.
    */
   async stop(projectId: string): Promise<void> {
     const stopping = this.#stop(projectId, false);
@@ -292,12 +295,12 @@ export class Sandbox {
   }
 
   /** Signal a project's groups to stop and forget them; returns those signalled. */
-  #stop(projectId: string, cliRuns: boolean): { id: number; leader: ChildProcess }[] {
+  #stop(projectId: string, busyToo: boolean): { id: number; leader: ChildProcess }[] {
     const groups = this.#groups.get(projectId);
     if (!groups) return [];
     const stopping: { id: number; leader: ChildProcess }[] = [];
     for (const [id, group] of groups) {
-      if (group.kind === 'cli' && running(group.leader) && !cliRuns) continue;
+      if (!busyToo && running(group.leader) && group.busy()) continue;
       if (ours(id, group.leader)) {
         killGroup(id, 'SIGTERM');
         stopping.push({ id, leader: group.leader });
@@ -309,11 +312,11 @@ export class Sandbox {
   }
 
   /** Remember a process group a project's command or CLI run started, on disk too. */
-  #track(projectId: string, leader: ChildProcess, kind: Group['kind']): void {
+  #track(projectId: string, leader: ChildProcess, busy: Group['busy']): void {
     if (leader.pid === undefined) return;
     this.#prune();
     const groups = this.#groups.get(projectId) ?? new Map<number, Group>();
-    this.#groups.set(projectId, groups.set(leader.pid, { leader, kind, startedAt: Date.now() }));
+    this.#groups.set(projectId, groups.set(leader.pid, { leader, busy, startedAt: Date.now() }));
     this.#save();
   }
 
@@ -367,7 +370,7 @@ export class Sandbox {
         detached: true,
       });
       const group = child.pid;
-      this.#track(projectId, child, 'command');
+      this.#track(projectId, child, () => false);
       let output = '';
       const collect = (stream: 'stdout' | 'stderr') => (chunk: Buffer) => {
         const text = chunk.toString('utf8');
@@ -526,7 +529,8 @@ async function repositories(
 
 interface Group {
   leader: ChildProcess;
-  kind: 'command' | 'cli';
+  /** Whether a coding agent works in it, which `stop` leaves to finish. */
+  busy: () => boolean;
   startedAt: number;
 }
 

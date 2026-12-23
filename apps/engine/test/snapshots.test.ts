@@ -43,7 +43,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     now = 1_000_000;
     snapshots = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: async () => root,
+      files: async () => ({ root }),
       known: async () => true,
       folders: async () => [],
       clock: { now: () => now },
@@ -145,7 +145,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
   it('over the cap, drops the oldest snapshots, never the newest or the one asked for', async () => {
     const small = new Snapshots({
       store: join(dir, 'capped'),
-      root: async () => root,
+      files: async () => ({ root }),
       known: async () => true,
       folders: async () => [],
       clock: { now: () => now },
@@ -274,7 +274,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     let known = true;
     const added = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: async () => (reachable ? root : undefined),
+      files: async () => (reachable ? { root } : undefined),
       known: async () => known,
       folders: async () => [],
       clock: { now: () => now },
@@ -298,7 +298,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     writeFileSync(join(big, 'data.bin'), randomBytes(200_000));
     const capped = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: async (key) => (key === 'f1' ? big : root),
+      files: async (key) => ({ root: key === 'f1' ? big : root }),
       known: async () => true,
       folders: async () => [{ id: 'f1', path: big }],
       clock: { now: () => now },
@@ -307,10 +307,12 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     });
     write('a.txt', 'one');
 
-    expect(await capped.takeProject('w1', 'run_command: ls')).toEqual([big]);
+    expect(await capped.takeProject('w1', null, 'run_command: ls')).toEqual([big]);
     expect(await capped.list('w1')).toHaveLength(1);
     expect(await capped.list('f1')).toEqual([]);
-    expect(await snapshotBefore(capped, 'w1', 'write_file', 'f1')).toEqual({
+    expect(
+      await snapshotBefore(capped, { projectId: 'w1', sessionId: null }, 'write_file', 'f1'),
+    ).toEqual({
       notCoveredByUndo: [big],
     });
   });
@@ -321,7 +323,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     writeFileSync(join(small, 'index.html'), 'v1');
     const capped = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: async (key) => (key === 'f1' ? small : root),
+      files: async (key) => ({ root: key === 'f1' ? small : root }),
       known: async () => true,
       folders: async () => [{ id: 'f1', path: small }],
       clock: { now: () => now },
@@ -337,7 +339,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     expect(existsSync(join(root, 'download.bin'))).toBe(false);
 
     write('download.bin', randomBytes(200_000).toString('hex'));
-    expect(await capped.takeProject('w1', 'run_command: ls')).toEqual([root]);
+    expect(await capped.takeProject('w1', null, 'run_command: ls')).toEqual([root]);
     expect(await capped.list('f1')).toHaveLength(1);
   });
 
@@ -350,21 +352,155 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
     writeFileSync(broken, '');
     const failing = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: async (key) => (key === 'f1' ? site : broken),
+      files: async (key) => ({ root: key === 'f1' ? site : broken }),
       known: async () => true,
       folders: async () => [{ id: 'f1', path: site }],
       clock: { now: () => now },
       git: async () => git,
     });
 
-    expect(await failing.takeProject('w1', 'run_command: ls')).toEqual([broken]);
+    expect(await failing.takeProject('w1', null, 'run_command: ls')).toEqual([broken]);
     expect(await failing.list('f1')).toHaveLength(1);
+  });
+
+  describe('with chats', () => {
+    let perChat: Snapshots;
+    beforeEach(() => {
+      perChat = new Snapshots({
+        store: join(dir, 'snapshots'),
+        files: async (key) =>
+          key === 'w1' ? { root, except: 'sessions' } : { root, only: `sessions/${key}` },
+        known: async () => true,
+        folders: async () => [],
+        clock: { now: () => ++now },
+        git: async () => git,
+        maxStoreBytes: 150_000,
+      });
+    });
+
+    it('keeps a chat’s folder and the shared files, each on its own, and no other chat’s', async () => {
+      write('shared/plan.md', 'v1');
+      write('sessions/s1/notes.md', 'v1');
+      write('sessions/s2/notes.md', 'v1');
+      await perChat.takeProject('w1', 's1', 'run_command: build');
+      write('shared/plan.md', 'v2');
+      write('sessions/s1/notes.md', 'v2');
+      write('sessions/s1/made.md', 'new');
+      write('sessions/s2/notes.md', 'v2');
+
+      const listed = await perChat.listProject('w1', 's1');
+      // Taken side by side, in either order.
+      expect(listed).toHaveLength(2);
+      expect(listed).toEqual(
+        expect.arrayContaining(
+          [true, false].map((ofChat) =>
+            expect.objectContaining({ label: 'run_command: build', ofChat }),
+          ),
+        ),
+      );
+      const id = (ofChat: boolean) => listed.find((each) => each.ofChat === ofChat)?.id ?? '';
+      await perChat.restoreProject('w1', 's1', id(true));
+      expect(read('sessions/s1/notes.md')).toBe('v1');
+      expect(existsSync(join(root, 'sessions/s1/made.md'))).toBe(false);
+      expect(read('shared/plan.md')).toBe('v2');
+
+      await perChat.restoreProject('w1', 's1', id(false));
+      expect(read('shared/plan.md')).toBe('v1');
+      // Never another chat's, nor what this one's own restore put back.
+      expect(read('sessions/s2/notes.md')).toBe('v2');
+      expect(read('sessions/s1/notes.md')).toBe('v1');
+      expect(await perChat.listProject('w1', 's2')).toEqual(
+        expect.not.arrayContaining([expect.objectContaining({ ofChat: true })]),
+      );
+    });
+
+    it('leaves out what the project ignores, in a chat that is a repository too', async () => {
+      write('.gitignore', 'dist/\n');
+      for (const chat of ['s1', 's2']) {
+        write(`sessions/${chat}/notes.md`, 'v1');
+        write(`sessions/${chat}/mine.log`, 'v1');
+      }
+      write('sessions/s1/dist/app.js', 'v1');
+      write('sessions/s2/.gitignore', '*.log\n');
+      execFileSync('git', ['init', '--quiet', join(root, 'sessions/s2')]);
+      for (const chat of ['s1', 's2']) {
+        const taken = await perChat.take(chat, 'run_command: build');
+        write(`sessions/${chat}/notes.md`, 'v2');
+        write(`sessions/${chat}/mine.log`, 'v2');
+        write(`sessions/${chat}/dist/app.js`, 'v2');
+        await perChat.restoreProject('w1', chat, taken?.id ?? '');
+        expect(read(`sessions/${chat}/notes.md`)).toBe('v1');
+      }
+      expect(read('sessions/s1/dist/app.js')).toBe('v2');
+      expect(read('sessions/s1/mine.log')).toBe('v1');
+      expect(read('sessions/s2/mine.log')).toBe('v2');
+    });
+
+    it('keeps a chat inside a repository of all chats', async () => {
+      write('sessions/s1/notes.md', 'v1');
+      write('sessions/s2/notes.md', 'v1');
+      execFileSync('git', ['init', '--quiet', join(root, 'sessions')]);
+      const taken = await perChat.take('s1', 'run_command: build');
+      write('sessions/s1/notes.md', 'v2');
+      write('sessions/s2/notes.md', 'v2');
+
+      await perChat.restoreProject('w1', 's1', taken?.id ?? '');
+      expect(read('sessions/s1/notes.md')).toBe('v1');
+      expect(read('sessions/s2/notes.md')).toBe('v2');
+    });
+
+    it('still keeps a chat when another chat’s folder is too big to', async () => {
+      write('sessions/huge/data.bin', randomBytes(200_000).toString('hex'));
+      write('sessions/s1/notes.md', 'v1');
+
+      expect(await perChat.takeProject('w1', 's1', 'run_command: ls')).toEqual([]);
+      expect(await perChat.takeProject('w1', 'huge', 'run_command: ls')).toEqual([
+        join(root, 'sessions/huge'),
+      ]);
+      expect(await perChat.list('s1')).toHaveLength(1);
+    });
+
+    it('puts back only this chat’s files from a snapshot made before chats had their own', async () => {
+      write('shared/plan.md', 'v1');
+      write('sessions/s1/notes.md', 'v1');
+      write('sessions/s2/notes.md', 'v1');
+      const old = await snapshots.take('w1', 'run_command: build');
+      for (const path of ['shared/plan.md', 'sessions/s1/notes.md', 'sessions/s2/notes.md']) {
+        write(path, 'v2');
+      }
+      write('sessions/s1/made.md', 'new');
+      write('sessions/s2/made.md', 'new');
+
+      const { before } = await perChat.restoreProject('w1', 's1', old?.id ?? '');
+      expect(read('shared/plan.md')).toBe('v1');
+      expect(read('sessions/s1/notes.md')).toBe('v1');
+      expect(read('sessions/s2/notes.md')).toBe('v2');
+      expect(existsSync(join(root, 'sessions/s1/made.md'))).toBe(false);
+      expect(read('sessions/s2/made.md')).toBe('new');
+      // What the restore wrote over in the chat can come back too.
+      for (const undo of before) await perChat.restoreProject('w1', 's1', undo);
+      expect(read('shared/plan.md')).toBe('v2');
+      expect(read('sessions/s1/notes.md')).toBe('v2');
+    });
+
+    it('tells a snapshot made before from one of the same shared files made since', async () => {
+      write('shared/plan.md', 'v1');
+      const old = await snapshots.take('w1', 'run_command: build');
+      const shared = await perChat.take('w1', 'run_command: build');
+      write('sessions/s1/made.md', 'new');
+
+      await perChat.restoreProject('w1', 's1', shared?.id ?? '');
+      expect(read('sessions/s1/made.md')).toBe('new');
+      // The old one was of the whole project, in which this chat had no files yet.
+      await perChat.restoreProject('w1', 's1', old?.id ?? '');
+      expect(existsSync(join(root, 'sessions/s1/made.md'))).toBe(false);
+    });
   });
 
   it('takes none without git', async () => {
     const without = new Snapshots({
       store: join(dir, 'snapshots'),
-      root: async () => root,
+      files: async () => ({ root }),
       known: async () => true,
       folders: async () => [],
       clock: { now: () => now },

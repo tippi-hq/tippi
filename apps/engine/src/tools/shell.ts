@@ -181,7 +181,7 @@ export function shellTools(deps: {
       const directory = await deps.files.folder(projectId, folder);
       const snapshot = await snapshotBefore(
         deps.snapshots,
-        projectId,
+        { projectId, sessionId: context.sessionId },
         `run_command: ${command.split('\n')[0] ?? ''}`,
       );
       const result = await deps.sandbox.run(projectId, {

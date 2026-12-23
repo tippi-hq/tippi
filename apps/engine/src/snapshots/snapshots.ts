@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import { newId } from '../ids.js';
 import { log } from '../log.js';
+import type { StoreFiles } from './stores.js';
 
 const run = promisify(execFile);
 
@@ -54,6 +55,8 @@ export interface Snapshot {
   label: string;
   createdAt: number;
   skipped: string[];
+  /** The folder it left to other stores. A project's from before TP-315 left none. */
+  except?: string;
 }
 
 export interface Taken {
@@ -62,9 +65,12 @@ export interface Taken {
   skipped: string[];
 }
 
-/** A snapshot of a project's folder, or of a folder it added (`folder`, its absolute path). */
+/** A snapshot of a project's shared files, a chat's folder, or a folder the project added. */
 export interface ProjectSnapshot extends Snapshot {
+  /** The added folder's absolute path. */
   folder: string | null;
+  /** Whether it is of the chat's own folder. */
+  ofChat: boolean;
 }
 
 const Message = z.object({
@@ -72,6 +78,7 @@ const Message = z.object({
   createdAt: z.number(),
   /** Files left out for their size: a restore leaves them be. */
   skipped: z.array(z.string()).default([]),
+  except: z.string().optional(),
 });
 
 /**
@@ -79,26 +86,26 @@ const Message = z.object({
  * kept as hidden git commits in tippi's data folder, so the user's own repositories and history
  * are never touched. Each file version is stored once, so a snapshot without changes costs
  * almost nothing. Ignored files (by the project's .gitignore files) aren't kept. Needs git on
- * the machine; without it there are no snapshots. Each store is keyed by a project's ID, or by
- * the ID of a folder a project added (TP-280), and works the same.
+ * the machine; without it there are no snapshots. A project's shared files, each chat's folder
+ * and each folder a project added (TP-280) have a store of their own, keyed by its ID.
  */
 export class Snapshots {
   readonly #queues = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly deps: {
-      /** `$TIPPI_HOME/snapshots`: one store per project and per added folder. */
+      /** `$TIPPI_HOME/snapshots`: one store per project, chat and added folder. */
       store: string;
-      /** The folder a store keeps, or undefined while it can't be reached. */
-      root: (key: string) => Promise<string | undefined>;
-      /** Whether the project or added folder a store keeps still exists in tippi. */
+      /** What a store keeps, or undefined while it can't be reached. */
+      files: (key: string) => Promise<StoreFiles | undefined>;
+      /** Whether the project, chat or added folder a store keeps still exists in tippi. */
       known: (key: string) => Promise<boolean>;
       /** The folders a project added that are still there, by ID. */
       folders: (projectId: string) => Promise<{ id: string; path: string }[]>;
       clock: Clock;
       /** The git to use, or undefined when there is none. */
       git: () => Promise<string | undefined>;
-      /** A project's cap; MAX_STORE_BYTES unless a test sets a small one. */
+      /** A store's cap; MAX_STORE_BYTES unless a test sets a small one. */
       maxStoreBytes?: number;
     },
   ) {}
@@ -109,7 +116,7 @@ export class Snapshots {
   }
 
   /**
-   * Keep the project as it is now. Undefined when snapshots aren't available. Over the size cap,
+   * Keep a store's files as they are now. Undefined when snapshots aren't available. Over the size cap,
    * the oldest go first, never `keep`. Throws TooBigToKeep for a folder one snapshot would fill.
    */
   take(projectId: string, label: string, keep?: string): Promise<Taken | undefined> {
@@ -117,15 +124,20 @@ export class Snapshots {
       const git = await this.#git(projectId);
       if (!git) return undefined;
       await this.#init(git);
-      const { files, skipped } = await this.#files(git, '', { files: 0, bytes: 0 });
+      const { files, skipped } = await this.#files(git, '', { files: 0, bytes: 0 }, git.files.only);
       await this.#stage(git, files);
       const tree = (await git.run(['write-tree'])).trim();
       const latest = (await this.#list(git))[0];
-      if (latest && (await git.run(['rev-parse', `${REFS}/${latest.id}^{tree}`])).trim() === tree) {
+      const { except } = git.files;
+      if (
+        latest &&
+        latest.except === except &&
+        (await git.run(['rev-parse', `${REFS}/${latest.id}^{tree}`])).trim() === tree
+      ) {
         return { id: latest.id, skipped };
       }
       const id = newId();
-      const message = JSON.stringify({ label, createdAt: this.deps.clock.now(), skipped });
+      const message = JSON.stringify({ label, createdAt: this.deps.clock.now(), skipped, except });
       const commit = (await git.run(['commit-tree', tree, '-m', message])).trim();
       await git.run(['update-ref', `${REFS}/${id}`, commit]);
       const size = await this.#size(git);
@@ -137,64 +149,95 @@ export class Snapshots {
   }
 
   /**
-   * Keep the project and every folder it added as they are now. Returns the files left out for
-   * their size: relative to the project, or absolute in an added folder.
+   * Keep the project's shared files, the chat's folder and every folder the project added as they
+   * are now. Returns the files left out for their size: relative to the project, or absolute in
+   * an added folder.
    */
-  async takeProject(projectId: string, label: string): Promise<string[]> {
+  async takeProject(projectId: string, sessionId: string | null, label: string): Promise<string[]> {
     const stores: { key: string; under?: string }[] = [
       { key: projectId },
+      ...(sessionId ? [{ key: sessionId }] : []),
       ...(await this.deps.folders(projectId)).map((folder) => ({
         key: folder.id,
         under: folder.path,
       })),
     ];
-    const skipped: string[] = [];
-    // One that can't be kept, too big or failing as on a stale lock, doesn't stop the rest: the
-    // agent is told Undo doesn't cover it.
-    for (const { key, under } of stores) {
-      try {
-        const taken = await this.take(key, label);
-        skipped.push(...(taken?.skipped ?? []).map((path) => (under ? join(under, path) : path)));
-      } catch (error) {
-        if (error instanceof TooBigToKeep) {
-          skipped.push(error.folder);
-          continue;
+    // Side by side: this runs before every reply and command. One that can't be kept, too big or
+    // failing as on a stale lock, doesn't stop the rest: the agent is told Undo doesn't cover it.
+    const skipped = await Promise.all(
+      stores.map(async ({ key, under }) => {
+        try {
+          const taken = await this.take(key, label);
+          return (taken?.skipped ?? []).map((path) => (under ? join(under, path) : path));
+        } catch (error) {
+          if (error instanceof TooBigToKeep) return [error.folder];
+          log.warn('snapshots.take_failed', { key, error: String(error) });
+          const files = await this.deps.files(key);
+          return [files ? join(files.root, files.only ?? '') : (under ?? key)];
         }
-        log.warn('snapshots.take_failed', { key, error: String(error) });
-        skipped.push(under ?? (await this.deps.root(key)) ?? key);
-      }
-    }
-    return skipped;
+      }),
+    );
+    return skipped.flat();
   }
 
-  /** Snapshots of a project and of the folders it added, newest first. */
-  async listProject(projectId: string): Promise<ProjectSnapshot[]> {
-    const own = (await this.list(projectId)).map((snapshot) => ({ ...snapshot, folder: null }));
-    const added = await Promise.all(
-      (await this.deps.folders(projectId)).map(async (folder) =>
-        (await this.list(folder.id)).map((snapshot) => ({ ...snapshot, folder: folder.path })),
+  /** Snapshots of a project, the chat's folder and the folders it added, newest first. */
+  async listProject(projectId: string, sessionId: string | null): Promise<ProjectSnapshot[]> {
+    const stores = [
+      { key: projectId, folder: null, ofChat: false },
+      ...(sessionId ? [{ key: sessionId, folder: null, ofChat: true }] : []),
+      ...(await this.deps.folders(projectId)).map(({ id, path }) => ({
+        key: id,
+        folder: path,
+        ofChat: false,
+      })),
+    ];
+    const listed = await Promise.all(
+      stores.map(async ({ key, folder, ofChat }) =>
+        (await this.list(key)).map((snapshot) => ({ ...snapshot, folder, ofChat })),
       ),
     );
-    return [...own, ...added.flat()].sort((a, b) => b.createdAt - a.createdAt);
+    return listed.flat().sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  /** Restore a snapshot of the project, or of a folder it added, whichever holds `id`. */
+  /**
+   * Restore a snapshot of the project, the chat's folder, or a folder the project added,
+   * whichever holds `id`. `before` lists the snapshots that undo it.
+   */
   async restoreProject(
     projectId: string,
+    sessionId: string | null,
     id: string,
     paths: readonly string[] = [],
   ): Promise<{
     restored: number;
     removed: number;
-    before: string | undefined;
+    before: string[];
     folder: string | null;
   }> {
+    const restore = async (key: string, folder: string | null, alsoBefore?: Taken) => {
+      const { before, ...counts } = await this.restore(key, id, paths, sessionId);
+      return {
+        ...counts,
+        before: [before, alsoBefore?.id].filter((each) => each !== undefined),
+        folder,
+      };
+    };
     for (const folder of await this.deps.folders(projectId)) {
       if ((await this.list(folder.id)).some((snapshot) => snapshot.id === id)) {
-        return { ...(await this.restore(folder.id, id, paths)), folder: folder.path };
+        return restore(folder.id, folder.path);
       }
     }
-    return { ...(await this.restore(projectId, id, paths)), folder: null };
+    if (sessionId) {
+      if ((await this.list(sessionId)).some((snapshot) => snapshot.id === id)) {
+        return restore(sessionId, null);
+      }
+      // One from before TP-315 holds the chat's files too, which go back with it.
+      const old = (await this.list(projectId)).find((snapshot) => snapshot.id === id);
+      if (old && old.except === undefined) {
+        return restore(projectId, null, await this.#beforeRestore(sessionId, id));
+      }
+    }
+    return restore(projectId, null);
   }
 
   /** Delete the stores of these keys, with every snapshot in them. */
@@ -224,23 +267,27 @@ export class Snapshots {
     projectId: string,
     id: string,
     paths: readonly string[] = [],
+    sessionId: string | null = null,
   ): Promise<{ restored: number; removed: number; before: string | undefined }> {
     const snapshot = (await this.list(projectId)).find((each) => each.id === id);
     if (!snapshot) throw new SnapshotError(`No snapshot ${id} in this project`);
-    // A folder grown too big to keep still goes back; only the restore can't be undone.
-    const before = await this.take(projectId, `restore_snapshot: ${id}`, id).catch(
-      (error: unknown) => {
-        if (error instanceof TooBigToKeep) return undefined;
-        throw error;
-      },
-    );
+    const before = await this.#beforeRestore(projectId, id);
     return this.#serial(projectId, async () => {
       const git = await this.#git(projectId);
       if (!git) throw new SnapshotError('Snapshots need git, which isn’t installed.');
       await clearLocks(git.store);
-      const within = (path: string) =>
+      const inside = (path: string, folder: string) => path.startsWith(`${folder}/`);
+      const asked = (path: string) =>
         paths.length === 0 ||
-        paths.some((each) => path === each || path.startsWith(`${each.replace(/\/$/, '')}/`));
+        paths.some((each) => path === each || inside(path, each.replace(/\/$/, '')));
+      // One taken before chats had stores of their own (TP-315) holds every chat's files: only
+      // those of the chat that asks go back, as only they were kept first.
+      const { except } = git.files;
+      const within = (path: string) =>
+        asked(path) &&
+        (!except ||
+          !inside(path, except) ||
+          (sessionId !== null && inside(path, `${except}/${sessionId}`)));
       const target = join(git.store, 'restore-index');
       const at = { GIT_INDEX_FILE: target };
       await rm(target, { force: true });
@@ -252,7 +299,11 @@ export class Snapshots {
       if (keep.size > 0) {
         await git.run(['checkout-index', '-f', '-z', '--stdin'], at, [...keep].join('\0'));
       }
-      const { files } = await this.#files(git, '', undefined);
+      const { files } = await this.#files(git, '', undefined, git.files.only);
+      if (except && sessionId !== null && snapshot.except === undefined) {
+        const ofChat = await this.#files(git, '', undefined, `${except}/${sessionId}`);
+        files.push(...ofChat.files);
+      }
       const extra = files.filter(
         (path) =>
           within(path) &&
@@ -263,6 +314,14 @@ export class Snapshots {
       for (const path of extra) await removeInside(git.workTree, path);
       await rm(target, { force: true });
       return { restored: keep.size, removed: extra.length, before: before?.id };
+    });
+  }
+
+  /** A folder grown too big to keep still goes back; only the restore can't be undone. */
+  #beforeRestore(key: string, id: string): Promise<Taken | undefined> {
+    return this.take(key, `restore_snapshot: ${id}`, id).catch((error: unknown) => {
+      if (error instanceof TooBigToKeep) return undefined;
+      throw error;
     });
   }
 
@@ -279,13 +338,13 @@ export class Snapshots {
    */
   async prune(projectId: string): Promise<void> {
     await this.#serial(projectId, async () => {
-      // The project or added folder it kept is gone: so are its snapshots.
+      // The project, chat or added folder it kept is gone: so are its snapshots.
       if (!(await this.deps.known(projectId))) {
         await rm(join(this.deps.store, projectId), { recursive: true, force: true });
         return;
       }
       // An added folder on a drive that isn't plugged in keeps its snapshots until it's back.
-      if ((await this.deps.root(projectId)) === undefined) return;
+      if ((await this.deps.files(projectId)) === undefined) return;
       const git = await this.#git(projectId);
       if (!git || !(await exists(git.store))) return;
       await clearLocks(git.store);
@@ -350,14 +409,14 @@ export class Snapshots {
 
   async #git(projectId: string): Promise<Git | undefined> {
     const binary = await this.deps.git();
-    const root = binary && (await this.deps.root(projectId));
-    if (!binary || !root) return undefined;
-    return new Git(binary, join(this.deps.store, projectId), root);
+    const files = binary && (await this.deps.files(projectId));
+    if (!binary || !files) return undefined;
+    return new Git(binary, join(this.deps.store, projectId), files);
   }
 
   /** Set up the store, finishing a setup cut short: the attributes file is written last. */
   async #init(git: Git): Promise<void> {
-    await mkdir(git.workTree, { recursive: true });
+    await mkdir(git.kept, { recursive: true });
     await clearLocks(git.store);
     const attributes = join(git.store, 'info', 'attributes');
     if (await exists(attributes)) return;
@@ -373,22 +432,41 @@ export class Snapshots {
   /**
    * Files to keep, relative to the project. Git lists a repository inside the project as
    * one entry, so each one's files are listed on their own, under its own .gitignore files.
-   * With `kept`, they are counted, and a folder too big to keep is given up on at once.
+   * With `kept`, they are counted, and a folder too big to keep is given up on at once. With
+   * `only`, just that folder's, still under the .gitignore files of the folders it is in.
    */
   async #files(
     git: Git,
     prefix: string,
     kept: { files: number; bytes: number } | undefined,
+    only?: string,
   ): Promise<{ files: string[]; skipped: string[] }> {
+    // Git lists nothing inside a repository from outside it, so one around `only` is asked itself.
+    const around = only && dirname(only);
+    if (only && around !== '.' && (await exists(join(git.workTree, prefix, `${around}/.git`)))) {
+      return this.#files(git, `${prefix}${around}/`, kept, basename(only));
+    }
     // On the command line, so no .gitignore in the project can take them back with `!`.
-    const excludes = EXCLUDE.map((pattern) => `--exclude=${pattern}`);
+    const { except } = git.files;
+    const leftOut = prefix === '' && except && !only ? [...EXCLUDE, `/${except}/`] : EXCLUDE;
+    const excludes = leftOut.map((pattern) => `--exclude=${pattern}`);
     const listing = await git.run(
-      ['ls-files', '-z', '--others', '--exclude-standard', ...excludes],
+      [
+        'ls-files',
+        '-z',
+        '--others',
+        '--exclude-standard',
+        ...excludes,
+        ...(only ? ['--', only] : []),
+      ],
       { GIT_INDEX_FILE: join(git.store, 'list-index'), GIT_WORK_TREE: join(git.workTree, prefix) },
     );
     const files: string[] = [];
     const skipped: string[] = [];
-    for (const entry of listing.split('\0').filter(Boolean)) {
+    const entries = listing.split('\0').filter(Boolean);
+    // Given up on before looking at each file, which takes longer than listing them.
+    if (kept && kept.files + entries.length > MAX_FILES) throw new TooBigToKeep(git.kept);
+    for (const entry of entries) {
       const path = prefix + entry;
       if (path.endsWith('/')) {
         const inner = await this.#files(git, path, kept);
@@ -407,7 +485,7 @@ export class Snapshots {
       // Counted across nested repositories too.
       kept.files += 1;
       kept.bytes += info.size;
-      if (kept.files > MAX_FILES || kept.bytes > this.#cap) throw new TooBigToKeep(git.workTree);
+      if (kept.files > MAX_FILES || kept.bytes > this.#cap) throw new TooBigToKeep(git.kept);
     }
     return { files, skipped };
   }
@@ -508,13 +586,22 @@ export class Snapshots {
   }
 }
 
-/** Git on one project's store, ignoring the user's own git settings. */
+/** Git on one store, ignoring the user's own git settings. */
 class Git {
   constructor(
     private readonly binary: string,
     readonly store: string,
-    readonly workTree: string,
+    readonly files: StoreFiles,
   ) {}
+
+  get workTree(): string {
+    return this.files.root;
+  }
+
+  /** The folder it keeps. */
+  get kept(): string {
+    return join(this.files.root, this.files.only ?? '');
+  }
 
   /** Runs git; an empty value in `env` leaves that variable out. */
   async run(args: string[], env: Record<string, string> = {}, input?: string): Promise<string> {

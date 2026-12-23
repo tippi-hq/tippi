@@ -36,7 +36,8 @@ export class SandboxController {
     const { command } = parseInput(RunCommand, body);
     const projectId = await this.#project(id, true);
     // The user's own commands can be undone too (WS-11).
-    await snapshotBefore(this.engine.snapshots, projectId, `terminal: ${command}`);
+    const place = { projectId, sessionId: null };
+    await snapshotBefore(this.engine.snapshots, place, `terminal: ${command}`);
     return this.engine.sandbox.run(projectId, {
       argv: ['/bin/bash', '-c', command],
       cwd: await this.engine.files.folder(projectId, ''),

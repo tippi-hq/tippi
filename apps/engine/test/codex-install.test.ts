@@ -6,7 +6,8 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StepUpdate } from '../src/agents/steps.js';
-import { CliAgentError, runAcpPrompt } from '../src/cli-agents/acp-run.js';
+import { CliAgentError } from '../src/cli-agents/acp-agent.js';
+import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import {
   CODEX_RELEASE,
   CodexInstall,

@@ -7,10 +7,17 @@ import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import { ModelFailure } from '../agents/model-failure.js';
 import { head, nestedUnder, type OnStep, oneLine, resultText } from '../agents/steps.js';
-import { CliAgentError, GRANT_TITLE } from '../cli-agents/acp-run.js';
+import { type AcpAgent, CliAgentError } from '../cli-agents/acp-agent.js';
+import { type CliSandbox, GRANT_TITLE } from '../cli-agents/acp-run.js';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
-import type { ToolGrants } from '../cli-agents/tool-grants.js';
+import type { KeptAgents } from '../cli-agents/kept-agents.js';
+import {
+  type Grant,
+  type GrantSpec,
+  type ToolGrants,
+  toolList,
+} from '../cli-agents/tool-grants.js';
 import { sessionPath } from '../projects/paths.js';
 import { type Sandbox, SandboxError } from '../sandbox/sandbox.js';
 import { snapshotBefore } from '../snapshots/before.js';
@@ -25,6 +32,7 @@ import { PDF_LEFT_OUT } from './prompt.js';
 export interface CliReplyOptions {
   context: StageContext;
   grants: ToolGrants;
+  kept: KeptAgents;
   codex: CodexInstall;
   sandbox: Sandbox;
   snapshots: Snapshots;
@@ -84,9 +92,17 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
     // Only an agent allowed to run commands gets the CLI's own tools; the engine's tools it
     // lends snapshot before they change anything.
     const ownTools = options.tools.some((tool) => tool.group === SHELL_GROUP);
-    if (ownTools) await snapshotBefore(options.snapshots, projectId, `${options.kind} reply`);
+    const { sessionId } = task;
+    const snapshot = ownTools
+      ? snapshotBefore(options.snapshots, { projectId, sessionId }, `${options.kind} reply`)
+      : undefined;
+    // Side by side, as either can take a second in a big project; nothing starts before both.
+    const sandbox: CliSandbox = async (...cli) => {
+      const [launch] = await Promise.all([options.sandbox.forCli(projectId)(...cli), snapshot]);
+      return launch;
+    };
     const replayId = replayIds();
-    const grant = options.grants.grant({
+    const lent: GrantSpec = {
       tools: options.tools,
       // Tool calls come back over HTTP: bound to this step, an approved action runs as part of
       // it and does not wait for an update's safe point that this very step is holding up.
@@ -117,15 +133,26 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         });
         return output;
       }),
-    });
+    };
+    const lends = JSON.stringify(toolList(options.tools));
+    // What the chat's last reply left open is this one's alone until it is put back.
+    const earlier = sessionId ? options.kept.take(sessionId) : undefined;
+    let grant: Grant | undefined;
     let produced = false;
-    const attempt = (carryOn: CliResume | undefined) =>
-      runAcpPrompt({
+    let open: AcpAgent | undefined;
+    let done = false;
+    const attempt = (carryOn: CliResume | undefined) => {
+      // Each process has a token of its own: what an earlier one left running, perhaps in the
+      // project the chat has since moved from, never reaches this reply's tools.
+      grant?.revoke();
+      const fresh = options.grants.grant(lent);
+      grant = fresh;
+      return runAcpPrompt({
         kind: options.kind,
         modelId: options.modelId,
         cwd,
         root,
-        sandbox: options.sandbox.forCli(projectId),
+        sandbox,
         ownTools,
         prompt: transcript(options.instructions, options.messages),
         resume: carryOn && {
@@ -137,7 +164,18 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
             carryOn.messages,
           ),
         },
-        mcpServers: [grant.server],
+        mcpServers: [fresh.server],
+        keep: sessionId
+          ? {
+              open: earlier?.agent,
+              lends,
+              onReuse: () => {
+                fresh.revoke();
+                grant = earlier?.grant;
+                grant?.lend(lent);
+              },
+            }
+          : undefined,
         codex: options.codex,
         signal: context.signal,
         onText: (delta) => {
@@ -150,6 +188,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
           if (step.type !== 'tool' || !GRANT_TITLE.test(step.label)) options.onStep(step);
         },
       });
+    };
     try {
       const result = await attempt(resume).catch((error: unknown) => {
         // A session the CLI couldn't carry on, such as one it deleted, fails before it says
@@ -157,7 +196,9 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
         if (!(error instanceof CliAgentError) || !resume || produced) throw error;
         return attempt(undefined);
       });
+      open = result.open;
       await options.onUsage(result.usage);
+      done = !context.signal.aborted;
       const { kind, modelId } = options;
       return {
         text: result.text,
@@ -178,7 +219,10 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
       }
       throw error;
     } finally {
-      grant.revoke();
+      grant?.revoke();
+      // Last, as the chat's next reply may take it at once, and lend it that reply's tools.
+      if (sessionId && open && grant && done) options.kept.keep(sessionId, { agent: open, grant });
+      else open?.close();
     }
   });
   return reply.text;

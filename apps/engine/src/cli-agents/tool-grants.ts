@@ -26,7 +26,10 @@ export interface GrantSpec {
 export interface Grant {
   /** What to hand an ACP agent in `session/new`. */
   server: { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] };
+  /** No call gets through until `lend`. */
   revoke(): void;
+  /** Lend another task's tools under the same token, to an agent left open since the last. */
+  lend(spec: GrantSpec): void;
 }
 
 const CallToolParams = z.object({
@@ -37,7 +40,7 @@ const CallToolParams = z.object({
 /**
  * Lends a task's tools to a CLI agent (Claude Code, Codex, Antigravity) for one prompt, over
  * MCP. Each grant has its own random token, so the agent never holds the engine's API token and
- * can only call the tools that task may use.
+ * can only call the tools that task may use, and only while it runs.
  */
 export class ToolGrants {
   readonly #grants = new Map<string, GrantSpec>();
@@ -55,6 +58,7 @@ export class ToolGrants {
         headers: [{ name: 'Authorization', value: `Bearer ${token}` }],
       },
       revoke: () => this.#grants.delete(token),
+      lend: (next) => this.#grants.set(token, next),
     };
   }
 
@@ -63,6 +67,12 @@ export class ToolGrants {
     const spec = this.#find(request.headers.authorization);
     if (!spec) {
       response.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"grant"}');
+      return;
+    }
+    // We never call an agent, so there is no stream to open: one held by an agent left open would
+    // keep the server from closing.
+    if (request.method !== 'POST') {
+      response.writeHead(405, { allow: 'POST' }).end();
       return;
     }
     const [{ Server }, { StreamableHTTPServerTransport }, types] = await Promise.all([
@@ -75,11 +85,7 @@ export class ToolGrants {
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler(types.ListToolsRequestSchema, () => ({
-      tools: spec.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: jsonSchemaOf(tool),
-      })),
+      tools: toolList(spec.tools),
     }));
     server.setRequestHandler(types.CallToolRequestSchema, async (call) => {
       const params = CallToolParams.parse(call.params);
@@ -137,6 +143,15 @@ export class ToolGrants {
     }
     return undefined;
   }
+}
+
+/** The tools as an agent sees them. */
+export function toolList(tools: readonly EngineTool[]) {
+  return tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: jsonSchemaOf(tool),
+  }));
 }
 
 function jsonSchemaOf(tool: EngineTool): { type: 'object'; [key: string]: unknown } {

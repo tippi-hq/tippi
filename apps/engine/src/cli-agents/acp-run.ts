@@ -1,8 +1,4 @@
-import { spawn } from 'node:child_process';
-import { Readable, Writable } from 'node:stream';
 import type {
-  AgentCapabilities,
-  ClientContext,
   ContentBlock,
   McpServer,
   RequestPermissionRequest,
@@ -10,8 +6,8 @@ import type {
 } from '@agentclientprotocol/sdk';
 import { z } from 'zod';
 import type { OnStep } from '../agents/steps.js';
-import { killGroup } from '../sandbox/process-groups.js';
 import type { Launch } from '../sandbox/sandbox.js';
+import { AcpAgent, CliAgentError } from './acp-agent.js';
 import { AcpSteps } from './acp-steps.js';
 import { type CliAgentKind, launchSpec } from './cli-agents.js';
 import type { CodexInstall, DownloadProgress } from './codex-install.js';
@@ -48,6 +44,13 @@ export interface AcpRunOptions {
   /** The CLI's own session to carry on, when the agent can resume one, and what to send it. */
   resume?: { sessionId: string; prompt: ContentBlock[] };
   mcpServers: McpServer[];
+  /**
+   * To leave the agent open after the prompt, when it can be: `open` is the one the chat's last
+   * reply left, carried on in if it is what this run would start, and closed if not. `lends`
+   * names the tools behind `mcpServers`, which an agent reads only as it starts. `onReuse` is
+   * called before an open one gets the prompt: it still calls the servers it was started with.
+   */
+  keep?: { open: AcpAgent | undefined; lends: string; onReuse(): void };
   /** Finds or downloads the Codex CLI when `kind` is codex. */
   codex: CodexInstall;
   signal: AbortSignal;
@@ -63,167 +66,95 @@ export interface AcpRunResult {
   usage: { inputTokens: number; outputTokens: number };
   /** The CLI's session, which a later prompt can resume. */
   sessionId: string;
+  /** Still open for the session's next prompt; the caller closes it. */
+  open: AcpAgent | undefined;
 }
 
-const UsageMeta = z.object({
+/** What our Claude Code adapter says of a prompt; other agents say nothing. */
+const RunMeta = z.object({
   usage: z.object({ inputTokens: z.number(), outputTokens: z.number() }),
+  kept: z.boolean(),
 });
-
-/** The agent process failed or refused; `detail` is the tail of its stderr, for the task log. */
-export class CliAgentError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = 'CliAgentError';
-  }
-}
-
-const STDERR_TAIL = 2000;
-const CANCEL_GRACE_MS = 2000;
 
 /**
  * Run one prompt through a CLI agent over ACP and stream its reply. The agent runs in its
  * project's sandbox with its own tools, plus the engine's tools lent to it over MCP.
  */
 export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult> {
-  const { client, ndJsonStream, PROTOCOL_VERSION } = await import('@agentclientprotocol/sdk');
-  const launch = await launchSpec(
-    options.kind,
-    options.modelId,
-    options.mcpServers,
-    () => codexPath(options),
-    options.ownTools,
-  );
-  const sandboxed = await options.sandbox(
-    options.kind,
-    [launch.command, ...launch.args],
-    launch.env,
-    launch.readable,
-    options.cwd,
-  );
-  options.signal.throwIfAborted();
-  // In its own process group: a cancel stops whatever it started.
-  const child = spawn(sandboxed.command, sandboxed.args, {
-    cwd: options.cwd,
-    env: sandboxed.env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    detached: true,
-  });
-  sandboxed.started?.(child);
-  // Stopped before it has a session, there is nothing to cancel gracefully, and it may never start.
-  const stopStarting = () => {
-    if (child.pid !== undefined) killGroup(child.pid, 'SIGTERM');
-  };
-  options.signal.addEventListener('abort', stopStarting, { once: true });
-  let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL);
-  });
-  const exited = new Promise<never>((_, reject) => {
-    child.once('error', (error) =>
-      reject(new CliAgentError('Could not start the agent', { cause: error })),
-    );
-    child.once('exit', (code) =>
-      reject(new CliAgentError(`The agent exited (code ${code ?? 'signal'}): ${lastLine(stderr)}`)),
-    );
-  });
-  exited.catch(() => undefined);
-
-  const stream = ndJsonStream(
-    Writable.toWeb(child.stdin),
-    Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-  );
-  let text = '';
-  // Text after a tool call starts a new paragraph, as in the engine's own loop, so it doesn't run on.
-  let toolSinceText = false;
-  let sessionId: string | undefined;
+  const { keep, resume, signal } = options;
   const steps = new AcpSteps([options.cwd, options.root], options.onStep);
-  const app = client({ name: 'tippi' })
-    .onRequest('session/request_permission', ({ params }) => ({
-      outcome: permissionFor(params, options.ownTools),
-    }))
-    // Handled as it arrives, so every update is in before the prompt's response.
-    .onNotification('session/update', ({ params }) => {
-      if (params.sessionId !== sessionId) return;
-      // Only a new call: a late update or repeat for an earlier one may land mid-sentence.
-      if (steps.update(params.update)) toolSinceText = true;
-      const delta = textOf(params.update);
-      if (delta) {
-        const piece = toolSinceText && text ? `\n\n${delta}` : delta;
-        toolSinceText = false;
-        text += piece;
-        options.onText(piece);
-      }
-    });
+  let agent = keep?.open;
+  let open = false;
   try {
-    return await Promise.race([
-      exited,
-      app.connectWith(stream, async (agent) => {
-        const { agentCapabilities } = await agent.request('initialize', {
-          protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: {
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-          },
-          clientInfo: { name: 'tippi', version: '1' },
-        });
-        const session = await openSession(agent, agentCapabilities, options, launch.mcpServers);
-        sessionId = session.id;
-        const cancel = () => {
-          void agent.notify('session/cancel', { sessionId: session.id });
-          setTimeout(() => {
-            if (child.pid !== undefined) killGroup(child.pid, 'SIGTERM');
-          }, CANCEL_GRACE_MS).unref();
-        };
-        // Handed over in the same tick, so no stop falls between the two.
-        options.signal.removeEventListener('abort', stopStarting);
-        options.signal.addEventListener('abort', cancel, { once: true });
-        try {
-          const takesImages = agentCapabilities?.promptCapabilities?.image === true;
-          const prompt = (
-            session.resumed && options.resume ? options.resume.prompt : options.prompt
-          ).filter((block) => takesImages || block.type !== 'image');
-          const response = await agent.request('session/prompt', { sessionId: session.id, prompt });
-          const meta = UsageMeta.safeParse(response._meta);
-          const usage = meta.success ? meta.data.usage : { inputTokens: 0, outputTokens: 0 };
-          return { text, stopReason: response.stopReason, usage, sessionId: session.id };
-        } finally {
-          options.signal.removeEventListener('abort', cancel);
-        }
-      }),
-    ]);
-  } catch (error) {
-    options.signal.throwIfAborted();
-    if (error instanceof CliAgentError) throw error;
-    throw new CliAgentError(`${messageOf(error)}${stderr ? ` (${lastLine(stderr)})` : ''}`, {
-      cause: error,
-    });
+    const launch = await launchSpec(
+      options.kind,
+      options.modelId,
+      options.mcpServers,
+      () => codexPath(options),
+      options.ownTools,
+    );
+    const sandboxed = await options.sandbox(
+      options.kind,
+      [launch.command, ...launch.args],
+      launch.env,
+      launch.readable,
+      options.cwd,
+    );
+    // The sandbox is among them: one opened under other rules than today's isn't used again.
+    const { command, args, env } = sandboxed;
+    const startedAs = JSON.stringify([command, args, env, options.cwd, keep?.lends]);
+    if (agent?.startedAs !== startedAs || agent.session.id !== resume?.sessionId) {
+      agent?.close();
+      agent = await AcpAgent.start(
+        {
+          launch: sandboxed,
+          cwd: options.cwd,
+          mcpServers: launch.mcpServers,
+          resume: resume?.sessionId,
+          signal,
+          permission: (request) => ({ outcome: permissionFor(request, options.ownTools) }),
+        },
+        startedAs,
+      );
+    } else {
+      keep?.onReuse();
+    }
+    const { id: sessionId } = agent.session;
+    let text = '';
+    // Text after a tool call starts a new paragraph, as in the engine's own loop, so it doesn't run on.
+    let toolSinceText = false;
+    const response = await agent.prompt(
+      resume?.sessionId === sessionId ? resume.prompt : options.prompt,
+      {
+        keep: keep !== undefined,
+        signal,
+        onUpdate: (update) => {
+          // Only a new call: a late update or repeat for an earlier one may land mid-sentence.
+          if (steps.update(update)) toolSinceText = true;
+          const delta = textOf(update);
+          if (delta) {
+            const piece = toolSinceText && text ? `\n\n${delta}` : delta;
+            toolSinceText = false;
+            text += piece;
+            options.onText(piece);
+          }
+        },
+      },
+    );
+    const meta = RunMeta.safeParse(response._meta).data;
+    // Told to stop just as it finished, it is still going to be stopped.
+    open = meta?.kept === true && !signal.aborted;
+    return {
+      text,
+      stopReason: response.stopReason,
+      usage: meta?.usage ?? { inputTokens: 0, outputTokens: 0 },
+      sessionId,
+      open: open ? agent : undefined,
+    };
   } finally {
     steps.endThought();
-    options.signal.removeEventListener('abort', stopStarting);
-    child.kill('SIGTERM');
+    if (!open) agent?.close();
   }
-}
-
-/** Resume the session asked for when the agent can, otherwise start a new one. */
-async function openSession(
-  agent: ClientContext,
-  capabilities: AgentCapabilities | undefined,
-  options: AcpRunOptions,
-  mcpServers: McpServer[],
-): Promise<{ id: string; resumed: boolean }> {
-  const { cwd } = options;
-  const sessionId = options.resume?.sessionId;
-  if (sessionId && capabilities?.sessionCapabilities?.resume) {
-    try {
-      await agent.request('session/resume', { sessionId, cwd, mcpServers });
-      return { id: sessionId, resumed: true };
-    } catch {
-      // The CLI no longer has it: a new session gets the whole conversation instead.
-      options.signal.throwIfAborted();
-    }
-  }
-  const created = await agent.request('session/new', { cwd, mcpServers });
-  return { id: created.sessionId, resumed: false };
 }
 
 /** The Codex binary, with a download shown as a step of the task while it runs. */
@@ -292,17 +223,3 @@ function textOf(update: SessionUpdate): string {
   if (update.sessionUpdate !== 'agent_message_chunk') return '';
   return update.content.type === 'text' ? update.content.text : '';
 }
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    return String(error.message);
-  }
-  return 'The agent failed';
-}
-
-function lastLine(text: string): string {
-  return text.trim().split('\n').at(-1)?.slice(0, 300) ?? '';
-}
-
-/** Stop a run and everything it started. */

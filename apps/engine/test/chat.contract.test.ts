@@ -1,5 +1,7 @@
+import { once } from 'node:events';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,6 +133,14 @@ function chatModel() {
   return { model, state };
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
 describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   let harness: Harness;
   let agents: AgentStore;
@@ -142,11 +152,13 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
   let events: ServerEvent[];
   let grants: ToolGrants;
   let codex: CodexInstall;
+  let sandboxing: ReturnType<typeof sandboxDeps>;
   let namings: Parameters<ChatNamer['name']>[];
 
   beforeEach(async () => {
     grants = new ToolGrants(() => 'http://127.0.0.1:1');
     codex = new CodexInstall(join(tmpdir(), 'tippi-codex'));
+    sandboxing = sandboxDeps(systemClock);
     mock = chatModel();
     let handlers: StageHandlers | undefined;
     harness = await createHarness(await freshDatabase(kind), (taskKind) =>
@@ -181,7 +193,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       tools: toolCatalog([]),
       grants,
       codex,
-      ...sandboxDeps(systemClock),
+      ...sandboxing,
       files,
       artifacts: new Artifacts(harness.db, systemClock, files),
       approvals: new Approvals(harness.db, systemClock, harness.events, harness.tasks),
@@ -843,9 +855,10 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
 
     afterEach(() => {
       process.env.PATH = originalPath;
+      sandboxing.sandbox.stopAll();
     });
 
-    /** Each prompt Claude Code got: its session, whether it resumed it, and the text. */
+    /** Each prompt Claude Code got: its process and that one's grant token, its session, whether it resumed it, and the text. */
     const calls = async () =>
       (await readFile(join(sessions, 'calls.jsonl'), 'utf8'))
         .trim()
@@ -853,6 +866,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         .map((line) =>
           z
             .object({
+              pid: z.number(),
+              token: z.string(),
               session: z.string(),
               resumed: z.boolean(),
               ownTools: z.boolean(),
@@ -926,8 +941,66 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       expect(second?.text).not.toContain('Create the launch ticket');
     });
 
+    it('answers the next message in the Claude Code the last reply left open', async () => {
+      await converse('Create the launch ticket', 'Now assign it to me', 'Thanks');
+      const [first, second, third] = await calls();
+      expect([second?.pid, third?.pid]).toEqual([first?.pid, first?.pid]);
+    });
+
+    it('starts Claude Code again, in its session, once the one left open was stopped', async () => {
+      const { session } = await converse('Create the launch ticket');
+      const [first] = await calls();
+      await sandboxing.sandbox.stop(session.projectId);
+      const next = await sendAndCall(session.id, 'Now assign it to me');
+      expect(next).toMatchObject({ session: first?.session, resumed: true });
+      expect(next?.pid).not.toBe(first?.pid);
+    });
+
+    it('lends nothing to what the one left open started, once the chat has moved project', async () => {
+      const { agent, session } = await converse('Create the launch ticket');
+      const launch = await projects.create(TENANT, { name: 'Launch', agentIds: [agent.id] });
+      await transaction(harness.db, (tx) => chat.moveSession(tx, TENANT, session.id, launch.id));
+      const sent = await service.send(TENANT, session.id, {
+        content: 'Take a while',
+        attachments: [],
+      });
+      await expect.poll(async () => (await calls()).length, { timeout: 5000 }).toBe(2);
+      const [first, second] = await calls();
+      expect(second?.pid).not.toBe(first?.pid);
+      // While the reply is written: a GET is refused as such (405) only once its token is good.
+      const server = createServer((request, response) => {
+        void grants.handle(request, response, undefined);
+      });
+      await once(server.listen(0, '127.0.0.1'), 'listening');
+      const { port } = z.object({ port: z.number() }).parse(server.address());
+      const statusFor = async (authorization = '') =>
+        (await fetch(`http://127.0.0.1:${port}`, { headers: { authorization } })).status;
+      const statuses = [await statusFor(first?.token), await statusFor(second?.token)];
+      server.closeAllConnections();
+      server.close();
+      expect(statuses).toEqual([401, 405]);
+      await reply(sent.reply.id, 'complete');
+    });
+
+    it('waits for what a reply left in the background, and shows how it ended', async () => {
+      const { session, replies } = await converse('Watch the build');
+      expect(replies[0]?.content).toMatch(/The build passed\.$/);
+      const [first] = await calls();
+      const next = await sendAndCall(session.id, 'Thanks');
+      expect(next).toMatchObject({ session: first?.session, resumed: true });
+      expect(next?.pid).not.toBe(first?.pid);
+    });
+
+    it('ends one that starts to work by itself between replies', async () => {
+      const { session } = await converse('Wake up later');
+      const [first] = await calls();
+      await expect.poll(() => isRunning(first?.pid ?? 0), { timeout: 5000 }).toBe(false);
+      expect((await sendAndCall(session.id, 'Thanks'))?.resumed).toBe(true);
+    });
+
     it('starts over with the whole conversation when it no longer has the session', async () => {
       const { session } = await converse('Create the launch ticket');
+      sandboxing.kept.close(session.id);
       const [first] = await calls();
       await rm(join(sessions, first?.session ?? ''));
       const sent = await service.send(TENANT, session.id, {
@@ -1048,7 +1121,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       expect((await calls()).at(-1)?.ownTools).toBe(false);
       const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
       if (!task?.projectId) throw new Error('no reply');
-      const { sandbox, snapshots } = sandboxDeps(systemClock);
+      const { sandbox, snapshots, kept } = sandboxDeps(systemClock);
       const shell = defineTool({
         name: 'run_command',
         group: 'shell',
@@ -1057,33 +1130,50 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         label: () => 'Running',
         run: async () => ({}),
       });
-      await cliReply({
-        context: createStageContext(
-          { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
-          task,
-          'work',
-          2,
-          await readJournal(harness.db, TENANT, task.id),
-          new AbortController().signal,
-          { add: () => {} },
-        ),
-        grants,
-        codex,
-        sandbox,
-        snapshots,
-        kind: 'claude-code',
-        modelId: CLAUDE_CODE.modelId,
-        instructions: 'Be brief.',
-        messages: [{ role: 'user', content: 'Fix the build' }],
-        tools: [shell],
-        onDelta: () => {},
-        onStep: () => {},
-        release: async () => {
-          throw new Error('No tools in this test');
-        },
-        onUsage: async () => {},
-      });
+      const reply = async (attempt: number, signal: AbortSignal, onUsage: () => Promise<void>) =>
+        cliReply({
+          context: createStageContext(
+            { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+            task,
+            'work',
+            attempt,
+            await readJournal(harness.db, TENANT, task.id),
+            signal,
+            { add: () => {} },
+          ),
+          grants,
+          codex,
+          sandbox,
+          snapshots,
+          kept,
+          kind: 'claude-code',
+          modelId: CLAUDE_CODE.modelId,
+          instructions: 'Be brief.',
+          messages: [{ role: 'user', content: 'Fix the build' }],
+          tools: [shell],
+          onDelta: () => {},
+          onStep: () => {},
+          release: async () => {
+            throw new Error('No tools in this test');
+          },
+          onUsage,
+        });
+      // Stopped once it had answered: nothing of it is left running.
+      const stop = new AbortController();
+      const pid = async () => (await calls()).at(-1)?.pid ?? 0;
+      const before = await pid();
+      await reply(2, stop.signal, async () => stop.abort()).catch(() => undefined);
+      expect(await pid()).not.toBe(before);
+      expect(kept.take(task.sessionId ?? '')).toBeUndefined();
+      await expect.poll(async () => isRunning(await pid()), { timeout: 5000 }).toBe(false);
+      // Not left open for the next reply yet: this one's end would take back its tools.
+      await reply(3, new AbortController().signal, async () =>
+        expect(kept.take(task.sessionId ?? '')).toBeUndefined(),
+      );
       expect((await calls()).at(-1)?.ownTools).toBe(true);
+      const left = kept.take(task.sessionId ?? '');
+      expect(left).toBeDefined();
+      left?.agent.close();
       expect((await snapshots.list(task.projectId)).map((each) => each.label)).toEqual([
         'claude-code reply',
       ]);
@@ -1093,7 +1183,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       const { replies } = await converse('Fix the build');
       const task = await harness.tasks.get(TENANT, replies[0]?.taskId ?? '');
       if (!task?.projectId) throw new Error('no reply');
-      const { sandbox, snapshots } = sandboxDeps(systemClock);
+      const { sandbox, snapshots, kept } = sandboxDeps(systemClock);
       const root = sandbox.root(task.projectId);
       mkdirSync(root, { recursive: true });
       symlinkSync(tmpdir(), join(root, '.tippi'));
@@ -1111,6 +1201,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         codex,
         sandbox,
         snapshots,
+        kept,
         kind: 'claude-code',
         modelId: CLAUDE_CODE.modelId,
         instructions: 'Be brief.',

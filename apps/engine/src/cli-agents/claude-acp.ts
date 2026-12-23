@@ -1,16 +1,18 @@
 /**
  * An ACP agent that runs the user's own Claude Code (MOD-2), started by the engine over stdio
- * inside the project's sandbox. Each prompt runs `claude -p`. With its own tools on, it has no
+ * inside the project's sandbox. Each prompt runs `claude -p`, or goes to the one the prompt before
+ * it left open, when the engine asked to keep it. With its own tools on, it has no
  * permission prompts or sandbox of its own: tippi's sandbox bounds what it can reach (WS-7).
  * Otherwise it has only the engine's tools, lent over MCP. It never reads or touches the user's Claude
  * credentials; `claude` uses its own sign-in. Sessions are Claude Code's own, so a chat can
  * resume where its last reply left off.
  */
-import { spawn } from 'node:child_process';
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { Readable, Writable } from 'node:stream';
 import {
+  type AgentContext,
   agent,
   type ContentBlock,
   type McpServer,
@@ -32,10 +34,22 @@ interface Session {
   /** Whether Claude Code has saved this session yet: later prompts resume it. */
   saved: boolean;
   running: AbortController | undefined;
+  /** Left open by the prompt before, for the next one. */
+  claude: Claude | undefined;
 }
 const sessions = new Map<string, Session>();
 
-/** The few stream-json lines we act on; everything else is ignored. */
+/** Whether a prompt asks for Claude Code to stay open after it. */
+const KeepMeta = z.object({ keep: z.literal(true) });
+
+/** What Claude Code runs in the background, such as a dev server it waits on. */
+const BackgroundTasks = z.object({
+  type: z.literal('system'),
+  subtype: z.literal('background_tasks_changed'),
+  tasks: z.array(z.unknown()),
+});
+
+/** The few stream-json lines of a turn we act on; everything else is ignored. */
 const Line = z.union([
   z.object({
     type: z.literal('stream_event'),
@@ -65,6 +79,7 @@ const Line = z.union([
       .optional(),
   }),
 ]);
+type Line = z.infer<typeof Line>;
 const ToolUse = z.object({
   type: z.literal('tool_use'),
   id: z.string(),
@@ -152,6 +167,7 @@ const app = agent({ name: 'tippi-claude-code' })
       mcpServers: params.mcpServers,
       saved: false,
       running: undefined,
+      claude: undefined,
     });
     return { sessionId };
   })
@@ -162,6 +178,7 @@ const app = agent({ name: 'tippi-claude-code' })
       mcpServers: params.mcpServers ?? [],
       saved: true,
       running: undefined,
+      claude: undefined,
     });
     return {};
   })
@@ -173,91 +190,170 @@ const app = agent({ name: 'tippi-claude-code' })
     if (!session) throw RequestError.invalidParams({ sessionId: params.sessionId });
     const running = new AbortController();
     session.running = running;
-    const update = (sessionUpdate: SessionUpdate) =>
-      client.notify('session/update', { sessionId: params.sessionId, update: sessionUpdate });
-
-    const child = spawn(claudePath, claudeArgs(params.sessionId, session), {
-      cwd: session.cwd,
-      stdio: ['pipe', 'pipe', 'inherit'],
+    const claude = session.claude ?? new Claude(params.sessionId, session);
+    session.claude = undefined;
+    const turn = new Turn(client, params.sessionId);
+    const open = await claude.run(turn, params.prompt, {
+      keep: KeepMeta.safeParse(params._meta).success,
       signal: running.signal,
     });
-    child.on('error', () => undefined);
-    child.stdin.end(userMessage(params.prompt));
-    let usage = { inputTokens: 0, outputTokens: 0 };
-    let failure: string | undefined;
-    // A to-do list is the plan, not a call. An edit shows its change, not its result.
-    const plans = new Set<string>();
-    const edits = new Set<string>();
-    for await (const raw of createInterface({ input: child.stdout })) {
-      const parsed = Line.safeParse(safeJson(raw));
-      if (!parsed.success) continue;
-      const line = parsed.data;
-      if (line.type === 'stream_event') {
-        const { delta } = line.event;
-        if (delta?.type === 'text_delta' && delta.text) {
-          await update({
-            sessionUpdate: 'agent_message_chunk',
-            content: { type: 'text', text: delta.text },
-          });
-        }
-        if (delta?.type === 'thinking_delta' && delta.thinking) {
-          await update({
-            sessionUpdate: 'agent_thought_chunk',
-            content: { type: 'text', text: delta.thinking },
-          });
-        }
-      } else if (line.type === 'assistant') {
-        for (const block of line.message.content) {
-          const use = ToolUse.safeParse(block);
-          if (!use.success) continue;
-          const todos = use.data.name === 'TodoWrite' ? Todos.safeParse(use.data.input) : undefined;
-          if (todos?.success) {
-            plans.add(use.data.id);
-            const entries = todos.data.todos.map((todo) => ({
-              ...todo,
-              priority: 'medium' as const,
-            }));
-            await update({ sessionUpdate: 'plan', entries });
-            continue;
-          }
-          const call = toolCall(use.data.name, use.data.input);
-          if (call.content) edits.add(use.data.id);
-          await update({
-            sessionUpdate: 'tool_call',
-            toolCallId: use.data.id,
-            name: use.data.name,
-            status: 'in_progress',
-            rawInput: use.data.input,
-            ...call,
-          });
-        }
-      } else if (line.type === 'user' && Array.isArray(line.message.content)) {
-        for (const block of line.message.content) {
-          const result = ToolResult.safeParse(block);
-          if (!result.success || plans.has(result.data.tool_use_id)) continue;
-          const shown = !edits.has(result.data.tool_use_id) || result.data.is_error;
-          const text = shown ? resultText(result.data.content) : '';
-          await update({
-            sessionUpdate: 'tool_call_update',
-            toolCallId: result.data.tool_use_id,
-            status: result.data.is_error ? 'failed' : 'completed',
-            ...(text && { content: [{ type: 'content', content: { type: 'text', text } }] }),
-          });
-        }
-      } else if (line.type === 'result') {
-        usage = {
-          inputTokens: line.usage?.input_tokens ?? 0,
-          outputTokens: line.usage?.output_tokens ?? 0,
-        };
-        if (line.is_error) failure = line.result ?? 'Claude Code reported an error';
-      }
-    }
     session.running = undefined;
     session.saved = true;
     if (running.signal.aborted) return { stopReason: 'cancelled' };
-    if (failure) throw RequestError.internalError(undefined, failure);
-    return { stopReason: 'end_turn', _meta: { usage } };
+    if (turn.failure) throw RequestError.internalError(undefined, turn.failure);
+    if (open) session.claude = claude;
+    return { stopReason: 'end_turn', _meta: { usage: turn.usage, kept: open } };
   });
+
+/** One `claude -p`, which answers one prompt after another until its input ends. */
+class Claude {
+  readonly #child: ChildProcessByStdio<Writable, Readable, null>;
+  #turn: { shown: Turn; keep: boolean; ended: (open: boolean) => void } | undefined;
+  /** Whether it ever ran something in the background: when that ends, it speaks up by itself. */
+  #background = false;
+
+  constructor(sessionId: string, session: Session) {
+    this.#child = spawn(claudePath, claudeArgs(sessionId, session), {
+      cwd: session.cwd,
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    this.#child.on('error', () => undefined);
+    // It may exit before it reads its prompt: how it ended says why.
+    this.#child.stdin.on('error', () => undefined);
+    void this.#read();
+  }
+
+  /** Whether it is still open once `turn` is over. */
+  async run(
+    turn: Turn,
+    prompt: ContentBlock[],
+    { keep, signal }: { keep: boolean; signal: AbortSignal },
+  ): Promise<boolean> {
+    const stop = () => this.#child.kill();
+    signal.addEventListener('abort', stop, { once: true });
+    const open = new Promise<boolean>((ended) => {
+      this.#turn = { shown: turn, keep, ended };
+    });
+    this.#child.stdin.write(userMessage(prompt));
+    if (!keep) this.#child.stdin.end();
+    try {
+      return await open;
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  }
+
+  async #read(): Promise<void> {
+    for await (const raw of createInterface({ input: this.#child.stdout })) {
+      const json = safeJson(raw);
+      const background = BackgroundTasks.safeParse(json);
+      if (background.success && background.data.tasks.length > 0) this.#background = true;
+      const line = Line.safeParse(json);
+      if (!line.success) continue;
+      // A turn nobody asked for, which no reply would show.
+      if (!this.#turn) break;
+      const { shown, keep, ended } = this.#turn;
+      await shown.show(line.data);
+      if (line.data.type !== 'result' || !keep) continue;
+      if (shown.failure || this.#background) {
+        // What it still has to say belongs to this prompt.
+        this.#child.stdin.end();
+        continue;
+      }
+      this.#turn = undefined;
+      ended(true);
+    }
+    // Ended while it waited for a prompt: the engine starts another for the next one.
+    if (!this.#turn) {
+      this.#child.kill();
+      process.exit();
+    }
+    this.#turn.ended(false);
+  }
+}
+
+/** Shows what Claude Code does for one prompt as ACP updates. */
+class Turn {
+  usage = { inputTokens: 0, outputTokens: 0 };
+  failure: string | undefined;
+  // A to-do list is the plan, not a call. An edit shows its change, not its result.
+  readonly #plans = new Set<string>();
+  readonly #edits = new Set<string>();
+
+  readonly #client: AgentContext;
+  readonly #sessionId: string;
+
+  constructor(client: AgentContext, sessionId: string) {
+    this.#client = client;
+    this.#sessionId = sessionId;
+  }
+
+  #update(update: SessionUpdate): Promise<void> {
+    return this.#client.notify('session/update', { sessionId: this.#sessionId, update });
+  }
+
+  async show(line: Line): Promise<void> {
+    if (line.type === 'stream_event') {
+      const { delta } = line.event;
+      if (delta?.type === 'text_delta' && delta.text) {
+        await this.#update({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: delta.text },
+        });
+      }
+      if (delta?.type === 'thinking_delta' && delta.thinking) {
+        await this.#update({
+          sessionUpdate: 'agent_thought_chunk',
+          content: { type: 'text', text: delta.thinking },
+        });
+      }
+    } else if (line.type === 'assistant') {
+      for (const block of line.message.content) {
+        const use = ToolUse.safeParse(block);
+        if (!use.success) continue;
+        const todos = use.data.name === 'TodoWrite' ? Todos.safeParse(use.data.input) : undefined;
+        if (todos?.success) {
+          this.#plans.add(use.data.id);
+          const entries = todos.data.todos.map((todo) => ({
+            ...todo,
+            priority: 'medium' as const,
+          }));
+          await this.#update({ sessionUpdate: 'plan', entries });
+          continue;
+        }
+        const call = toolCall(use.data.name, use.data.input);
+        if (call.content) this.#edits.add(use.data.id);
+        await this.#update({
+          sessionUpdate: 'tool_call',
+          toolCallId: use.data.id,
+          name: use.data.name,
+          status: 'in_progress',
+          rawInput: use.data.input,
+          ...call,
+        });
+      }
+    } else if (line.type === 'user' && Array.isArray(line.message.content)) {
+      for (const block of line.message.content) {
+        const result = ToolResult.safeParse(block);
+        if (!result.success || this.#plans.has(result.data.tool_use_id)) continue;
+        const shown = !this.#edits.has(result.data.tool_use_id) || result.data.is_error;
+        const text = shown ? resultText(result.data.content) : '';
+        await this.#update({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: result.data.tool_use_id,
+          status: result.data.is_error ? 'failed' : 'completed',
+          ...(text && { content: [{ type: 'content', content: { type: 'text', text } }] }),
+        });
+      }
+    } else if (line.type === 'result') {
+      this.usage = {
+        inputTokens: line.usage?.input_tokens ?? 0,
+        outputTokens: line.usage?.output_tokens ?? 0,
+      };
+      if (line.is_error) this.failure = line.result ?? 'Claude Code reported an error';
+    }
+  }
+}
 
 type ToolCallFields = Pick<
   Extract<SessionUpdate, { sessionUpdate: 'tool_call' }>,
@@ -339,9 +435,11 @@ function safeJson(text: string): unknown {
   }
 }
 
-app.connect(
+const engine = app.connect(
   ndJsonStream(
     Writable.toWeb(process.stdout),
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
   ),
 );
+// The engine is gone, and an open Claude Code would keep this running: it ends with its input.
+engine.closed.then(() => process.exit());

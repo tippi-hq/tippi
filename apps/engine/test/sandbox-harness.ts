@@ -2,15 +2,17 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CliSandbox } from '../src/cli-agents/acp-run.js';
+import { KeptAgents } from '../src/cli-agents/kept-agents.js';
 import type { Clock } from '../src/clock.js';
 import type { Db } from '../src/db/database.js';
 import { EngineEvents } from '../src/events.js';
-import { addedFolder, addedFolders, snapshotKept } from '../src/projects/added-folders.js';
+import { addedFolders } from '../src/projects/added-folders.js';
 import { projectDir } from '../src/projects/paths.js';
 import { userPath } from '../src/sandbox/process-env.js';
 import { Sandbox } from '../src/sandbox/sandbox.js';
 import { findGit } from '../src/snapshots/find-git.js';
 import { Snapshots } from '../src/snapshots/snapshots.js';
+import { storeFiles, storeKnown } from '../src/snapshots/stores.js';
 
 /** Found once: reading the user's PATH starts a login shell. */
 let gitPath: Promise<string | undefined> | undefined;
@@ -55,8 +57,11 @@ export function testSandbox(
   });
   const snapshots = new Snapshots({
     store: join(dir, 'snapshots'),
-    root: async (key) => (db && (await addedFolder(db, key))) ?? projectDir(projects, key),
-    known: async (key) => (db ? snapshotKept(db, key) : true),
+    files: async (key) =>
+      db
+        ? storeFiles(db, (id) => projectDir(projects, id), key)
+        : { root: projectDir(projects, key) },
+    known: async (key) => (db ? storeKnown(db, key) : true),
     folders: added,
     clock,
     git: () => (gitPath ??= userPath().then(({ path }) => findGit(path))),
@@ -65,7 +70,7 @@ export function testSandbox(
 }
 
 /** What chat and agent runs need of the sandbox, for tests that don't use it. */
-export function sandboxDeps(clock: Clock): { sandbox: Sandbox; snapshots: Snapshots } {
+export function sandboxDeps(clock: Clock) {
   const { sandbox, snapshots } = testSandbox(clock);
-  return { sandbox, snapshots };
+  return { sandbox, snapshots, kept: new KeptAgents() };
 }

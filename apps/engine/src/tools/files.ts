@@ -5,7 +5,7 @@ import type { Db } from '../db/database.js';
 import { addedFolders, folderHolding } from '../projects/added-folders.js';
 import type { Artifacts } from '../projects/artifacts.js';
 import type { ProjectFiles } from '../projects/files.js';
-import { artifactChat, sessionPath } from '../projects/paths.js';
+import { artifactChat, chatHolding, sessionPath } from '../projects/paths.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import type { Snapshots } from '../snapshots/snapshots.js';
 import { defineTool, type EngineTool, type ToolContext } from './tool.js';
@@ -105,12 +105,27 @@ export function fileTools(
       run: async ({ path, content }, context) => {
         const place = await placeOf(db, projectOf(context), path);
         const label = `write_file: ${path}`;
+        const { sessionId } = context;
         if ('folder' in place) {
-          const snapshot = await snapshotBefore(snapshots, place.projectId, label, place.folder.id);
+          const snapshot = await snapshotBefore(
+            snapshots,
+            { projectId: place.projectId, sessionId },
+            label,
+            place.folder.id,
+          );
           const written = await files.writeIn(place.folder.path, place.path, Buffer.from(content));
           return { path, ...written, version: null, ...snapshot };
         }
-        const snapshot = await snapshotBefore(snapshots, place.projectId, label, place.projectId);
+        const holder = chatHolding(await files.destination(place.projectId, place.path));
+        const snapshot =
+          holder && holder !== sessionId
+            ? { notCoveredByUndo: [place.path] }
+            : await snapshotBefore(
+                snapshots,
+                { projectId: place.projectId, sessionId },
+                label,
+                holder ?? place.projectId,
+              );
         const chat = artifactChat(place.path);
         if (chat) {
           const { tenantId, taskId } = context;

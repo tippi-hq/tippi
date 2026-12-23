@@ -89,12 +89,12 @@ export class ProjectLifecycle {
       await this.#close(tx, tenantId, id);
     });
     await this.#stopWork(tenantId, id);
-    const folderIds = await transaction(this.deps.db, (tx) => this.#deleteRows(tx, tenantId, id));
+    const stores = await transaction(this.deps.db, (tx) => this.#deleteRows(tx, tenantId, id));
     await this.deps.files.removeProject(id);
     await this.deps.browsers.removeProfile(id);
     await rm(join(this.deps.tippiHome, 'scratch', id), { recursive: true, force: true });
     await this.deps.snapshots
-      .forget([id, ...folderIds])
+      .forget([id, ...stores])
       // Left over, a store is removed by the nightly cleanup, as its project is gone.
       .catch((error: unknown) => log.warn('project.snapshots_left', { error: String(error) }));
     this.deps.events.emit({ tenantId, event: { type: 'project.deleted', projectId: id } });
@@ -241,7 +241,7 @@ export class ProjectLifecycle {
     return jobs.length;
   }
 
-  /** Every row the project owns. Returns its added folders' IDs, whose snapshots go too. */
+  /** Every row the project owns. Returns its chats' and added folders' IDs, whose snapshots go too. */
   async #deleteRows(tx: Tx, tenantId: string, id: string): Promise<string[]> {
     const sessions = tx.db
       .selectFrom('sessions')
@@ -267,6 +267,7 @@ export class ProjectLifecycle {
     if (jobIds.length > 0) {
       await tx.db.deleteFrom('jobs').where('dedupe_key', 'in', jobIds.map(fireKey)).execute();
     }
+    const chats = await sessions.execute();
     await tx.db.deleteFrom('jobs').where('task_id', 'in', tasks).execute();
     await tx.db.deleteFrom('task_events').where('task_id', 'in', tasks).execute();
     await tx.db.deleteFrom('side_effects').where('task_id', 'in', tasks).execute();
@@ -316,7 +317,7 @@ export class ProjectLifecycle {
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();
-    return folders.map((folder) => folder.id);
+    return [...chats, ...folders].map(({ id }) => id);
   }
 
   /** One project always stays open, for new chats to go to. */

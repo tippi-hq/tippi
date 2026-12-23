@@ -175,12 +175,20 @@ export class ProjectFiles {
     return full;
   }
 
-  async #holds(projectId: string, folder: string, full: string): Promise<boolean> {
-    const real = await this.#real(projectId, folder);
-    const where = relative(await realpath(this.root(projectId)), real)
+  /** Where in the project a write to `path` lands, past any links on its way. */
+  async destination(projectId: string, path: string): Promise<string> {
+    return this.#within(projectId, await this.#real(projectId, path, { write: true }));
+  }
+
+  async #within(projectId: string, real: string): Promise<string> {
+    return relative(await realpath(this.root(projectId)), real)
       .split(sep)
       .join('/');
-    return where === folder && full.startsWith(real + sep);
+  }
+
+  async #holds(projectId: string, folder: string, full: string): Promise<boolean> {
+    const real = await this.#real(projectId, folder);
+    return (await this.#within(projectId, real)) === folder && full.startsWith(real + sep);
   }
 
   async write(projectId: string, path: string, content: Buffer): Promise<{ size: number }> {

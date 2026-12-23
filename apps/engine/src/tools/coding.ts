@@ -56,7 +56,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
       await mkdir(cwd, { recursive: true });
       const snapshot = await snapshotBefore(
         deps.snapshots,
-        projectId,
+        { projectId, sessionId: context.sessionId },
         `coding_agent: ${NAMES[kind]}`,
       );
       const { runAcpPrompt } = await import('../cli-agents/acp-run.js');

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +40,27 @@ describe('undo through the agent’s tools (WS-11)', () => {
     const { sandbox, snapshots, projects } = testSandbox(clock, { db });
     const files = new ProjectFiles(projects);
     root = files.root('W1');
+    const stamps = { tenant_id: 'T1', created_at: 1, updated_at: 1 };
+    await db.kysely
+      .insertInto('projects')
+      .values({
+        ...stamps,
+        id: 'W1',
+        name: 'Launch',
+        icon: 'folder',
+        instructions: '',
+        models: '[]',
+        is_default: 1,
+        auto_archive: 0,
+        auto_archive_days: 30,
+      })
+      .execute();
+    for (const id of ['S1', 'S2']) {
+      await db.kysely
+        .insertInto('sessions')
+        .values({ ...stamps, id, project_id: 'W1', agent_id: 'A1', title: 'Chat', seen_at: 1 })
+        .execute();
+    }
     tools = new Map(
       [
         ...shellTools({ sandbox, snapshots, files }),
@@ -60,24 +81,42 @@ describe('undo through the agent’s tools (WS-11)', () => {
     await call('write_file', { path: 'shared/plan.md', content: 'v2' });
 
     const listed = (await call('list_snapshots', {})) as {
-      snapshots: { id: string; before: string }[];
+      snapshots: { id: string; before: string; conversation?: true }[];
     };
-    expect(listed.snapshots.map((snapshot) => snapshot.before)).toEqual([
-      'write_file: shared/plan.md',
-      'run_command: echo draft > notes.txt && pwd',
-      'write_file: shared/plan.md',
-    ]);
+    const command = 'run_command: echo draft > notes.txt && pwd';
+    const ofChat = listed.snapshots.filter((snapshot) => snapshot.conversation);
+    const ofProject = listed.snapshots.filter((snapshot) => !snapshot.conversation);
+    expect(ofChat.map(({ before }) => before)).toEqual([command]);
+    expect(ofProject.map(({ before }) => before)).toEqual([command, 'write_file: shared/plan.md']);
 
-    // Back to before the command: the note goes, the plan is v1 again.
-    const beforeCommand = listed.snapshots[1]?.id;
-    const restored = (await call('restore_snapshot', { id: beforeCommand })) as { undo: string };
+    // Back to before the command: the note goes from this chat, and the plan is v1 again.
+    await call('restore_snapshot', { id: ofChat[0]?.id });
     expect(existsSync(join(root, 'sessions/S1/notes.txt'))).toBe(false);
+    const restored = (await call('restore_snapshot', { id: ofProject[0]?.id })) as { undo: string };
     expect(readFileSync(join(root, 'shared/plan.md'), 'utf8')).toBe('v1');
 
     // And the restore itself can be undone.
     await call('restore_snapshot', { id: restored.undo.split(' ')[1] });
     expect(readFileSync(join(root, 'shared/plan.md'), 'utf8')).toBe('v2');
-    expect(existsSync(join(root, 'sessions/S1/notes.txt'))).toBe(true);
+  });
+
+  it('says a write to another chat’s folder can’t be undone, and to its own can', async () => {
+    expect(await call('write_file', { path: 'sessions/S1/a.md', content: 'x' })).not.toHaveProperty(
+      'notCoveredByUndo',
+    );
+    expect(await call('write_file', { path: 'sessions/S2/a.md', content: 'x' })).toMatchObject({
+      notCoveredByUndo: ['sessions/S2/a.md'],
+    });
+    // Through a link, by where the file really is.
+    symlinkSync(join(root, 'sessions/S1'), join(root, 'shared/mine'));
+    await call('write_file', { path: 'shared/mine/a.md', content: 'y' });
+    const { snapshots: listed } = (await call('list_snapshots', {})) as {
+      snapshots: { id: string; before: string }[];
+    };
+    const linked = listed.find(({ before }) => before === 'write_file: shared/mine/a.md');
+    await call('restore_snapshot', { id: linked?.id });
+    expect(readFileSync(join(root, 'sessions/S1/a.md'), 'utf8')).toBe('x');
+    rmSync(join(root, 'shared/mine'));
   });
 
   it('stops what commands left running, when asked', async () => {

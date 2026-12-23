@@ -16,7 +16,7 @@ export function snapshotTools(snapshots: Snapshots, sandbox: Sandbox): EngineToo
       name: 'list_snapshots',
       group: 'files',
       description:
-        'List snapshots of the project and of the folders it added, newest first. One is taken before each command, file write or coding agent job, for 14 days. A snapshot with `folder` is of that added folder. Use it when the user wants to undo a change.',
+        'List snapshots, newest first: of this conversation’s folder (`conversation`), of the project’s shared files, and of each folder the project added (`folder`). Before each command, file write or coding agent job, each of these that changed since its last snapshot gets one, kept for 14 days, so undoing a command can take restoring more than one. Other conversations’ folders aren’t covered. Use it when the user wants to undo a change.',
       input: z.object({}),
       label: () => 'Looking at snapshots',
       run: async (_input, context) => {
@@ -24,13 +24,14 @@ export function snapshotTools(snapshots: Snapshots, sandbox: Sandbox): EngineToo
         if (!(await snapshots.available())) {
           return { available: false, reason: 'Snapshots need git, which isn’t installed.' };
         }
-        const list = await snapshots.listProject(projectId);
+        const list = await snapshots.listProject(projectId, context.sessionId);
         return {
           available: true,
-          snapshots: list.map(({ id, label, createdAt, folder }) => ({
+          snapshots: list.map(({ id, label, createdAt, folder, ofChat }) => ({
             id,
             before: label,
             at: new Date(createdAt).toISOString(),
+            ...(ofChat && { conversation: true }),
             ...(folder && { folder }),
           })),
         };
@@ -55,8 +56,14 @@ export function snapshotTools(snapshots: Snapshots, sandbox: Sandbox): EngineToo
         // Nothing may change the files while they're put back, nor run on the old ones. A coding
         // agent's run still going is left alone: it may be the one asking.
         await sandbox.stop(projectId);
-        const result = await snapshots.restoreProject(projectId, id, paths);
-        return { ...result, undo: result.before && `restore_snapshot ${result.before}` };
+        const { before, ...result } = await snapshots.restoreProject(
+          projectId,
+          context.sessionId,
+          id,
+          paths,
+        );
+        const undo = before.map((each) => `restore_snapshot ${each}`).join(', then ');
+        return { ...result, ...(undo && { undo }) };
       },
     }),
   ];

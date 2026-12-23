@@ -466,7 +466,11 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     expect(answers).toEqual([]);
     expect(existsSync(join(dir, launch.id))).toBe(false);
     expect(existsSync(join(outside, 'keep.txt'))).toBe(true);
-    expect(forgotten).toEqual([[launch.id, launch.folders[0]?.id]]);
+    // Its snapshots go, with its chats' and its added folder's.
+    expect(forgotten).toHaveLength(1);
+    expect(forgotten[0]).toEqual(
+      expect.arrayContaining([launch.id, doomed.id, launch.folders[0]?.id]),
+    );
     // Its browser stops, and its logins go with it.
     expect(browserCalls).toEqual([`stop ${launch.id}`, `remove ${launch.id}`]);
     expect(events).toContainEqual({ type: 'project.deleted', projectId: launch.id });

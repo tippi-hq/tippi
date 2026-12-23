@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { KeptAgents } from '../cli-agents/kept-agents.js';
 import type { Db } from '../db/database.js';
 import { transaction } from '../db/transaction.js';
 import { log } from '../log.js';
@@ -6,6 +7,7 @@ import type { Artifacts } from '../projects/artifacts.js';
 import type { ProjectFiles } from '../projects/files.js';
 import { sessionPath } from '../projects/paths.js';
 import type { JobStore } from '../schedules/job-store.js';
+import type { Snapshots } from '../snapshots/snapshots.js';
 import type { TaskRunner } from '../tasks/runner.js';
 import type { ChatStore } from './chat-store.js';
 import type { ChatService } from './chat-task.js';
@@ -21,11 +23,13 @@ export interface DeleteChatDeps {
   jobs: Pick<JobStore, 'removeForSession'>;
   files: Pick<ProjectFiles, 'remove'>;
   artifacts: Pick<Artifacts, 'exclusive' | 'forget' | 'removeCopies'>;
+  snapshots: Pick<Snapshots, 'forget'>;
+  kept: Pick<KeptAgents, 'close'>;
 }
 
 /**
  * Delete a chat for good: its work is stopped, then the chat, its messages, approval requests and
- * scheduled jobs go, and last its folder, with its artifacts. The agent's usage history stays. False if there is no
+ * scheduled jobs go, and last its folder, with its artifacts and snapshots. The agent's usage history stays. False if there is no
  * such chat.
  */
 export async function deleteChat(
@@ -59,9 +63,11 @@ export async function deleteChat(
   // Work started in the meantime committed before the delete could, as it holds the chat or its
   // job, so it is found now; nothing can start once they are gone.
   await stop();
+  deps.kept.close(sessionId);
   try {
     await deps.files.remove(session.projectId, sessionPath(sessionId));
     await deps.artifacts.removeCopies(session.projectId, versions);
+    await deps.snapshots.forget([sessionId]);
   } catch (error) {
     // The chat is already gone from every app: a folder left behind is reported, not the delete.
     log.error('chat.folder_remove_failed', error, {

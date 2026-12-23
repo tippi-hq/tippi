@@ -141,15 +141,6 @@ export async function addedFolder(db: Db, id: string): Promise<string | undefine
   return row && (await isThere(row.path)) ? row.path : undefined;
 }
 
-/** Whether a snapshot store's key is still a project or one of its added folders. */
-export async function snapshotKept(db: Db, key: string): Promise<boolean> {
-  const [project, folder] = await Promise.all([
-    db.kysely.selectFrom('projects').select('id').where('id', '=', key).executeTakeFirst(),
-    db.kysely.selectFrom('project_folders').select('id').where('id', '=', key).executeTakeFirst(),
-  ]);
-  return project !== undefined || folder !== undefined;
-}
-
 /**
  * The folder is where it was, and is still a folder: its real path hasn't changed. One the engine
  * may not open, as macOS allows each folder separately, counts as gone: it can't be worked in.

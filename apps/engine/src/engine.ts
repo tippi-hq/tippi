@@ -9,6 +9,7 @@ import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { ChatNamer } from './chat/chat-title.js';
 import { RecentChats } from './chat/recent-chats.js';
 import { CodexInstall } from './cli-agents/codex-install.js';
+import { KeptAgents } from './cli-agents/kept-agents.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
@@ -23,12 +24,7 @@ import { ModelStore } from './models/model-store.js';
 import { Notifier } from './notifications/notifier.js';
 import { PdfPasswords, pdfTools } from './pdf/tools.js';
 import { permissionTools } from './permissions/tools.js';
-import {
-  addedFolder,
-  addedFolders,
-  SYSTEM_FOLDERS,
-  snapshotKept,
-} from './projects/added-folders.js';
+import { addedFolders, SYSTEM_FOLDERS } from './projects/added-folders.js';
 import { Artifacts } from './projects/artifacts.js';
 import { ProjectFiles } from './projects/files.js';
 import { ProjectLifecycle } from './projects/lifecycle.js';
@@ -53,6 +49,7 @@ import { Vault } from './secrets/vault.js';
 import { CLEANUP_JOB, runCleanup, scheduleCleanup } from './snapshots/cleanup.js';
 import { gitFinder } from './snapshots/find-git.js';
 import { Snapshots } from './snapshots/snapshots.js';
+import { storeFiles, storeKnown } from './snapshots/stores.js';
 import { snapshotTools } from './snapshots/tools.js';
 import { type TaskHandlers, TaskRunner } from './tasks/runner.js';
 import { StepGate } from './tasks/step-gate.js';
@@ -88,6 +85,7 @@ interface EngineParts {
   memory: MemoryStore;
   roles: () => Promise<readonly Role[]>;
   grants: ToolGrants;
+  kept: KeptAgents;
   codex: CodexInstall;
   port: { value: number };
   files: ProjectFiles;
@@ -144,6 +142,8 @@ export class Engine {
   readonly roles: () => Promise<readonly Role[]>;
   /** Tools lent to CLI agents over MCP, per task. */
   readonly grants: ToolGrants;
+  /** CLI agents left open between a chat's replies. */
+  readonly kept: KeptAgents;
   /** The Codex CLI, downloaded on first use (MOD-2). */
   readonly codex: CodexInstall;
   /** Project folders on this machine (WS-2). */
@@ -198,6 +198,7 @@ export class Engine {
     this.memory = parts.memory;
     this.roles = parts.roles;
     this.grants = parts.grants;
+    this.kept = parts.kept;
     this.codex = parts.codex;
     this.files = parts.files;
     this.artifacts = parts.artifacts;
@@ -284,6 +285,7 @@ export class Engine {
     const artifacts = new Artifacts(db, clock, files);
     await moveOldArtifacts(db, files);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
+    const kept = new KeptAgents();
     const codex = options.codex ?? new CodexInstall(join(config.home, 'tools', 'codex'));
     const sandbox = createSandbox(config, db, events);
     sandbox
@@ -291,15 +293,8 @@ export class Engine {
       .catch((error: unknown) => log.warn('sandbox.leftovers_failed', { error: String(error) }));
     const snapshots = new Snapshots({
       store: join(config.home, 'snapshots'),
-      root: async (key) => {
-        const project = await db.kysely
-          .selectFrom('projects')
-          .select('id')
-          .where('id', '=', key)
-          .executeTakeFirst();
-        return project ? files.root(project.id) : addedFolder(db, key);
-      },
-      known: (key) => snapshotKept(db, key),
+      files: (key) => storeFiles(db, (projectId) => files.root(projectId), key),
+      known: (key) => storeKnown(db, key),
       folders: (projectId) => addedFolders(db, projectId),
       clock,
       git: gitFinder(() => sandbox.path()),
@@ -373,6 +368,7 @@ export class Engine {
       files,
       artifacts,
       grants,
+      kept,
       codex,
       approvals,
       jobs,
@@ -419,6 +415,7 @@ export class Engine {
       approvals,
       roles,
       grants,
+      kept,
       codex,
       port,
       files,

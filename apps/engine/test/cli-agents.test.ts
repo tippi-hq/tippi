@@ -7,9 +7,11 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { nestedUnder, type StepUpdate } from '../src/agents/steps.js';
+import type { AcpAgent } from '../src/cli-agents/acp-agent.js';
 import { permissionFor, runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import { launchSpec } from '../src/cli-agents/cli-agents.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
+import { KeptAgents } from '../src/cli-agents/kept-agents.js';
 import { GRANT_SERVER_NAME, ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
@@ -98,6 +100,70 @@ describe('Claude Code over ACP', () => {
       onStep: () => {},
     });
     expect(result.text).toMatch(/^Hello from Claude\n\nRead \(text: \d+, images: 0\) and done\.$/);
+  });
+
+  /** One prompt whose Claude Code is left open, in `earlier` if that is what it would start. */
+  let reused = 0;
+  const leaveOpen = async (earlier?: {
+    open: AcpAgent;
+    lends?: string;
+    ownTools?: boolean;
+  }): Promise<AcpAgent> => {
+    const prompt = [{ type: 'text' as const, text: 'Say hello' }];
+    const { open } = await runAcpPrompt({
+      kind: 'claude-code',
+      modelId: 'haiku',
+      cwd: tmpdir(),
+      root: tmpdir(),
+      prompt,
+      resume: earlier && { sessionId: earlier.open.session.id, prompt },
+      sandbox: unsandboxed,
+      ownTools: earlier?.ownTools ?? true,
+      mcpServers: [],
+      keep: { open: earlier?.open, lends: earlier?.lends ?? '', onReuse: () => (reused += 1) },
+      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      signal: new AbortController().signal,
+      onText: () => {},
+      onStep: () => {},
+    });
+    if (!open) throw new Error('It was not left open');
+    return open;
+  };
+
+  it('goes on in the one left open only when it would start the same', async () => {
+    const first = await leaveOpen();
+    expect(await leaveOpen({ open: first })).toBe(first);
+    // Under other rules it might still do what it no longer may, or not know a new tool.
+    const bounded = await leaveOpen({ open: first, ownTools: false });
+    expect(bounded).not.toBe(first);
+    await first.exited;
+    const lent = await leaveOpen({ open: bounded, ownTools: false, lends: 'send_note' });
+    expect(lent).not.toBe(bounded);
+    await bounded.exited;
+    expect(reused).toBe(1);
+    lent.close();
+  });
+
+  it('closes the longest idle when a fourth is left open, and any left idle too long', async () => {
+    const grants = new ToolGrants(() => 'http://127.0.0.1:1');
+    const grant = grants.grant({ tools: [], run: async () => ({ ok: true, value: 0 }) });
+    const [first, second, third, fourth, fifth] = await Promise.all(
+      Array.from({ length: 5 }, () => leaveOpen()),
+    );
+    if (!first || !second || !third || !fourth || !fifth) throw new Error('Five were started');
+    const kept = new KeptAgents();
+    for (const [chat, each] of Object.entries({ first, second, third, fourth })) {
+      kept.keep(chat, { agent: each, grant });
+    }
+    await first.exited;
+    expect(kept.take('first')).toBeUndefined();
+    expect(kept.take('second')?.agent).toBe(second);
+    for (const chat of ['third', 'fourth']) kept.close(chat);
+    second.close();
+    const brief = new KeptAgents(50);
+    brief.keep('fifth', { agent: fifth, grant });
+    await fifth.exited;
+    expect(brief.take('fifth')).toBeUndefined();
   });
 
   it('stops Claude Code mid-run when the run is stopped', async () => {
@@ -395,6 +461,9 @@ describe('tool grants', () => {
     const auth = grant.server.headers[0];
     if (!auth) throw new Error('grant without a header');
     const client = await connect({ [auth.name]: auth.value });
+    // No stream is left open: with one, the engine couldn't close its server to quit.
+    const stream = await fetch(grant.server.url, { headers: { [auth.name]: auth.value } });
+    expect(stream.status).toBe(405);
     const listed = await client.listTools();
     expect(listed.tools.map((tool) => tool.name)).toEqual(['echo']);
     const result = await client.callTool({ name: 'echo', arguments: { text: 'hi' } });
@@ -404,6 +473,11 @@ describe('tool grants', () => {
 
     grant.revoke();
     await expect(connect({ [auth.name]: auth.value })).rejects.toThrow();
+    // An agent left open since then gets the next task's tools under the token it has.
+    grant.lend({ tools: [{ ...echo, name: 'other' }], run: async () => ({ ok: true, value: 0 }) });
+    const again = await connect({ [auth.name]: auth.value });
+    expect((await again.listTools()).tools.map((tool) => tool.name)).toEqual(['other']);
+    await again.close();
   });
 
   it('hands a screenshot over as an image', async () => {

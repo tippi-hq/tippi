@@ -4,6 +4,7 @@ import type { Approvals } from '../chat/approvals.js';
 import { type CliResume, cliReply } from '../chat/cli-reply.js';
 import type { MediaTaken } from '../chat/prompt.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
+import type { KeptAgents } from '../cli-agents/kept-agents.js';
 import type { ToolGrants } from '../cli-agents/tool-grants.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -34,6 +35,7 @@ export interface RunAgentDeps {
   models: Pick<ModelStore, 'resolve' | 'target' | 'defaultChain'>;
   tools: ToolCatalog;
   grants: ToolGrants;
+  kept: KeptAgents;
   codex: CodexInstall;
   approvals: Approvals;
   sandbox: Sandbox;
@@ -129,6 +131,7 @@ export async function runAgent(
         return await cliReply({
           context,
           grants: deps.grants,
+          kept: deps.kept,
           codex: deps.codex,
           sandbox: deps.sandbox,
           snapshots: deps.snapshots,

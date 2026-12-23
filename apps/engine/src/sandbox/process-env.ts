@@ -113,6 +113,23 @@ export async function userPath(
 }
 
 /**
+ * The file `/usr/bin/git`, `make` and the like find the developer tools with. A coding agent's own
+ * shell puts /usr/bin first again, and without this file each call searches for about a second
+ * (TP-315). It names programs to run, so it must only ever be readable. Running git here makes it.
+ */
+export async function developerToolCache(): Promise<string[]> {
+  if (process.platform !== 'darwin') return [];
+  const [developer, temp] = await Promise.all([
+    commandOutput('/usr/bin/xcode-select', ['-p']),
+    commandOutput('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR']),
+  ]);
+  // Without the developer tools, git would open a window asking to install them.
+  if (!developer || !temp) return [];
+  await commandOutput('/usr/bin/git', ['--version']);
+  return [join(temp, 'xcrun_db')];
+}
+
+/**
  * A command's trimmed output, or undefined if it fails or takes too long: missing developer
  * tools, or a login shell that failed or hung, so callers fall back to what they have.
  */

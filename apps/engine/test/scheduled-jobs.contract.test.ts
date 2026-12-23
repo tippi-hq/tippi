@@ -12,6 +12,7 @@ import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, type ChatDeps, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { deleteChat } from '../src/chat/delete-chat.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
+import { KeptAgents } from '../src/cli-agents/kept-agents.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { type Tx, transaction } from '../src/db/transaction.js';
 import { lockChat, recordAnswer } from '../src/permissions/chat-permissions.js';
@@ -134,6 +135,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
   let approvals: Approvals;
   let clock: ReturnType<typeof movableClock>;
   const state: ModelState = { mode: 'ok', schedule: {} };
+  /** Chats whose snapshots were deleted. */
+  const forgotten: string[] = [];
 
   beforeEach(async () => {
     state.mode = 'ok';
@@ -639,6 +642,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     harness.events.subscribe(
       ({ event }) => event.type === 'session.deleted' && deleted.push(event),
     );
+    const closed: string[] = [];
     const deps = {
       db: harness.db,
       chat,
@@ -647,6 +651,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       jobs,
       files,
       artifacts: new Artifacts(harness.db, clock, files),
+      snapshots: { forget: async (keys: readonly string[]) => void forgotten.push(...keys) },
+      kept: { close: (id: string) => void closed.push(id) },
     };
 
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
@@ -661,7 +667,9 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     // The reply being written was stopped; the task stays for the agent's usage history.
     expect((await harness.tasks.get(TENANT, taskId))?.state).toBe('discarded');
     expect(deleted).toEqual([{ type: 'session.deleted', sessionId: max.session.id }]);
+    expect(forgotten).toContain(max.session.id);
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(false);
+    expect(closed).toEqual([max.session.id]);
   });
 
   it('stops work started while a chat is being deleted, before its folder goes', async () => {
@@ -706,6 +714,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         },
       },
       artifacts: new Artifacts(harness.db, clock, files),
+      snapshots: { forget: async (keys: readonly string[]) => void forgotten.push(...keys) },
+      kept: new KeptAgents(),
     };
 
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
@@ -743,6 +753,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       jobs,
       files: new ProjectFiles(tmpdir()),
       artifacts: new Artifacts(harness.db, clock, new ProjectFiles(tmpdir())),
+      snapshots: { forget: async (keys: readonly string[]) => void forgotten.push(...keys) },
+      kept: new KeptAgents(),
     };
     const deleting = deleteChat(deps, TENANT, sessionId);
     // Long enough for the delete to be waiting on the writer, where it would deadlock or miss
@@ -847,6 +859,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         },
       },
       artifacts: new Artifacts(harness.db, clock, new ProjectFiles(tmpdir())),
+      snapshots: { forget: async (keys: readonly string[]) => void forgotten.push(...keys) },
+      kept: new KeptAgents(),
     };
     expect(await deleteChat(deps, TENANT, max.session.id)).toBe(true);
     expect(await chat.getSession(TENANT, max.session.id)).toBeUndefined();

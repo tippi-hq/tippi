@@ -22,17 +22,17 @@ If a task needs something these docs don't allow, **stop and propose a change to
 ```
 apps/
   engine/     agent engine (local + cloud modes, one codebase)
-  web/        web UI (served by the engine; bundled into iOS)
+  web/        web UI (served by the engine; phones load it from there)
   macos/      thin Swift shell
-  ios/        thin Swift shell
   cloud/      cloud platform (accounts, gateway, sandbox fleet, moves)
-  relay/      relay service (registration, push, Composio proxy)
 packages/
   protocol/   versioned API schemas and types, shared by everything
   sdk/        TypeScript client SDK
 roles/        role templates (files, not code)
 docs/         the binding docs above
 ```
+
+- The phone apps are in `tippi-mobile`, and the relay is in `tippi-cloud`. Both are separate public repos.
 
 - New top-level folders or packages need a reason in the PR description. Default to adding to an existing one.
 - No `utils/`, `helpers/`, `common/` or `misc/` dumping grounds. Code lives next to the feature that uses it.
@@ -58,7 +58,7 @@ docs/         the binding docs above
 - Names say what something is, in plain English. No abbreviations beyond the common ones (`id`, `url`, `db`).
 - Comments explain **why**, never what. Public functions get one short doc line.
 
-### NestJS (engine, cloud, relay)
+### NestJS (engine, cloud)
 - Nest is the **transport and wiring layer only**: controllers, gateways, modules, dependency injection.
 - **Domain logic lives in plain TypeScript with no Nest imports.** That covers the task loop, journal, queue, sandbox, memory and policies. It must be testable without booting Nest.
 - Use the Fastify adapter.
@@ -67,14 +67,14 @@ docs/         the binding docs above
 - Load modules that aren't needed at startup lazily. CI fails the build if the engine takes 1.5 s or more to boot.
 
 ### Nuxt and Vue (web UI)
-- **SPA mode with static output only. No Nuxt server at runtime.** The build is served by the engine and bundled into the iOS app.
+- **SPA mode with static output only. No Nuxt server at runtime.** The build is served by the engine. Phones load it from there and keep a copy.
 - Vue 3 Composition API with `<script setup lang="ts">`. No Options API.
 - All engine calls go through `packages/sdk`, so there is one transport layer for HTTP, WebSocket and WebRTC.
 - State uses Nuxt composables (`useState`) by default. Add a store library only through a decisions doc update.
 - No UI component library until one is decided.
 
-### Swift (macOS and iOS)
-- Shells stay thin: window, web view, menu bar, notifications, OS integrations (computer use, push).
+### Swift (macOS)
+- The shell stays thin: window, web view, menu bar, notifications, OS integrations (computer use).
 - **No business logic in Swift.** If it isn't OS integration, it belongs in the engine.
 
 ## Architecture invariants
@@ -178,7 +178,7 @@ Change these only through a decisions doc update:
 
 | Purpose | Tool |
 | --- | --- |
-| API (engine, cloud, relay) | NestJS with the Fastify adapter |
+| API (engine, cloud) | NestJS with the Fastify adapter |
 | Web UI | Nuxt and Vue 3, SPA mode, static build |
 | Package manager | pnpm workspaces |
 | Lint and format | Biome. ESLint (`@nuxt/eslint`) only for `.vue` templates if Biome doesn't cover them |

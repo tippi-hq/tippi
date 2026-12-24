@@ -29,7 +29,7 @@ async function unpair() {
     <SettingsRow
       label="Pair a phone"
       wrap
-      description="Chat with your agents and approve what they do from the tippi app for iPhone or Android."
+      description="Chat with your agents and approve what they do from the tippi app for iPhone."
     >
       <UButton label="Pair a phone" color="neutral" variant="soft" size="xs" @click="pairingOpen = true" />
     </SettingsRow>

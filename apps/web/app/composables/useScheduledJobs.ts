@@ -1,6 +1,9 @@
 import type { Message, ScheduledJob, ServerEvent } from '@tippi/protocol';
 import type { Calendar } from '~/composables/schedules';
 
+/** A phone may have only so many requests open, and a chat can be full of jobs. */
+const READS_AT_ONCE = 8;
+
 /** Scheduled jobs seen so far, by id, kept live from engine events. */
 export function useScheduledJobs() {
   const jobs = useState<Record<string, ScheduledJob>>('scheduled-jobs', () => ({}));
@@ -25,7 +28,10 @@ export function useScheduledJobs() {
       ),
     );
     const wanted = fresh ? [...ids] : [...ids].filter((id) => !jobs.value[id]);
-    put(await Promise.all(wanted.map((id) => tippi.scheduledJobs.get(id))));
+    for (let at = 0; at < wanted.length; at += READS_AT_ONCE) {
+      const some = wanted.slice(at, at + READS_AT_ONCE);
+      put(await Promise.all(some.map((id) => tippi.scheduledJobs.get(id))));
+    }
   }
 
   /** A run's task changing state moves its job between running, waiting and done. */

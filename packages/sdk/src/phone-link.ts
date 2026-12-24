@@ -53,13 +53,18 @@ export function fetchThrough(link: PhoneLink): typeof fetch {
     const body = await base64Of(init?.body);
     signal?.throwIfAborted();
     const id = toBase64(crypto.getRandomValues(new Uint8Array(16)), { url: true });
-    const answer = Promise.withResolvers<Response>();
+    let resolve = (_: Response) => {};
+    let reject = (_: unknown) => {};
+    // `Promise.withResolvers` came with iOS 17.4, and the app runs on 17.0.
+    const answer = new Promise<Response>((...settle) => {
+      [resolve, reject] = settle;
+    });
     let content: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>> | undefined;
 
     const end = (reason: unknown) => {
       if (!waiting.delete(id)) return;
       signal?.removeEventListener('abort', cancel);
-      answer.reject(reason);
+      reject(reason);
       content?.error(reason);
     };
     const cancel = () => {
@@ -76,9 +81,7 @@ export function fetchThrough(link: PhoneLink): typeof fetch {
           },
           cancel,
         });
-        answer.resolve(
-          new Response(WITHOUT_BODY.includes(status) ? null : stream, { status, headers }),
-        );
+        resolve(new Response(WITHOUT_BODY.includes(status) ? null : stream, { status, headers }));
       }
       if (message.body) content?.enqueue(fromBase64(message.body));
       if (message.more) return;
@@ -94,7 +97,7 @@ export function fetchThrough(link: PhoneLink): typeof fetch {
     link.postMessage(
       JSON.stringify({ type: 'request', id, method, path: pathname + search, headers, body }),
     );
-    return answer.promise;
+    return answer;
   };
 }
 

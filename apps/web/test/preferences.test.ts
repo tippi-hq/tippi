@@ -36,6 +36,17 @@ const engine = {
     },
   },
 };
+const phone = { is: false };
+const inPhone = new Map<string, string>();
+const answers = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+  getItem: (key: string) => inPhone.get(key) ?? null,
+  setItem: (key: string, value: string) => void inPhone.set(key, value),
+  removeItem: (key: string) => void inPhone.delete(key),
+});
+vi.stubGlobal('savedAnswers', {
+  put: async (path: string, text: string) => void answers.set(path, text),
+});
 vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   if (!states.has(key)) states.set(key, ref(init()));
   return states.get(key);
@@ -50,6 +61,7 @@ vi.stubGlobal('errorMessage', (error: Error) => error.message);
 async function open() {
   states.clear();
   vi.resetModules();
+  vi.stubGlobal('onPhone', phone.is);
   const { usePreferences } = await import('../app/composables/usePreferences.js');
   return usePreferences();
 }
@@ -71,6 +83,38 @@ describe('preferences', () => {
     asked.length = 0;
     sent.length = 0;
     toasts.length = 0;
+    phone.is = false;
+    inPhone.clear();
+    answers.clear();
+  });
+
+  it('keeps on a phone what was typed while the computer was off, and sends it later', async () => {
+    phone.is = true;
+    failing = () => true;
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const draft = { text: 'Half a thought', filesId: null };
+    (await launch()).remember({ drafts: { a: draft } });
+    await settled();
+    const again = await launch();
+    expect(again.preferences.value.drafts).toEqual({ a: draft });
+    failing = () => false;
+    await again.flush();
+    expect(kept.drafts).toEqual({ a: draft });
+    expect(inPhone.size).toBe(0);
+  });
+
+  it('opens on a phone without a draft that was sent, though the computer is off', async () => {
+    phone.is = true;
+    kept = { ...kept, drafts: { a: { text: 'transfer 500', filesId: null } } };
+    (await launch()).remember({ drafts: { a: null } });
+    await settled();
+    expect(JSON.parse(answers.get('/v1/preferences') ?? '').drafts).toEqual({});
+  });
+
+  it('keeps nothing on a computer', async () => {
+    (await launch()).remember({ drafts: { a: { text: 'x', filesId: null } } });
+    await settled();
+    expect(inPhone.size + answers.size).toBe(0);
   });
 
   it('keeps the text size picked across a restart', async () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Settings on a phone: a list that leads to each screen, and what only the computer can do. */
-const connected = useEngineConnected();
+const offline = useEngineOffline();
 
 const MANAGE = [
   { label: 'General', icon: 'i-tabler-adjustments-horizontal', to: '/settings/general' },
@@ -22,11 +22,11 @@ const ON_COMPUTER = [
 <template>
   <SettingsPage title="Settings" back="/chats">
     <SettingsSection title="Paired">
-      <SettingsRow label="This Mac">
+      <SettingsRow label="Your Mac">
         <template #leading><UIcon name="i-tabler-device-laptop" class="size-4 text-(--icon)" /></template>
         <span class="flex items-center gap-1.5 text-[12px] text-(--text-3)">
-          <span class="size-1.5 rounded-full" :class="connected ? 'bg-(--add)' : 'bg-(--dot-off)'" />
-          {{ connected ? 'Online' : 'Offline' }}
+          <span class="size-1.5 rounded-full" :class="offline ? 'bg-(--dot-off)' : 'bg-(--add)'" />
+          {{ offline ? 'Offline' : 'Online' }}
         </span>
       </SettingsRow>
       <button type="button" class="block w-full text-left" @click="openMachines">

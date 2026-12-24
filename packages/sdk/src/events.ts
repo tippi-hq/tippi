@@ -31,6 +31,8 @@ export function subscribeEvents(options: EventStreamOptions): () => void {
   let close: () => void = () => undefined;
 
   const connect = () => {
+    clearTimeout(timer);
+    timer = undefined;
     const handlers: Handlers = {
       onOpen: () => {
         retryMs = 500;
@@ -49,10 +51,17 @@ export function subscribeEvents(options: EventStreamOptions): () => void {
     };
     close = options.fetch ? openLines(options.fetch, url, handlers) : openSocket(url, handlers);
   };
+  // A phone back on screen, or a computer just woken, doesn't wait out what is left of the pause.
+  const page = globalThis.document;
+  const onVisible = () => {
+    if (page.visibilityState === 'visible' && timer !== undefined) connect();
+  };
+  page?.addEventListener('visibilitychange', onVisible);
   connect();
 
   return () => {
     closed = true;
+    page?.removeEventListener('visibilitychange', onVisible);
     clearTimeout(timer);
     close();
   };

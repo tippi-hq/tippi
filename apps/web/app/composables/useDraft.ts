@@ -129,6 +129,23 @@ export function discardDraft(key: string) {
   saveNow();
 }
 
+/** Adds to a draft that may not be open, after what is in it. */
+export async function addToDraft(key: string, text: string, files: File[]) {
+  const stored = usePreferences().preferences.value.drafts[key];
+  const kept = stored?.filesId ? await loadDraftFiles(key, stored.filesId) : [];
+  const { filesId: _, ...saved } = stored ?? { text: '' };
+  const current = drafts.get(key) ?? { ...saved, files: kept };
+  const next = {
+    ...current,
+    text: [current.text, text].filter(Boolean).join('\n\n'),
+    files: [...current.files, ...files],
+  };
+  drafts.set(key, next);
+  if (next.files.length) saveFiles(key, next.files);
+  unsaved.add(key);
+  saveNow();
+}
+
 /** The draft for `key`, a chat's ID or NEW_CHAT_DRAFT, as fields to bind the message box to. */
 export function useDraft(key: () => string) {
   watch(

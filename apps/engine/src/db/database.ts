@@ -29,6 +29,7 @@ import * as chatArtifacts from './migrations/0025-chat-artifacts.js';
 import * as defaultTools from './migrations/0026-default-tools.js';
 import * as onePreferencesRow from './migrations/0027-one-preferences-row.js';
 import * as phones from './migrations/0028-phones.js';
+import * as messageSendId from './migrations/0029-message-send-id.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -73,6 +74,7 @@ export const migrations: Record<string, Migration> = {
   '0026-default-tools': defaultTools,
   '0027-one-preferences-row': onePreferencesRow,
   '0028-phones': phones,
+  '0029-message-send-id': messageSendId,
 };
 
 const INT8_OID = 20;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Attachment } from '@tippi/protocol';
+import type { Attachment, Session } from '@tippi/protocol';
 
 // A new chat. The first run goes to setup first (J1), and with no agent yet, to hiring one (J2).
 const tippi = useTippi();
@@ -9,6 +9,7 @@ const { listed, upsert } = useSessions();
 const { open: openTab } = useChatTabs();
 const { projects, loaded: projectsLoaded, refresh: refreshProjects } = useProjects();
 const lastProject = useLastProject();
+const outbox = useOutbox();
 
 const { text: prompt, files, agentId } = useDraft(() => NEW_CHAT_DRAFT);
 const sending = ref(false);
@@ -37,6 +38,7 @@ const choices = computed(() =>
 const agentActive = computed(() => choices.value.some((choice) => choice.value === agentId.value));
 
 const { newChatAgent } = usePreferences();
+const offline = useEngineOffline();
 
 /**
  * The draft's agent while it's still active, else the one chosen in Settings, else the agent of the
@@ -49,6 +51,14 @@ function defaultAgent() {
   return listed.value.find((session) => active.has(session.agentId))?.agentId ?? choices.value[0]?.value;
 }
 
+async function sendFirst(session: Session, content: string) {
+  // The answer to a phone may be lost, and trying again must not send the message twice.
+  if (onPhone) return outbox.add({ sessionId: session.id, content, files: files.value });
+  const attachments: Attachment[] = [];
+  for (const file of files.value) attachments.push(await tippi.sessions.upload(session.id, file, file.name));
+  await tippi.sessions.send(session.id, { content, attachments });
+}
+
 async function send() {
   const content = prompt.value.trim() || (files.value.length ? 'See the attached files.' : '');
   if (!content || !agentId.value || !agentActive.value) return;
@@ -56,9 +66,7 @@ async function send() {
   try {
     const session = await tippi.sessions.create({ agentId: agentId.value, projectId: project.value?.id });
     upsert(session);
-    const attachments: Attachment[] = [];
-    for (const file of files.value) attachments.push(await tippi.sessions.upload(session.id, file, file.name));
-    await tippi.sessions.send(session.id, { content, attachments });
+    await sendFirst(session, content);
     openTab(session.id);
     await navigateTo(`/chat/${session.id}`);
     // After leaving, so the box doesn't empty while the chat opens.
@@ -133,8 +141,8 @@ watch(
             v-model="prompt"
             v-model:files="files"
             :status="sending ? 'submitted' : 'ready'"
-            :disabled="!agentActive"
-            :placeholder="choices.length ? 'Ask, or attach files' : `No agent is switched on in ${project?.name ?? 'this project'}`"
+            :disabled="!agentActive || (onPhone && offline)"
+            :placeholder="onPhone && offline ? 'Starting a chat needs your Mac to be on' : choices.length ? 'Ask, or attach files' : `No agent is switched on in ${project?.name ?? 'this project'}`"
             focus-on-open
             @submit="send"
           >

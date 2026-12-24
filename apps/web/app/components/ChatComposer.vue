@@ -12,6 +12,12 @@ const prompt = defineModel<string>({ required: true });
 const files = defineModel<File[]>('files', { required: true });
 const { sendWith } = usePreferences();
 const chatPrompt = useTemplateRef('chatPrompt');
+const offline = useEngineOffline();
+/** A phone sends only with the button, so while a reply is written it stops that or sends, as fits. */
+const button = computed(() => {
+  const canSend = offline.value || prompt.value.trim() || files.value.length;
+  return onPhone && props.status === 'streaming' && canSend ? 'ready' : props.status;
+});
 // Autofocus only runs on mount, and the box mounts disabled until its agent is known. A draft
 // brought back is focused too, with the cursor after it, ready to carry on typing.
 watch(
@@ -56,7 +62,7 @@ watch(
         <slot name="agent" />
       </div>
       <UChatPromptSubmit
-        :status="status"
+        :status="button"
         color="primary"
         variant="solid"
         icon="i-tabler-arrow-up"

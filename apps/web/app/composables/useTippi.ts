@@ -2,7 +2,10 @@ import { fetchThrough, phoneLink, TippiApiError, TippiClient } from '@tippi/sdk'
 
 const phone = phoneLink();
 /** How the page reaches the engine from a phone app. Undefined on a computer. */
-export const phoneFetch = phone && fetchThrough(phone);
+export const phoneLinkFetch = phone && fetchThrough(phone);
+/** The same, with what was last answered for when the computer is off. */
+const phoneFetch =
+  phoneLinkFetch && keepingAnswers(phoneLinkFetch, savedAnswers, () => useEngineConnected().value);
 
 let client: TippiClient | undefined;
 

@@ -41,6 +41,27 @@ describe('fetch through a phone app', () => {
     await expect(reading).rejects.toMatchObject({ status: 409, message: 'Not now' });
   });
 
+  it('says why something was refused although the link has no words for it', async () => {
+    const client = new TippiClient({ baseUrl: 'tippi-app://app', fetch: fetchIt });
+    const reading = client.preferences.get();
+    const { id } = await latest();
+    tell({ type: 'response', id, status: 413, headers: {} });
+    await expect(reading).rejects.toMatchObject({ status: 413, message: 'It is too large' });
+  });
+
+  it('works where the web view has no `Promise.withResolvers`, as in iOS 17.0', async () => {
+    const { withResolvers } = Promise;
+    Reflect.deleteProperty(Promise, 'withResolvers');
+    try {
+      const asking = fetchIt('tippi-app://app/v1/x');
+      const { id } = await latest();
+      tell({ type: 'response', id, status: 204, headers: {} });
+      expect((await asking).status).toBe(204);
+    } finally {
+      Promise.withResolvers = withResolvers;
+    }
+  });
+
   it('sends bytes as they are, however many', async () => {
     const bytes = new Uint8Array(100_000).map((_, at) => at % 256);
     void fetchIt('tippi-app://app/v1/x?name=a%20b', { method: 'POST', body: new Blob([bytes]) });
@@ -141,6 +162,35 @@ describe('fetch through a phone app', () => {
     expect(asked.at(-1)?.type).toBe('cancel');
     await vi.advanceTimersByTimeAsync(20_000);
     expect(asked).toHaveLength(3);
+    vi.useRealTimers();
+  });
+
+  it('connects again at once when the page is back on screen', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+    vi.stubGlobal('document', page);
+    const stop = subscribeEvents({
+      baseUrl: 'tippi-app://app',
+      fetch: fetchIt,
+      onEvent: () => undefined,
+    });
+    const show = async () => {
+      page.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await vi.advanceTimersByTimeAsync(0);
+    tell({ type: 'cancel', id: asked.at(-1)?.id });
+    await show();
+    expect(asked).toHaveLength(1);
+    page.visibilityState = 'visible';
+    await show();
+    expect(asked).toHaveLength(2);
+    // Not a second one beside it, now or when the pause would have ended.
+    await show();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(asked).toHaveLength(2);
+    stop();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 });

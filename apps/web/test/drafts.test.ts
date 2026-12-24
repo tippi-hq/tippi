@@ -188,6 +188,20 @@ describe('drafts', () => {
     expect(chat.files.value).toEqual([]);
   });
 
+  it('takes more text and files after what a draft has, though its chat isn’t open', async () => {
+    storeFiles('A', 'set', [file('old.txt', 3)]);
+    store('A', 'old', 'set');
+    await drafts.addToDraft('A', 'new', [file('new.txt', 3)]);
+    await drafts.addToDraft('B', 'only', []);
+    await settle();
+    await reload();
+    const chat = open('A');
+    await settle();
+    expect(chat.text.value).toBe('old\n\nnew');
+    expect(chat.files.value.map((each) => each.name)).toEqual(['old.txt', 'new.txt']);
+    expect(open('B').text.value).toBe('only');
+  });
+
   it('emptying the box removes the stored draft', () => {
     const chat = open('A');
     chat.text.value = 'Never mind';

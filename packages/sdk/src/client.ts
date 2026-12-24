@@ -390,7 +390,10 @@ export class TippiClient {
     if (!response.ok) {
       const error = ErrorBody.safeParse(json);
       const message =
-        (error.success && (error.data.error ?? error.data.message)) || response.statusText;
+        (error.success && (error.data.error ?? error.data.message)) ||
+        response.statusText ||
+        // A phone's link has no words for a status.
+        (response.status === 413 ? 'It is too large' : `The request failed (${response.status})`);
       throw new TippiApiError(response.status, message);
     }
     return schema.parse(json);

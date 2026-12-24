@@ -5,11 +5,12 @@ import type { ChatActivity, Session } from '@tippi/protocol';
 const ALL = 'all';
 const STATUS: Record<ChatActivity, string> = { waiting: 'Waiting on you', running: 'Working' };
 
-const { listed, loadProject } = useSessions();
+const { listed, isKnown, loadProject } = useSessions();
 const { projects, find } = useProjects();
 const { activity } = useChatStatus();
 const { attempt } = useProjectActions();
-const connected = useEngineConnected();
+const offline = useEngineOffline();
+const { waiting } = useOutbox();
 const filter = useState('chats-filter', () => ALL);
 const now = useNow();
 
@@ -23,6 +24,9 @@ const chats = computed(() =>
   listed.value.filter((session) => filter.value === ALL || session.projectId === filter.value),
 );
 const statusOf = (session: Session) => {
+  const unsent = waiting.value.filter((message) => message.sessionId === session.id);
+  if (unsent.some((message) => message.state === 'refused')) return 'Not sent';
+  if (unsent.length) return 'Waiting to send';
   const doing = activity.value[session.id];
   return doing && STATUS[doing];
 };
@@ -79,11 +83,11 @@ watch(filters, (all) => {
         <button
           type="button"
           class="flex h-8 items-center gap-1.5 text-[12px] text-(--text-3)"
-          :aria-label="connected ? 'Mac, online. Switch or pair' : 'Mac, offline. Switch or pair'"
+          :aria-label="offline ? 'Mac, offline. Switch or pair' : 'Mac. Switch or pair'"
           @click="openMachines"
         >
-          <UIcon :name="connected ? 'i-tabler-device-laptop' : 'i-tabler-cloud-off'" class="size-3.5" />
-          {{ connected ? 'Mac' : 'Offline' }}
+          <UIcon :name="offline ? 'i-tabler-cloud-off' : 'i-tabler-device-laptop'" class="size-3.5" />
+          {{ offline ? 'Offline' : 'Mac' }}
         </button>
       </div>
     </header>
@@ -105,7 +109,7 @@ watch(filters, (all) => {
           <span class="self-start pt-1 text-[11.5px] text-(--text-3)">{{ age(session.updatedAt, now) }}</span>
         </NuxtLink>
       </li>
-      <li v-if="!chats.length" class="px-3.5 py-6 text-center text-[12.5px] text-(--text-3)">No chats yet.</li>
+      <li v-if="isKnown && !chats.length" class="px-3.5 py-6 text-center text-[12.5px] text-(--text-3)">No chats yet.</li>
     </ul>
   </div>
 </template>

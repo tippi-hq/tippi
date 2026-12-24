@@ -4,7 +4,7 @@ import {
   DEFAULT_APP_PREFERENCES,
   mergeChanges,
   type TextSize,
-  type UpdateAppPreferences,
+  UpdateAppPreferences,
 } from '@tippi/protocol';
 import { TippiApiError } from '@tippi/sdk';
 
@@ -17,8 +17,30 @@ type Setting = 'theme' | 'textSize' | 'sendWith' | 'newChatAgent';
 let saving = Promise.resolve();
 /** Changes on their way to the engine, oldest first. */
 const unsaved = new Set<UpdateAppPreferences>();
+/** A phone ends the app soon after it is put away, or is out of reach: it keeps these itself. */
+const UNSENT = 'tippi-unsent-preferences';
 /** Where the user left off since the last save: sent as one, once the changes before it are. */
-let waiting: UpdateAppPreferences | undefined;
+let waiting: UpdateAppPreferences | undefined = onPhone ? unsentBefore() : undefined;
+
+function unsentBefore(): UpdateAppPreferences | undefined {
+  try {
+    return UpdateAppPreferences.parse(JSON.parse(localStorage.getItem(UNSENT) ?? ''));
+  } catch {
+    // There was none.
+    return undefined;
+  }
+}
+
+function keepUnsent(change: UpdateAppPreferences | undefined) {
+  if (!onPhone) return;
+  try {
+    if (change) localStorage.setItem(UNSENT, JSON.stringify(change));
+    else localStorage.removeItem(UNSENT);
+  } catch (error) {
+    // The phone is full. It is still in this page.
+    console.warn('preferences.keep_failed', errorMessage(error));
+  }
+}
 /** For each read on its way, the changes its answer may be missing. */
 const reads = new Set<Set<UpdateAppPreferences>>();
 
@@ -32,6 +54,13 @@ export function usePreferences() {
   const tippi = useTippi();
   const toast = useToast();
   const preferences = useState<AppPreferences>('preferences', () => DEFAULT_APP_PREFERENCES);
+
+  async function save(change: UpdateAppPreferences) {
+    const kept = await tippi.preferences.update(change);
+    // What a phone opens with when the computer is off.
+    if (onPhone)
+      await savedAnswers.put('/v1/preferences', JSON.stringify(kept)).catch(() => undefined);
+  }
 
   /** Shows what the engine keeps, with the changes it may not have had yet when it answered. */
   async function load() {
@@ -62,7 +91,7 @@ export function usePreferences() {
         unsaved.add(change);
         saving = saving.then(async () => {
           try {
-            await tippi.preferences.update(change);
+            await save(change);
             unsaved.delete(change);
           } catch (error) {
             for (const changes of [unsaved, ...reads]) changes.delete(change);
@@ -86,6 +115,7 @@ export function usePreferences() {
   function remember(change: UpdateAppPreferences) {
     show(change);
     waiting = waiting ? mergeChanges(waiting, change) : change;
+    keepUnsent([...unsaved, waiting].reduce(mergeChanges));
     saving = saving.then(flush);
   }
 
@@ -96,7 +126,7 @@ export function usePreferences() {
     waiting = undefined;
     unsaved.add(change);
     try {
-      await tippi.preferences.update(change);
+      await save(change);
     } catch (error) {
       console.warn('preferences.save_failed', errorMessage(error));
       // Refused, it would be again; anything else may work next time.
@@ -105,6 +135,7 @@ export function usePreferences() {
       }
     } finally {
       unsaved.delete(change);
+      keepUnsent(waiting);
     }
   }
 

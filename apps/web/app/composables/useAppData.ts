@@ -27,6 +27,7 @@ export function useAppData() {
         .map((session) => session.id),
     );
     dropTabs((tab) => gone.has(tab) || tabProject(tab) === projectId);
+    if (onPhone) for (const id of gone) await dropWaiting(id);
     await refreshSessions();
     const id = String(route.params.id ?? '');
     if (
@@ -35,6 +36,12 @@ export function useAppData() {
     ) {
       await navigateTo('/');
     }
+  }
+
+  const { load: loadPreferences, flush: flushPreferences } = usePreferences();
+  if (onPhone) {
+    useSavedChats();
+    onMounted(useOutbox().start);
   }
 
   function refresh() {
@@ -46,6 +53,8 @@ export function useAppData() {
       updates.refresh(),
       // The engine tells a phone nothing about the pairings.
       onPhone || refreshPhones(),
+      // Read before the app showed, on a phone perhaps from what it had saved.
+      onPhone && loadPreferences().then(flushPreferences),
     ]);
   }
 

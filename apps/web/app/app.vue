@@ -27,6 +27,11 @@ if (onPhone) {
     },
   });
 }
+/** Changes when a phone's page has to be read again: what it shows may be older than the computer's. */
+const reads = ref(0);
+const connected = useEngineConnected();
+if (onPhone) watch(connected, (isConnected) => isConnected && takeStale() && reads.value++);
+const pageKey = ({ path }: { path: string }) => (isChatScreen(path) ? path : `${path} ${reads.value}`);
 watchEffect(() => {
   if (onPhone) return;
   const zoom = TEXT_ZOOM[textSize.value];
@@ -51,7 +56,7 @@ document.addEventListener('focusin', (event) => {
 <template>
   <UApp>
     <NuxtLayout :name="onPhone ? 'phone' : 'default'">
-      <NuxtPage />
+      <NuxtPage :page-key="onPhone ? pageKey : undefined" />
     </NuxtLayout>
   </UApp>
 </template>

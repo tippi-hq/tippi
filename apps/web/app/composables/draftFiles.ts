@@ -1,44 +1,5 @@
-/** Files attached to unsent messages, kept in IndexedDB: local storage holds only strings. */
-const DATABASE = 'tippi-drafts';
-const STORE = 'files';
-
-let database: Promise<IDBDatabase> | undefined;
-
-function openDatabase(): Promise<IDBDatabase> {
-  database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  }).catch((error: unknown) => {
-    // Opening again later may work.
-    database = undefined;
-    throw error;
-  });
-  return database;
-}
-
-async function inStore(
-  mode: IDBTransactionMode,
-  run: (store: IDBObjectStore) => IDBRequest,
-): Promise<unknown> {
-  let transaction: IDBTransaction;
-  try {
-    transaction = (await openDatabase()).transaction(STORE, mode);
-  } catch (error) {
-    // WebKit closes the connection while the app is suspended; open a new one, once.
-    if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error;
-    database = undefined;
-    transaction = (await openDatabase()).transaction(STORE, mode);
-  }
-  return new Promise((resolve, reject) => {
-    const request = run(transaction.objectStore(STORE));
-    // Settled by the transaction, not the request: a write that runs out of space fails only
-    // when the transaction commits.
-    transaction.oncomplete = () => resolve(request.result);
-    transaction.onabort = () => reject(transaction.error ?? request.error);
-  });
-}
+/** Files attached to unsent messages. */
+const inStore = pageStore('tippi-drafts', 'files');
 
 /**
  * A draft's stored files. Any but the set `id` names read as none: launched on a port it had

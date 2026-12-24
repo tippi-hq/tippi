@@ -91,6 +91,9 @@ export class ChatService {
     const sent = await transaction(this.deps.db, async (tx) => {
       const session = await chat.lockSession(tx, tenantId, sessionId);
       if (!session) throw new ChatError('Session not found', 'not-found');
+      // Before anything that may have changed since: it was sent, whatever holds now.
+      const before = input.sendId && (await chat.findSent(tx, tenantId, sessionId, input.sendId));
+      if (before) return { ...before, projectId: session.projectId };
       if (session.archivedAt !== null) throw new ChatError(ARCHIVED, 'conflict');
       const agent = await agents.get(tenantId, session.agentId, tx);
       if (agent?.status !== 'active') {
@@ -109,6 +112,7 @@ export class ChatService {
         content: input.content,
         attachments: input.attachments,
         status: 'complete',
+        sendId: input.sendId,
       });
       const reply = await this.#startReply(
         tx,

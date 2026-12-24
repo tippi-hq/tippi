@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -583,6 +584,38 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     for (const each of sent) await reply(each.reply.id, 'complete');
     const users = (await chat.listMessages(TENANT, session.id)).filter((m) => m.author === 'user');
     expect(users.map((message) => message.content).sort()).toEqual(['Hello', 'Hi']);
+  });
+
+  it('adds a message sent again after its answer was lost only once', async () => {
+    const { agent, session: hired } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const openChat = () =>
+      transaction(harness.db, (tx) =>
+        chat.createSession(tx, {
+          tenantId: TENANT,
+          projectId: hired.projectId,
+          agentId: agent.id,
+          title: UNTITLED,
+        }),
+      );
+    const session = await openChat();
+    const message = { content: 'Hi', attachments: [], sendId: randomUUID() };
+    const [first, again] = await Promise.all([
+      service.send(TENANT, session.id, message),
+      service.send(TENANT, session.id, message),
+    ]);
+    expect(again.message.id).toBe(first.message.id);
+    expect(again.reply.id).toBe(first.reply.id);
+    // It was sent, whatever has happened to the chat since.
+    await chat.updateSession(TENANT, session.id, { archived: true });
+    expect((await service.send(TENANT, session.id, message)).message.id).toBe(first.message.id);
+    expect(await chat.listMessages(TENANT, session.id)).toHaveLength(2);
+
+    // The ID is the message's own, not its words, and counts in its own chat alone.
+    const other = await openChat();
+    const elsewhere = await service.send(TENANT, other.id, message);
+    expect(elsewhere.message.sessionId).toBe(other.id);
+    await service.send(TENANT, other.id, { ...message, sendId: randomUUID() });
+    expect(await chat.listMessages(TENANT, other.id)).toHaveLength(4);
   });
 
   it('renames and archives a chat, leaving its place and read state as they were', async () => {

@@ -115,6 +115,8 @@ export const Message = z.object({
   seq: z.number().int().optional(),
   attachments: z.array(Attachment),
   status: MessageStatus,
+  /** What the app that sent it called it, to know its own message by. */
+  sendId: z.string().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -123,6 +125,8 @@ export type Message = z.infer<typeof Message>;
 export const SendMessage = z.object({
   content: z.string().min(1).max(100_000),
   attachments: z.array(Attachment).max(20).default([]),
+  /** New for each message. One sent again with the same ID, after its answer was lost, isn't added twice. */
+  sendId: z.uuid().optional(),
 });
 export type SendMessage = z.infer<typeof SendMessage>;
 

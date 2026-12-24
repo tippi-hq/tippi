@@ -62,6 +62,7 @@ export interface NewMessage {
   content: string;
   attachments: Attachment[];
   status: Message['status'];
+  sendId?: string;
   /** An empty start, such as a reply's: it leaves the chat as read or unread as it was. */
   quiet?: boolean;
   /** Cards and run headers; tool steps are added as the reply is written. */
@@ -127,6 +128,7 @@ function messageFromRow(row: MessageWithTask): Message {
     steps: [...oldSteps, ...parseJson(Steps, row.steps, 'messages.steps')],
     attachments: parseJson(Attachments, row.attachments, 'messages.attachments'),
     status: statusOf(row),
+    ...(row.send_id !== null && { sendId: row.send_id }),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -305,6 +307,34 @@ export class ChatStore {
     await query.orderBy('created_at').orderBy('id').forUpdate().execute();
   }
 
+  /** The message sent with this ID and the reply to it, if it is here already. */
+  async findSent(
+    tx: Tx,
+    tenantId: string,
+    sessionId: string,
+    sendId: string,
+  ): Promise<{ message: Message; reply: Message } | undefined> {
+    const sent = await tx.db
+      .selectFrom('messages')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', sessionId)
+      .where('send_id', '=', sendId)
+      .executeTakeFirst();
+    if (!sent) return undefined;
+    const answered = await tx.db
+      .selectFrom('messages')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('reply_to', '=', sent.id)
+      .orderBy('created_at')
+      .orderBy('id')
+      .executeTakeFirst();
+    const message = await this.getMessage(tenantId, sent.id, tx);
+    const reply = answered && (await this.getMessage(tenantId, answered.id, tx));
+    return message && reply ? { message, reply: this.live.current(reply) } : undefined;
+  }
+
   async insertMessage(tx: Tx, message: NewMessage): Promise<Message> {
     const now = this.clock.now();
     const row: MessageRow = {
@@ -320,6 +350,7 @@ export class ChatStore {
       steps: '[]',
       attachments: JSON.stringify(message.attachments),
       status: message.status,
+      send_id: message.sendId ?? null,
       created_at: now,
       updated_at: now,
     };

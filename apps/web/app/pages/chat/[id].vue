@@ -20,6 +20,8 @@ const sessionId = computed(() => String(route.params.id));
 const tippi = useTippi();
 const toast = useToast();
 const connected = useEngineConnected();
+const offline = useEngineOffline();
+const outbox = useOutbox();
 const { sessions, refresh: refreshSessions } = useSessions();
 const { open: openTab, close: closeTab } = useChatTabs();
 const macNotifications = useMacNotifications();
@@ -33,6 +35,8 @@ const appMode = usePermissionMode();
 const agent = ref<Agent>();
 const messages = ref<Message[]>([]);
 const approvals = ref<Approval[]>([]);
+/** The computer is off, and this phone never read the chat. */
+const isMissing = ref(false);
 /** The message being written, and files for it, uploaded when it is sent (CHAT-3). */
 const { text: prompt, files } = useDraft(() => sessionId.value);
 const sending = ref(false);
@@ -61,6 +65,11 @@ const timeline = computed(() =>
     ...approvals.value.map((approval) => ({ kind: 'approval' as const, id: approval.id, at: approval.createdAt, approval })),
   ].sort((a, b) => a.at - b.at),
 );
+/** What this phone still has to send here. One may have arrived although its answer was lost. */
+const waiting = computed(() => {
+  const arrived = new Set(messages.value.map((message) => message.sendId));
+  return outbox.waiting.value.filter((each) => each.sessionId === sessionId.value && !arrived.has(each.id));
+});
 const status = computed(() => {
   if (sending.value) return 'submitted';
   return streamingReply.value ? 'streaming' : 'ready';
@@ -79,6 +88,7 @@ const placeholder = computed(() => {
   if (archived.value) return 'This chat is archived';
   if (agent.value?.status === 'paused') return `${agent.value.name} is paused`;
   if (switchedOff.value && agent.value && project.value) return `${agent.value.name} is switched off in ${project.value.name}`;
+  if (onPhone && offline.value) return 'Message sends when your Mac is back';
   return undefined;
 });
 const agentLabel = computed(() => {
@@ -114,22 +124,46 @@ async function loadArtifacts() {
   if (id === sessionId.value) artifacts.value = found;
 }
 
-/** Live events that came while the chat was read, one list per read: applied again to what it read. */
-const arrivedWhileLoading = new Set<LiveEvent[]>();
+/** What came while the chat was read, one list per read: applied again to what it read. */
+const arrivedWhileLoading = new Set<(LiveEvent | Message | Approval)[]>();
+function arrive(what: LiveEvent | Message | Approval) {
+  for (const arrived of arrivedWhileLoading) arrived.push(what);
+}
 
-async function load() {
+/** The read that was started last. One that ends after it says what was, not what is. */
+let latestRead: Promise<void> = Promise.resolve();
+function load(): Promise<void> {
+  const read = readChat(() => latestRead === read);
+  latestRead = read;
+  return read;
+}
+
+async function readChat(isLatest: () => boolean): Promise<void> {
   const id = sessionId.value;
-  const arrived: LiveEvent[] = [];
+  const arrived: (LiveEvent | Message | Approval)[] = [];
   arrivedWhileLoading.add(arrived);
   try {
-    [messages.value, approvals.value] = await Promise.all([
+    const [found, asked] = await Promise.all([
       tippi.sessions.messages(id),
       tippi.approvals.list(id),
       loadArtifacts(),
       appMode.load(),
     ]);
-    for (const event of arrived) applyLive(event);
+    if (!isLatest()) return latestRead;
+    messages.value = withArrived(found, arrived.filter((each) => 'author' in each));
+    approvals.value = asked;
+    for (const each of arrived) {
+      if ('type' in each) applyLive(each);
+      else if ('action' in each) upsertIn(approvals.value, each);
+    }
+    isMissing.value = false;
   } catch (error) {
+    if (!isLatest()) return latestRead;
+    // The connection coming back reads it again.
+    if (onPhone && wasLost(error)) {
+      if (id === sessionId.value && !messages.value.length) isMissing.value = true;
+      return;
+    }
     // Deleted, perhaps while this app wasn't listening: its tab closes, as on the delete itself.
     if (!(error instanceof TippiApiError && error.status === 404)) throw error;
     // Not the chat shown before it, while the tab closes.
@@ -142,9 +176,12 @@ async function load() {
   } finally {
     arrivedWhileLoading.delete(arrived);
   }
-  await scheduledJobs.loadFor(messages.value, true);
+  // A phone may have the chat, but not the jobs in it.
+  if (onPhone) act(() => scheduledJobs.loadFor(messages.value, true));
+  else await scheduledJobs.loadFor(messages.value, true);
   if (!session.value) await refreshSessions();
-  if (session.value && agent.value?.id !== session.value.agentId) {
+  // On a phone, what it saved may be older than what the computer says now.
+  if (session.value && (onPhone || agent.value?.id !== session.value.agentId)) {
     agent.value = await tippi.agents.get(session.value.agentId);
   }
 }
@@ -163,12 +200,14 @@ function onEvent(event: ServerEvent) {
     return;
   }
   if (event.type === 'approval' && event.approval.sessionId === sessionId.value) {
+    arrive(event.approval);
     upsertIn(approvals.value, event.approval);
     // A step only the user can do happens in the live view.
     if (!onPhone && event.approval.status === 'pending' && event.approval.action.handover) openPane('browser');
     return;
   }
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
+    arrive(event.message);
     upsert(event.message);
     scheduledJobs.loadFor([event.message]);
     const made = event.message.author === 'agent' && event.message.attachments.at(-1);
@@ -179,7 +218,7 @@ function onEvent(event: ServerEvent) {
   }
   if (event.type !== 'message.delta' && event.type !== 'message.step') return;
   if (event.sessionId !== sessionId.value) return;
-  for (const arrived of arrivedWhileLoading) arrived.push(event);
+  arrive(event);
   applyLive(event);
 }
 
@@ -197,17 +236,26 @@ function applyLive(event: LiveEvent) {
   else target.steps[index] = event.step;
 }
 
-async function act(action: () => Promise<unknown>) {
+/** Returns whether it worked. */
+async function act(action: () => Promise<unknown>): Promise<boolean> {
   try {
     await action();
+    return true;
   } catch (error) {
     toast.add({ title: 'That didn’t work', description: errorMessage(error), color: 'error' });
+    return false;
   }
 }
 
 async function send() {
   const content = prompt.value.trim() || (files.value.length ? 'See the attached files.' : '');
   if (!content) return;
+  if (onPhone) {
+    // The user may open another chat before it is stored.
+    const id = sessionId.value;
+    if (await act(() => outbox.add({ sessionId: id, content, files: files.value }))) discardDraft(id);
+    return;
+  }
   sending.value = true;
   await act(async () => {
     const attachments: Attachment[] = [];
@@ -220,6 +268,13 @@ async function send() {
     discardDraft(sessionId.value);
   });
   sending.value = false;
+}
+
+/** Back into the box, before anything that was typed since. */
+async function editWaiting(message: WaitingMessage) {
+  await outbox.drop(message.id);
+  prompt.value = [message.content, prompt.value].filter(Boolean).join('\n\n');
+  files.value = [...message.files, ...files.value];
 }
 
 function decide(approval: Approval, answer: DecideApproval) {
@@ -264,6 +319,14 @@ async function scrollToFocus() {
   document.getElementById(focus)?.scrollIntoView({ block: 'center' });
 }
 
+outbox.onSent((message, reply) => {
+  if (message.sessionId !== sessionId.value) return;
+  arrive(message);
+  arrive(reply);
+  upsert(message);
+  // Live events may have taken it further by now.
+  if (!messages.value.some((each) => each.id === reply.id)) upsert(reply);
+});
 useEngineEvents(onEvent);
 useEngineEvents(scheduledJobs.onEvent);
 // Events missed while disconnected are read again, never assumed.
@@ -342,6 +405,7 @@ onUnmounted(() => {
             </template>
           </template>
         </TopBar>
+        <OfflineNote v-if="onPhone && offline" class="mx-3 mt-2.5 shrink-0" />
         <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto select-text">
           <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 max-md:px-3.5 pt-6 pb-5 wrap-break-word">
             <template v-for="entry in timeline" :key="entry.id">
@@ -369,6 +433,16 @@ onUnmounted(() => {
                 :agent-name="agent.name"
               />
             </template>
+            <WaitingBubble
+              v-for="message in waiting"
+              :key="message.id"
+              :message="message"
+              @edit="act(() => editWaiting(message))"
+              @cancel="act(() => outbox.drop(message.id))"
+            />
+            <p v-if="isMissing" class="text-center text-[12.5px] text-(--text-3)">
+              This chat isn’t on your phone yet. It opens when your Mac is back.
+            </p>
           </div>
         </div>
 

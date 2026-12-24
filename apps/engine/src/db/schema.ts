@@ -151,6 +151,8 @@ export interface MessageRow {
   /** JSON: attached files, by project path. */
   attachments: string;
   status: string;
+  /** What the app that sent it called it, if it said. */
+  send_id: string | null;
   created_at: number;
   updated_at: number;
 }

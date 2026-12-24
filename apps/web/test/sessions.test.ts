@@ -10,6 +10,7 @@ const discardedDrafts: string[] = [];
 const slow = new Set<string>();
 /** Chats the latest of all leaves out: only their project's own list has them. */
 const older = new Set<string>();
+vi.stubGlobal('onPhone', false);
 vi.stubGlobal('computed', computed);
 vi.stubGlobal('discardDraft', (id: string) => discardedDrafts.push(id));
 vi.stubGlobal('useState', (key: string, init: () => unknown) => {
@@ -58,8 +59,11 @@ describe('sessions', () => {
   it('lists only chats that are not archived, and keeps the rest for their open tabs', async () => {
     engine.set('s1', chat('s1', 10));
     engine.set('s2', chat('s2', 20));
-    const { sessions, listed, refresh, update } = useSessions();
+    states.clear();
+    const { sessions, listed, isKnown, refresh, update } = useSessions();
+    expect(isKnown.value).toBe(false);
     await refresh();
+    expect(isKnown.value).toBe(true);
     expect(listed.value.map((session) => session.id)).toEqual(['s2', 's1']);
 
     await update('s2', { archived: true });

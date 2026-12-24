@@ -15,6 +15,8 @@ export function useSessions() {
   const sessions = useState<Session[]>('sessions', () => []);
   /** Projects shown that loaded their own chats: the latest chats of all projects leave some out. */
   const loaded = useState<string[]>('sessions.projects', () => []);
+  /** Until then nobody knows whether there are chats. */
+  const isKnown = useState('sessions.known', () => false);
   const listed = computed(() => sessions.value.filter((session) => session.archivedAt === null));
   const tippi = useTippi();
   const refresh = async () => {
@@ -28,6 +30,7 @@ export function useSessions() {
       (session) => loaded.value.includes(session.projectId) && !asked.includes(session.projectId),
     );
     sessions.value = [meanwhile, ...lists].reduce<Session[]>(mergeSessions, []);
+    isKnown.value = true;
   };
   const upsert = (session: Session) => {
     sessions.value = mergeSessions(sessions.value, [session]);
@@ -46,11 +49,12 @@ export function useSessions() {
   const forget = (id: string) => {
     sessions.value = sessions.value.filter((session) => session.id !== id);
     discardDraft(id);
+    if (onPhone) void dropWaiting(id);
   };
   /** Delete a chat for good, with its files and scheduled jobs. */
   const remove = async (id: string) => {
     await tippi.sessions.remove(id);
     forget(id);
   };
-  return { sessions, listed, refresh, upsert, loadProject, update, forget, remove };
+  return { sessions, listed, isKnown, refresh, upsert, loadProject, update, forget, remove };
 }

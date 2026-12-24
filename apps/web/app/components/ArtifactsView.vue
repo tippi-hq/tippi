@@ -131,7 +131,7 @@ function open() {
           aria-label="Version"
           :ui="{ base: 'h-6.5 shrink-0 text-(--text-2)', content: 'min-w-48' }"
         />
-        <UButton v-if="version" label="Open" color="neutral" variant="soft" class="h-6.5 shrink-0" @click="open" />
+        <UButton v-if="version && !onPhone" label="Open" color="neutral" variant="soft" class="h-6.5 shrink-0" @click="open" />
         <template v-if="mac.available && version">
           <UButton
             icon="i-tabler-grip-vertical"

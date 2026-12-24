@@ -7,6 +7,7 @@ let kept = fakePreferences();
 const visited: string[] = [];
 vi.stubGlobal('computed', computed);
 vi.stubGlobal('usePreferences', () => kept);
+vi.stubGlobal('onPhone', false);
 vi.stubGlobal('navigateTo', async (path: string) => {
   visited.push(path);
 });

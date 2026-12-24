@@ -23,12 +23,18 @@ export function useChatTabs() {
       .map(([tab]) => tab),
   );
 
+  // A phone shows one chat at a time, and what it opens isn't open on the computer.
   const open = (tab: string) => {
+    if (onPhone) return;
     if (!tabs.value.includes(tab)) remember({ tabs: { [tab]: Date.now() } });
   };
 
   /** Closes a tab; closing the one in view moves to its neighbour, or to a new chat. */
   async function close(tab: string, current: string | undefined) {
+    if (onPhone) {
+      if (tab === current) await navigateTo('/chats', { replace: true });
+      return;
+    }
     const index = tabs.value.indexOf(tab);
     // Already closed, as a deleted chat's tab is both on the event and when its page can't load.
     if (index === -1) return;

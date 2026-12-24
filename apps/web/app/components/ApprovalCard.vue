@@ -107,7 +107,7 @@ function sendPassword() {
     <template v-if="handover">
       <p class="text-[12.5px] text-(--text-2)">{{ HANDOVER_HELP[handover.reason] }}</p>
       <p v-if="pending && handover.reason === 'sign-in'" class="text-[12px] text-(--text-3)">
-        Remembered for every chat in this project, on this Mac only.
+        Remembered for every chat in this project, on {{ thisMac }} only.
       </p>
       <p v-if="pending && handover.reason === 'passkey'" class="text-[12px] text-(--text-3)">
         Pop the browser out and finish it there. Tabs reload, logins stay.

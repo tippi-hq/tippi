@@ -65,7 +65,7 @@ async function add() {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Add API key" description="Encrypted on this Mac. Never sent to our servers.">
+  <UModal v-model:open="open" title="Add API key" :description="`Encrypted on ${thisMac}. Never sent to our servers.`">
     <template #body>
       <form id="add-api-key" class="flex flex-col gap-3" @submit.prevent="add">
         <UFormField label="Provider">

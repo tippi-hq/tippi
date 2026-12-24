@@ -42,8 +42,8 @@ function rename(role: RoleSummary, name: string) {
 
 <template>
   <div class="flex flex-col gap-3">
-    <div class="flex items-center gap-3">
-      <div class="flex flex-1 gap-0.5">
+    <div class="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
+      <div class="flex flex-1 gap-0.5 max-md:-mx-2.5">
         <button
           v-for="option in CATEGORIES"
           :key="option.value"
@@ -57,7 +57,7 @@ function rename(role: RoleSummary, name: string) {
         </button>
       </div>
       <label
-        class="tp-field flex h-7 w-55 items-center gap-2 rounded-md border border-(--border-input) bg-(--input) px-2"
+        class="tp-field flex h-7 w-55 items-center gap-2 rounded-md max-md:w-full border border-(--border-input) bg-(--input) px-2"
       >
         <UIcon name="i-tabler-search" class="size-3.5 shrink-0 text-(--text-3)" />
         <span class="sr-only">Search roles</span>

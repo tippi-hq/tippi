@@ -152,7 +152,7 @@ async function clearAll() {
 
     <SettingsSection
       title="What agents remember"
-      :description="`${count}. Stored on this Mac.`"
+      :description="`${count}. Stored on ${thisMac}.`"
     >
       <template #action>
         <UButton label="Add memory" icon="i-tabler-plus" color="neutral" variant="soft" @click="openEditor()" />
@@ -167,7 +167,7 @@ async function clearAll() {
           placeholder="Search memories"
           aria-label="Search memories"
           :loading="loading"
-          class="w-55"
+          class="w-55 max-md:w-full"
         />
       </template>
       <p class="sr-only" aria-live="polite">{{ loading ? 'Searching' : `${shown.length} memories` }}</p>

@@ -37,6 +37,8 @@ const approvals = ref<Approval[]>([]);
 const { text: prompt, files } = useDraft(() => sessionId.value);
 const sending = ref(false);
 const paneOpen = ref(false);
+/** A phone lists the artifacts over the chat, and shows one on a screen of its own. */
+const listOpen = ref(false);
 const paneTab = ref('artifacts');
 /** What the chat's agents made for the user, last changed first (WS-8). */
 const artifacts = ref<Artifact[]>([]);
@@ -97,8 +99,13 @@ function showArtifact(next: ShownArtifact) {
 /** From its card in a reply. A narrow window has no side panel, so the file itself opens. */
 function openCard(next: ShownArtifact) {
   const version = findVersion(artifacts.value, next);
-  if (!version || !session.value || window.matchMedia('(min-width: 48rem)').matches) showArtifact(next);
+  if (!version || !session.value || onPhone || window.matchMedia('(min-width: 48rem)').matches) showArtifact(next);
   else openFile.openVersion(session.value.projectId, version);
+}
+
+function pickArtifact(next: ShownArtifact) {
+  listOpen.value = false;
+  showArtifact(next);
 }
 
 async function loadArtifacts() {
@@ -158,14 +165,16 @@ function onEvent(event: ServerEvent) {
   if (event.type === 'approval' && event.approval.sessionId === sessionId.value) {
     upsertIn(approvals.value, event.approval);
     // A step only the user can do happens in the live view.
-    if (event.approval.status === 'pending' && event.approval.action.handover) openPane('browser');
+    if (!onPhone && event.approval.status === 'pending' && event.approval.action.handover) openPane('browser');
     return;
   }
   if (event.type === 'message' && event.message.sessionId === sessionId.value) {
     upsert(event.message);
     scheduledJobs.loadFor([event.message]);
     const made = event.message.author === 'agent' && event.message.attachments.at(-1);
-    if (made) act(loadArtifacts).then(() => showArtifact({ path: made.path, versionId: made.versionId }));
+    // It would cover a phone's whole chat. There the reply's own card opens it.
+    if (made && onPhone) act(loadArtifacts);
+    else if (made) act(loadArtifacts).then(() => showArtifact({ path: made.path, versionId: made.versionId }));
     return;
   }
   if (event.type !== 'message.delta' && event.type !== 'message.step') return;
@@ -267,7 +276,7 @@ watch(
     await macNotifications.viewing(id);
     shown.value = undefined;
     await load();
-    paneOpen.value = artifacts.value.length > 0;
+    paneOpen.value = !onPhone && artifacts.value.length > 0;
     showFromLink();
     await scrollToFocus();
   },
@@ -305,12 +314,10 @@ onUnmounted(() => {
   <UDashboardPanel id="chat" :ui="{ body: 'flex-row gap-0 p-0 sm:gap-0 sm:p-0' }">
     <template #body>
       <div class="flex min-w-0 flex-1 flex-col">
-        <Teleport defer to="#top-bar">
-          <UDashboardNavbar :ui="{ root: 'h-10 gap-2 border-b-0', left: 'flex-1' }">
-            <template #left>
-              <ChatTabs :current="sessionId" />
-            </template>
-            <template #right>
+        <TopBar :title="session?.title ?? 'Chat'" :subtitle="project?.name" :current="sessionId">
+          <template #right>
+            <ChatActions v-if="onPhone && session" :session="session" @artifacts="listOpen = true" />
+            <template v-else-if="!onPhone">
               <UButton
                 v-if="session"
                 icon="i-tabler-folder-share"
@@ -333,10 +340,10 @@ onUnmounted(() => {
                 @click="paneOpen ? (paneOpen = false) : openPane(paneTab)"
               />
             </template>
-          </UDashboardNavbar>
-        </Teleport>
+          </template>
+        </TopBar>
         <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto select-text">
-          <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 pt-6 pb-5 wrap-break-word">
+          <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 max-md:px-3.5 pt-6 pb-5 wrap-break-word">
             <template v-for="entry in timeline" :key="entry.id">
               <ChatMessage
                 v-if="entry.kind === 'message'"
@@ -365,7 +372,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="shrink-0 px-8 pb-3">
+        <div class="shrink-0 px-8 pb-[max(env(safe-area-inset-bottom),0.75rem)] max-md:px-2.5">
           <div
             v-if="projectArchived && project"
             class="mx-auto flex max-w-174 items-center gap-3 rounded-[10px] border border-(--border) bg-(--raised) px-3.5 py-3 text-[12.5px] text-(--text-2)"
@@ -407,9 +414,16 @@ onUnmounted(() => {
         :project-id="session.projectId"
         :session-id="session.id"
         :artifacts="artifacts"
-        class="shrink-0 border-s border-(--border) max-md:hidden"
+        :class="onPhone || 'shrink-0 max-md:hidden'"
         @close="paneOpen = false"
         @hand-back="handBack"
+      />
+      <ArtifactSheet
+        v-if="onPhone && session"
+        v-model:open="listOpen"
+        :project-id="session.projectId"
+        :artifacts="artifacts"
+        @pick="pickArtifact"
       />
     </template>
   </UDashboardPanel>

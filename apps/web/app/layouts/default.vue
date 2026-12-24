@@ -3,25 +3,15 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui';
 import type { SearchHit } from '@tippi/protocol';
 
 const route = useRoute();
-const { agents, refresh: refreshAgents } = useAgents();
-const { sessions, listed, refresh: refreshSessions, upsert, forget } = useSessions();
-const {
-  projects,
-  refresh: refreshProjects,
-  upsert: upsertProject,
-  remove: removeProject,
-  find: findProject,
-} = useProjects();
+const { agents } = useAgents();
+const { listed } = useSessions();
+const { projects, find: findProject } = useProjects();
 const projectDialog = useProjectDialog();
-const { drop: dropTabs, close: closeTab } = useChatTabs();
-const { track, refresh: refreshStatus } = useChatStatus();
 const connected = useEngineConnected();
 const toast = useToast();
 const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
 const updates = useUpdates();
-const { setup: chromeSetup } = useChromeSetup();
-const { status: phones, refresh: refreshPhones } = usePhones();
 /** With Ask first on, a ready update also shows in the sidebar, and as a dot on Settings. */
 const updateWaiting = computed(() => {
   const status = updates.status.value;
@@ -31,8 +21,7 @@ const connectorCount = ref(0);
 const searchOpen = ref(false);
 const sidebarCollapsed = ref(false);
 
-const MINUTE = 60_000;
-const now = ref(Date.now());
+const now = useNow();
 
 const inSettings = computed(() => route.path.startsWith('/settings'));
 /** Where Settings' "Back to app" returns to. */
@@ -123,33 +112,12 @@ const search = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => [
   },
 ]);
 
-/** A deleted project's chats and tabs go with it; the page in view moves to a new chat. */
-async function projectDeleted(projectId: string) {
-  removeProject(projectId);
-  const gone = new Set(sessions.value.filter((session) => session.projectId === projectId).map((session) => session.id));
-  dropTabs((tab) => gone.has(tab) || tabProject(tab) === projectId);
-  await refreshSessions();
-  const id = String(route.params.id ?? '');
-  if (route.path === `/projects/${projectId}` || (route.path.startsWith('/chat/') && gone.has(id))) await navigateTo('/');
-}
-
 async function refreshConnectors() {
   const connectors = await useTippi().connectors.list();
   connectorCount.value = connectors.filter((connector) => connector.status === 'active').length;
 }
 
-function refresh() {
-  return Promise.all([
-    refreshAgents(),
-    refreshSessions(),
-    refreshStatus(),
-    refreshProjects(),
-    refreshConnectors(),
-    refreshPhones(),
-    updates.refresh(),
-  ]);
-}
-
+useAppData();
 useAppShortcuts();
 
 /** macOS asks right after the user's first message, never during onboarding. Once is enough. */
@@ -169,43 +137,20 @@ async function openFromNotification() {
 }
 
 useEngineEvents((event) => {
-  if (event.type === 'session') upsert(event.session);
-  if (event.type === 'session.deleted') {
-    forget(event.sessionId);
-    // Its tab closes; when it was the chat in view, its neighbour opens.
-    const current = route.path.startsWith('/chat/') ? String(route.params.id) : undefined;
-    closeTab(event.sessionId, current).catch((error: unknown) =>
-      toast.add({ title: 'Couldn’t close the chat', description: errorMessage(error), color: 'error' }),
-    );
-  }
-  if (event.type === 'project') upsertProject(event.project);
-  if (event.type === 'project.deleted') {
-    projectDeleted(event.projectId).catch((error: unknown) =>
-      toast.add({ title: 'Could not update the sidebar', description: errorMessage(error), color: 'error' }),
-    );
-  }
-  if (event.type === 'task') track(event.task);
-  if (event.type === 'updates') updates.status.value = event.status;
-  if (event.type === 'browser.setup') chromeSetup.value = event.setup;
-  if (event.type === 'phones') phones.value = event.status;
   if (event.type === 'message' && event.message.author === 'user') {
     askForNotifications(event.message.id).catch((error: unknown) =>
       toast.add({ title: 'Couldn’t ask macOS for notifications', description: errorMessage(error), color: 'error' }),
     );
   }
 });
-// Events missed while disconnected are read again, never assumed.
-watch(connected, (isConnected) => isConnected && refresh());
+// Read again after a reconnect, like the rest of what the app shows.
+watch(connected, (isConnected) => isConnected && refreshConnectors());
 // The connectors page changes the count; read it again when leaving it.
 watch(
   () => route.path,
   (_path, previous) => previous === '/connectors' && refreshConnectors(),
 );
-const clock = setInterval(() => {
-  now.value = Date.now();
-}, MINUTE);
-onScopeDispose(() => clearInterval(clock));
-onMounted(refresh);
+onMounted(refreshConnectors);
 onMounted(openFromNotification);
 window.addEventListener('tippi-open', openFromNotification);
 onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotification));

@@ -49,7 +49,7 @@ onMounted(() => Promise.all([refresh(), loadRoles(), loadModels(), loadTeam()]))
 
     <SettingsSection
       title="Your agents"
-      :description="agents.length ? `${agents.length} hired. Click one to change its settings.` : undefined"
+      :description="agents.length ? `${agents.length} hired. Pick one to change its settings.` : undefined"
     >
       <SettingsRow v-if="agents.length === 0" label="No agents yet" description="Hire one to start a chat." />
       <NuxtLink
@@ -61,10 +61,10 @@ onMounted(() => Promise.all([refresh(), loadRoles(), loadModels(), loadTeam()]))
         <AgentAvatar :agent="agent" class="size-8" />
         <span class="flex min-w-0 flex-1 flex-col gap-px">
           <span class="truncate text-[13px] leading-[18px] font-medium text-(--strong)">{{ agent.name }}</span>
-          <span class="truncate text-[12px] leading-[17px] text-(--text-3)">{{ role }}</span>
+          <span class="truncate text-[12px] leading-[17px] text-(--text-3)">{{ role }}<span class="md:hidden"> · {{ model }}</span></span>
         </span>
-        <span class="truncate text-[12.5px] text-(--text-2)">{{ model }}</span>
-        <span class="flex w-29 shrink-0 justify-end"><AgentStatus :agent="agent" /></span>
+        <span class="truncate text-[12.5px] text-(--text-2) max-md:hidden">{{ model }}</span>
+        <span class="flex shrink-0 justify-end md:w-29"><AgentStatus :agent="agent" /></span>
         <UIcon name="i-tabler-chevron-right" class="size-3.5 shrink-0 text-(--icon)" />
       </NuxtLink>
     </SettingsSection>

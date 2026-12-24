@@ -65,8 +65,8 @@ function confirmDelete() {
             <span class="truncate text-[13px] text-(--strong)">{{ artifact.name }}</span>
             <span class="truncate text-[12px] text-(--text-3)">{{ artifact.chat }}</span>
           </span>
-          <span class="w-20 shrink-0 text-end text-[12px] text-(--text-3)">{{ artifact.versions.length > 1 ? `${artifact.versions.length} versions` : '' }}</span>
-          <span class="w-18 shrink-0 text-end text-[12px] text-(--text-3)">{{ ago(changedAt(artifact), now) }}</span>
+          <span class="shrink-0 text-end md:w-20 text-[12px] text-(--text-3)">{{ artifact.versions.length > 1 ? `${artifact.versions.length} versions` : '' }}</span>
+          <span class="shrink-0 text-end md:w-18 text-[12px] text-(--text-3)">{{ ago(changedAt(artifact), now) }}</span>
         </NuxtLink>
       </ArtifactMenu>
       <UButton

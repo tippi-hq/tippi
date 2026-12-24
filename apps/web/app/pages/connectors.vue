@@ -198,7 +198,15 @@ onMounted(() =>
   <UDashboardPanel id="connectors" :ui="{ body: 'flex-row gap-0 p-0 sm:gap-0 sm:p-0' }">
     <template #body>
       <div class="flex min-w-0 flex-1 flex-col">
-        <UDashboardNavbar title="Connectors" :ui="{ root: 'gap-2', title: 'flex-1' }">
+        <TopBar v-if="onPhone" title="Connectors" back="/settings">
+          <template #right>
+            <UButton icon="i-tabler-plus" color="neutral" variant="ghost" square aria-label="Add MCP server" class="size-9 justify-center" @click="mcpOpen = true" />
+          </template>
+        </TopBar>
+        <div v-if="onPhone" class="shrink-0 px-3.5 pt-3">
+          <UInput v-model="search" icon="i-tabler-search" placeholder="Search apps" aria-label="Search connectors and apps" class="w-full" />
+        </div>
+        <UDashboardNavbar v-else title="Connectors" :ui="{ root: 'gap-2', title: 'flex-1' }">
           <template #right>
             <UInput
               ref="searchInput"
@@ -216,10 +224,10 @@ onMounted(() =>
           </template>
         </UDashboardNavbar>
         <div class="min-h-0 flex-1 overflow-y-auto">
-          <div class="tp-stagger mx-auto flex w-full max-w-180 flex-col gap-5 px-8 pt-5 pb-14">
+          <div class="tp-stagger mx-auto flex w-full max-w-180 flex-col gap-5 px-8 pt-5 pb-14 max-md:px-3.5">
             <p class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 text-[12.5px] text-(--text-3)">
               <UIcon name="i-tabler-shield-check" class="size-3.5" />
-              <span v-if="setup.hasKey">Apps connect through Composio with your own key, straight from this Mac.</span>
+              <span v-if="setup.hasKey">Apps connect through Composio with your own key, straight from {{ thisMac }}.</span>
               <span v-else>Add your own Composio key to connect apps. The tippi relay isn’t available yet.</span>
               <button
                 type="button"
@@ -242,7 +250,7 @@ onMounted(() =>
                 <li
                   v-for="connector in group.rows"
                   :key="connector.id"
-                  class="tp-r relative grid h-9 grid-cols-[minmax(150px,1.1fr)_minmax(160px,1.3fr)_minmax(120px,1fr)_120px_26px] items-center gap-3 rounded-md px-2.5 text-[12.5px]"
+                  class="tp-r relative grid h-9 grid-cols-[minmax(150px,1.1fr)_minmax(160px,1.3fr)_minmax(120px,1fr)_120px_26px] items-center gap-3 rounded-md px-2.5 text-[12.5px] max-md:h-11 max-md:grid-cols-[1fr_auto_26px]"
                   :class="{ 'bg-(--selected)': connector.id === selectedId }"
                 >
                   <!-- The name's button covers the row, so the whole row opens the details. -->
@@ -256,10 +264,10 @@ onMounted(() =>
                     <span class="truncate">{{ accountName(connector) }}</span>
                   </button>
                   <span
-                    class="truncate text-(--text-2)"
+                    class="truncate text-(--text-2) max-md:hidden"
                     :class="{ 'font-mono text-[11.5px] select-text': connector.kind === 'mcp' }"
                   >{{ connector.detail }}</span>
-                  <span class="truncate text-(--text-3)">{{ agentsWith(connector) }}</span>
+                  <span class="truncate text-(--text-3) max-md:hidden">{{ agentsWith(connector) }}</span>
                   <ConnectorStatusLabel :status="connector.status" />
                   <UDropdownMenu :items="rowActions(connector)" :content="{ align: 'end' }">
                     <UButton
@@ -321,7 +329,7 @@ onMounted(() =>
         v-if="selected"
         :connector="selected"
         :sign-in-url="signIns[selected.id]"
-        class="w-90 shrink-0 border-s border-(--border) max-md:hidden"
+        :class="onPhone ? 'phone-screen' : 'w-90 shrink-0 border-s border-(--border) max-md:hidden'"
         @close="selectedId = undefined"
         @remove="remove(selected)"
       />

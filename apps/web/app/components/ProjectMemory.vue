@@ -89,7 +89,7 @@ onMounted(() => attempt('Could not load memory', load));
     <SettingsSection title="Project and people facts" description="Learned in this project and kept in this project. Edit or delete any of them.">
       <template #toolbar>
         <SegmentedControl v-model="filter" :options="FILTERS" label="Show" />
-        <UInput v-model="query" icon="i-tabler-search" placeholder="Search this project's memory" class="min-w-0 flex-1" />
+        <UInput v-model="query" icon="i-tabler-search" placeholder="Search this project's memory" class="min-w-0 flex-1 max-md:order-last max-md:basis-full" />
         <UButton label="Add fact" icon="i-tabler-plus" color="neutral" variant="soft" :disabled="project.archivedAt !== null" @click="adding = true" />
       </template>
       <form v-if="adding" class="flex flex-col gap-2 px-3.5 py-3" @submit.prevent="add">

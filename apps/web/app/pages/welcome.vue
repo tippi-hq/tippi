@@ -50,10 +50,10 @@ const choices = computed(() => {
   return kinds.map((kind) => {
     const added = sources.value.some((source) => source.kind === kind);
     const local = found.get(kind);
-    let status = detecting.value ? 'Looking on this Mac…' : 'Not found on this Mac';
+    let status = detecting.value ? `Looking on ${thisMac}…` : `Not found on ${thisMac}`;
     if (added) status = 'Added · ready';
     else if (local && LocalSourceKind.safeParse(kind).success) status = `${local.models.length} models ready`;
-    else if (local) status = 'Found on this Mac · uses its own sign-in';
+    else if (local) status = `Found on ${thisMac} · uses its own sign-in`;
     return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], status, added, disabled: !local && !added };
   });
 });
@@ -166,9 +166,9 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex h-dvh flex-col bg-(--panel) text-[13px] text-(--text)">
-    <!-- The window buttons' row. -->
-    <div class="h-10 shrink-0" />
+  <div class="flex h-dvh w-full min-w-0 flex-col bg-(--panel) text-[13px] text-(--text)">
+    <!-- The window buttons' row, or a phone's own status bar. -->
+    <div class="shrink-0" :class="onPhone ? 'h-[max(env(safe-area-inset-top),1rem)]' : 'h-10'" />
     <div
       role="progressbar"
       :aria-label="`Setup step ${stepNumber} of ${STEPS.length}`"
@@ -185,16 +185,16 @@ onMounted(async () => {
       />
     </div>
 
-    <main class="flex min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-      <div v-if="step === 'model'" key="model" class="tp-stagger m-auto flex w-110 flex-col gap-6">
+    <main class="flex min-h-0 flex-1 overflow-y-auto px-6 pb-8 max-md:px-3.5">
+      <div v-if="step === 'model'" key="model" class="tp-stagger m-auto flex w-110 max-w-full flex-col gap-6">
         <WelcomeHeading step="Step 1 of 4" title="Welcome to tippi" lead="Connect the model your agents will run on.">
           <div class="mb-1.5 flex size-10 items-center justify-center rounded-[9px] border border-(--tile-border) bg-(--tile)">
             <TippiLogo class="size-[20.8px] text-(--logo)" />
           </div>
         </WelcomeHeading>
         <div class="flex flex-col gap-4">
-          <fieldset class="grid grid-cols-2 gap-2">
-            <legend class="sr-only">Subscription or model on this Mac</legend>
+          <fieldset class="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+            <legend class="sr-only">Subscription or model on {{ thisMac }}</legend>
             <ChoiceCard
               v-for="choice in choices"
               :key="choice.kind"
@@ -257,7 +257,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-else-if="step === 'connectors'" key="connectors" class="tp-stagger m-auto flex w-110 flex-col gap-6">
+      <div v-else-if="step === 'connectors'" key="connectors" class="tp-stagger m-auto flex w-110 max-w-full flex-col gap-6">
         <WelcomeHeading
           step="Step 3 of 4 · Optional"
           title="Connect your apps"
@@ -276,7 +276,7 @@ onMounted(async () => {
             <ChoiceCard
               group="connect"
               name="Bring your own Composio key"
-              status="This Mac calls Composio directly, billed to your Composio account."
+              :status="`${onPhone ? 'Your' : 'This'} Mac calls Composio directly, billed to your Composio account.`"
               checked
             />
           </fieldset>
@@ -300,7 +300,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-else key="permissions" class="tp-stagger m-auto flex w-110 flex-col gap-6">
+      <div v-else key="permissions" class="tp-stagger m-auto flex w-110 max-w-full flex-col gap-6">
         <WelcomeHeading
           step="Step 4 of 4"
           title="How should agents ask?"

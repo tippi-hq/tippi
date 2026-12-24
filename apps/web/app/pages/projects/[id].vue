@@ -45,15 +45,36 @@ async function renameHere() {
 <template>
   <UDashboardPanel :ui="{ body: 'gap-0 overflow-hidden p-0 sm:gap-0 sm:p-0' }">
     <template #body>
-      <Teleport defer to="#top-bar">
-        <UDashboardNavbar :ui="{ root: 'h-10 border-b-0', left: 'flex-1' }">
-          <template #left>
-            <ChatTabs :current="projectTab(id)" />
-          </template>
-        </UDashboardNavbar>
-      </Teleport>
+      <TopBar :title="project?.name ?? 'Project'" :current="projectTab(id)" back="/settings/projects">
+        <template v-if="onPhone && project" #right>
+          <UButton
+            v-if="!project.archivedAt"
+            icon="i-tabler-edit"
+            color="neutral"
+            variant="ghost"
+            square
+            aria-label="New chat"
+            class="size-9 justify-center"
+            :ui="{ leadingIcon: 'size-4.5' }"
+            @click="newChat(project.id)"
+          />
+          <ProjectMenu v-slot="{ open }" :project="project" on-page @rename="renameHere">
+            <UButton
+              icon="i-tabler-dots"
+              color="neutral"
+              variant="ghost"
+              square
+              aria-haspopup="menu"
+              aria-label="More project actions"
+              class="size-9 justify-center"
+              :ui="{ leadingIcon: 'size-4.5' }"
+              @click="open"
+            />
+          </ProjectMenu>
+        </template>
+      </TopBar>
       <template v-if="project">
-        <ProjectMenu v-slot="{ open }" :project="project" on-page @rename="renameHere">
+        <ProjectMenu v-if="!onPhone" v-slot="{ open }" :project="project" on-page @rename="renameHere">
           <header class="flex h-11 shrink-0 items-center gap-2 border-b border-(--border) ps-3.5 pe-2.5">
             <TablerIcon :name="project.icon" class="size-4 text-(--text-2)" />
             <h1 class="min-w-0 flex-1 truncate text-[13px] font-semibold text-(--strong)">{{ project.name }}</h1>
@@ -71,7 +92,7 @@ async function renameHere() {
           </header>
         </ProjectMenu>
         <div class="min-h-0 flex-1 overflow-y-auto">
-          <div class="mx-auto flex w-full max-w-225 items-start gap-7 px-8 pt-7 pb-12">
+          <div class="mx-auto flex w-full max-w-225 items-start gap-7 px-8 pt-7 pb-12 max-md:flex-col max-md:gap-4 max-md:px-3.5 max-md:pt-3">
             <UTabs
               v-model="tab"
               :items="TABS"
@@ -81,14 +102,14 @@ async function renameHere() {
               variant="pill"
               aria-label="Project"
               :ui="{
-                root: 'sticky top-7 w-38 shrink-0',
-                list: 'w-full gap-px rounded-none bg-transparent p-0',
+                root: 'sticky top-7 w-38 shrink-0 max-md:static max-md:w-full max-md:overflow-x-auto',
+                list: 'w-full gap-px rounded-none bg-transparent p-0 max-md:w-max max-md:flex-row',
                 indicator: 'hidden',
                 trigger:
-                  'h-7 w-full justify-start rounded-md px-2.5 text-[12.5px] font-normal data-[state=inactive]:text-(--text-2) hover:data-[state=inactive]:not-disabled:text-(--text) data-[state=active]:bg-(--selected) data-[state=active]:font-medium data-[state=active]:text-(--strong)',
+                  'h-7 w-full justify-start rounded-md px-2.5 text-[12.5px] max-md:w-auto max-md:shrink-0 font-normal data-[state=inactive]:text-(--text-2) hover:data-[state=inactive]:not-disabled:text-(--text) data-[state=active]:bg-(--selected) data-[state=active]:font-medium data-[state=active]:text-(--strong)',
               }"
             />
-            <div class="tp-stagger flex min-w-0 flex-1 flex-col gap-5">
+            <div class="tp-stagger flex min-w-0 flex-1 flex-col gap-5 max-md:w-full">
               <div
                 v-if="project.archivedAt"
                 class="flex items-center gap-3 rounded-lg border border-(--border) bg-(--raised) px-3.5 py-3 text-[12.5px] text-(--text-2)"

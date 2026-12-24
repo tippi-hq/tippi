@@ -12,7 +12,8 @@ const openFile = useOpenFile();
 
 const TABS = [
   { label: 'Artifacts', value: 'artifacts' },
-  { label: 'Browser', value: 'browser' },
+  // Taking over the browser needs more than this link can carry yet.
+  ...(onPhone ? [] : [{ label: 'Browser', value: 'browser' }]),
   { label: 'Files', value: 'files' },
 ];
 
@@ -83,11 +84,12 @@ watch(tab, (value) => value === 'files' && loadFiles());
   <aside
     ref="aside"
     aria-label="Side panel"
-    class="relative flex min-w-0 flex-col"
-    :class="resizing && 'select-none'"
-    :style="{ width: `${width}px`, minWidth: `${PANE_MIN}px`, maxWidth: `calc(100% - ${CHAT_MIN}px)` }"
+    class="flex min-w-0 flex-col"
+    :class="[onPhone ? 'phone-screen' : 'relative border-s border-(--border)', resizing && 'select-none']"
+    :style="onPhone ? {} : { width: `${width}px`, minWidth: `${PANE_MIN}px`, maxWidth: `calc(100% - ${CHAT_MIN}px)` }"
   >
     <hr
+      v-if="!onPhone"
       aria-orientation="vertical"
       aria-label="Resize the side panel"
       :aria-valuenow="width"

@@ -9,7 +9,7 @@ defineEmits<{ open: [] }>();
 <template>
   <button
     type="button"
-    class="flex max-w-full min-w-75 items-center gap-2.5 self-start rounded-lg border border-(--border) bg-(--raised) py-2 ps-2 pe-3 text-left"
+    class="flex w-75 max-w-full items-center gap-2.5 self-start rounded-lg border border-(--border) bg-(--raised) py-2 ps-2 pe-3 text-left"
     @click="$emit('open')"
   >
     <FileBadge :name="file.name" class="size-8 text-[10.5px]" />

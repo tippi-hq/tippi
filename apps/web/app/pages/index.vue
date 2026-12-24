@@ -89,14 +89,8 @@ watch(
 <template>
   <UDashboardPanel id="new-chat">
     <template #body>
-      <Teleport defer to="#top-bar">
-        <UDashboardNavbar :ui="{ root: 'h-10 border-b-0', left: 'flex-1' }">
-          <template #left>
-            <ChatTabs />
-          </template>
-        </UDashboardNavbar>
-      </Teleport>
-      <div class="tp-stagger mx-auto flex h-full w-full max-w-174 flex-col justify-center gap-6 pb-24">
+      <TopBar title="New chat" />
+      <div class="tp-stagger mx-auto flex h-full w-full max-w-174 flex-col justify-center gap-6 pb-24 max-md:pb-4">
         <template v-if="loaded && agents.every((agent) => agent.status !== 'active')">
           <div class="flex flex-col gap-2">
             <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-(--strong)">Hire your first agent</h1>

@@ -13,6 +13,7 @@ vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   return states.get(key);
 });
 vi.stubGlobal('usePreferences', () => kept);
+vi.stubGlobal('onPhone', false);
 
 const { useChatStatus } = await import('../app/composables/useChatStatus.js');
 const { useChatTabs } = await import('../app/composables/useChatTabs.js');

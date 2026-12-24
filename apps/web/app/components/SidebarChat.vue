@@ -13,14 +13,10 @@ const props = defineProps<{
   age: string;
 }>();
 
-const { update, remove } = useSessions();
-const tippi = useTippi();
+const { update } = useSessions();
 const toast = useToast();
 const renaming = ref(false);
 const deleting = ref(false);
-/** The chat's artifacts, counted when the user asks to delete it: until then, deleting waits. */
-const artifacts = ref<number>();
-const saving = ref(false);
 const title = ref('');
 const input = useTemplateRef('input');
 
@@ -28,7 +24,7 @@ const menu: ContextMenuItem[] = [
   { label: 'Rename', icon: 'i-tabler-cursor-text', onSelect: startRenaming },
   { label: 'Archive', icon: 'i-tabler-archive', onSelect: archive },
   { type: 'separator' },
-  { label: 'Delete', icon: 'i-tabler-trash', color: 'error', onSelect: askToDelete },
+  { label: 'Delete', icon: 'i-tabler-trash', color: 'error', onSelect: () => (deleting.value = true) },
 ];
 
 /** Only a failure is shown: a change that worked shows in the sidebar itself. */
@@ -61,19 +57,6 @@ function rename() {
 
 function archive() {
   act(() => update(props.session.id, { archived: true }));
-}
-
-function askToDelete() {
-  deleting.value = true;
-  artifacts.value = undefined;
-  act(async () => {
-    artifacts.value = (await tippi.sessions.artifacts(props.session.id)).length;
-  });
-}
-
-function confirmDelete() {
-  deleting.value = false;
-  act(() => remove(props.session.id));
 }
 </script>
 
@@ -108,17 +91,5 @@ function confirmDelete() {
     </NuxtLink>
   </UContextMenu>
 
-  <UModal
-    v-model:open="deleting"
-    title="Delete this chat?"
-    :description="`“${session.title}” will be deleted forever, with its files and scheduled jobs.`"
-  >
-    <template v-if="artifacts" #body>
-      <SaveArtifacts :session-id="session.id" :count="artifacts" v-model:saving="saving" />
-    </template>
-    <template #footer>
-      <UButton label="Cancel" color="neutral" variant="ghost" @click="deleting = false" />
-      <UButton label="Delete" color="error" :disabled="saving || artifacts === undefined" @click="confirmDelete" />
-    </template>
-  </UModal>
+  <ChatDeleteModal v-model:open="deleting" :session="session" />
 </template>

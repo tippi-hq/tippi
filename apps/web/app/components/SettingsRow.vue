@@ -8,16 +8,16 @@ defineProps<{ label: string; description?: string; mono?: boolean; soon?: boolea
 </script>
 
 <template>
-  <div class="flex min-h-12.5 items-center gap-3 px-3.5 py-2.5">
+  <div class="flex min-h-12.5 items-center gap-3 px-3.5 py-2.5 max-md:flex-wrap">
     <slot name="leading" />
-    <span class="flex min-w-0 flex-1 flex-col gap-px">
+    <span class="flex min-w-0 flex-1 flex-col gap-px max-md:min-w-32">
       <span class="text-[13px] leading-[18px] font-medium" :class="soon ? 'text-(--text-3)' : 'text-(--strong)'">
         <slot name="label">{{ label }}</slot>
       </span>
       <span
         v-if="description"
         class="text-(--text-3)"
-        :class="[{ truncate: !wrap }, mono ? 'font-mono text-[11.5px] leading-[17px] select-text' : 'text-[12px] leading-[17px]']"
+        :class="[{ 'md:truncate': !wrap }, mono ? 'font-mono text-[11.5px] leading-[17px] select-text' : 'text-[12px] leading-[17px]']"
         :title="description"
       >{{ description }}</span>
     </span>

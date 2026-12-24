@@ -19,7 +19,7 @@ const headingId = useId();
       </div>
       <div :inert="soon" class="flex items-center gap-2" :class="{ 'opacity-55': soon }"><slot name="action" /></div>
     </div>
-    <div v-if="$slots.toolbar" :inert="soon" class="flex items-center gap-2" :class="{ 'opacity-55': soon }">
+    <div v-if="$slots.toolbar" :inert="soon" class="flex items-center gap-2 max-md:flex-wrap" :class="{ 'opacity-55': soon }">
       <slot name="toolbar" />
     </div>
     <div

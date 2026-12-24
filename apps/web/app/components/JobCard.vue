@@ -63,7 +63,7 @@ const note = computed((): { text: string; danger?: boolean } | undefined => {
   const next = job.nextRuns[0];
   if (job.timeZone && next !== undefined) {
     return {
-      text: `Pinned to ${zoneName(job.timeZone)}. That is ${formatTime(next, calendar.value)} on this Mac right now.`,
+      text: `Pinned to ${zoneName(job.timeZone)}. That is ${formatTime(next, calendar.value)} on ${thisMac} right now.`,
     };
   }
   if (job.createdBy && creator.value) {
@@ -73,10 +73,10 @@ const note = computed((): { text: string; danger?: boolean } | undefined => {
 });
 
 const WAKE_NOTE = {
-  on: 'Runs on this Mac. tippi wakes it for the run, or runs the job when it next wakes.',
+  on: `Runs on ${thisMac}. tippi wakes it for the run, or runs the job when it next wakes.`,
   off: 'Let tippi wake your Mac for jobs? Until then, they run when it next wakes.',
   needsApproval: 'Turn on tippi in Login Items so it can wake your Mac. Until then, jobs run when it next wakes.',
-  unavailable: 'Runs on this Mac while it is awake, or when it next wakes.',
+  unavailable: `Runs on ${thisMac} while it is awake, or when it next wakes.`,
 } as const;
 const showsWake = computed(() => props.view === 'card' && props.job.status === 'active' && !note.value);
 

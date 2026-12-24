@@ -190,10 +190,13 @@
   button {
     cursor: pointer;
   }
-  button:not(:disabled):hover,
-  .tp-c:hover,
-  .tp-r:hover {
-    box-shadow: inset 0 0 0 999px var(--hover);
+  /* A finger leaves a hover behind after it lifts. */
+  @media (hover: hover) {
+    button:not(:disabled):hover,
+    .tp-c:hover,
+    .tp-r:hover {
+      box-shadow: inset 0 0 0 999px var(--hover);
+    }
   }
   button:not(:disabled):active,
   .tp-c:active {
@@ -222,6 +225,16 @@
 }
 
 @layer components {
+  /* A part of a page that a phone shows by itself, over everything else. */
+  .phone-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--panel);
+  }
+
   /* The primary fill brightens instead of tinting. */
   .tp-primary:not(:disabled):hover {
     box-shadow: none;

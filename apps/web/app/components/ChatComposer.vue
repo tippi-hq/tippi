@@ -17,7 +17,8 @@ const chatPrompt = useTemplateRef('chatPrompt');
 watch(
   () => props.disabled,
   async (disabled) => {
-    if (disabled || !(props.focusOnOpen || prompt.value)) return;
+    // On a phone that would bring up the keyboard over the chat.
+    if (onPhone || disabled || !(props.focusOnOpen || prompt.value)) return;
     await nextTick();
     const box = chatPrompt.value?.textareaRef;
     box?.focus();
@@ -36,7 +37,7 @@ watch(
     :name="CHAT_BOX_NAME"
     variant="naked"
     :rows="2"
-    :submit-on-enter="sendWith === 'enter'"
+    :submit-on-enter="!onPhone && sendWith === 'enter'"
     :attachment="{ removable: true }"
     :disabled="disabled"
     :placeholder="placeholder ?? 'Reply, or attach files'"

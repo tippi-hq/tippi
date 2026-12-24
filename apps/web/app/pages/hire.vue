@@ -73,7 +73,12 @@ onMounted(async () => {
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="Hire an agent">
+      <TopBar v-if="onPhone" title="Hire an agent" back="/settings/agents">
+        <template #right>
+          <UButton v-if="!role && !scratch" label="From scratch" color="neutral" variant="ghost" @click="startFromScratch" />
+        </template>
+      </TopBar>
+      <UDashboardNavbar v-else title="Hire an agent">
         <template #right>
           <UButton
             v-if="!role && !scratch"
@@ -88,7 +93,7 @@ onMounted(async () => {
     </template>
 
     <template #body>
-      <div class="tp-stagger mx-auto flex w-full max-w-220 flex-col gap-6">
+      <div class="tp-stagger mx-auto flex w-full max-w-220 flex-col gap-6 max-md:p-0">
         <UAlert
           v-if="options.length === 0"
           color="warning"

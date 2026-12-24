@@ -165,7 +165,9 @@ onMounted(() =>
           @click="removeFolder(each.id)"
         />
       </div>
-      <div v-if="!readOnly && pickFolder" class="px-3.5 py-2.5">
+      <!-- A phone can't show the computer's folders to pick from. -->
+      <SettingsRow v-if="onPhone" label="To add a folder, open this project on your Mac." />
+      <div v-else-if="!readOnly && pickFolder" class="px-3.5 py-2.5">
         <UButton label="Add folder…" icon="i-tabler-folder-plus" color="neutral" variant="soft" @click="chooseFolder" />
       </div>
       <form v-else-if="!readOnly" class="flex gap-2 px-3.5 py-2.5" @submit.prevent="addFolder(folder.trim())">

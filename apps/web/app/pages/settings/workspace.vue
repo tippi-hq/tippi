@@ -48,7 +48,7 @@ onMounted(load);
   <SettingsPage title="Workspace" description="Folders, storage and where your agents run.">
     <SettingsSection title="Workspace folder" description="Each project has its own folder here: its chats, artifacts and files. Add other folders from a project’s page.">
       <SettingsRow label="Location" :description="settings?.folder" mono>
-        <UButton label="Show in Finder" color="neutral" variant="ghost" :disabled="!settings" @click="showFolder" />
+        <UButton v-if="!onPhone" label="Show in Finder" color="neutral" variant="ghost" :disabled="!settings" @click="showFolder" />
       </SettingsRow>
       <SettingsRow label="Undo history" :description="snapshots" wrap />
     </SettingsSection>
@@ -73,7 +73,7 @@ onMounted(load);
     </SettingsSection>
 
     <SettingsSection title="Where agents run" soon>
-      <SettingsRow label="This Mac" description="Agents stop when your Mac sleeps.">
+      <SettingsRow :label="onPhone ? 'Your Mac' : 'This Mac'" description="Agents stop when your Mac sleeps.">
         <UButton label="Move to cloud" icon="i-tabler-cloud-upload" color="neutral" variant="ghost" />
       </SettingsRow>
       <SettingsRow label="Export workspace" description="Everything in one file: agents, memory, chats and files.">

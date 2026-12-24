@@ -39,8 +39,10 @@ export function useOpenFile() {
   const tippi = useTippi();
   const toast = useToast();
   const inMacApp = handler() !== undefined;
+  const phone = usePhoneFiles();
 
   function open(projectId: string, path: string) {
+    if (onPhone) return bring('open', projectId, path);
     openProjectFile(handler(), tippi.projects, projectId, path, (url) =>
       window.open(url, '_blank', 'noopener'),
     ).catch((error: unknown) =>
@@ -52,11 +54,24 @@ export function useOpenFile() {
     );
   }
 
+  /** Has the phone open a project file with one of its apps, or keep a copy. */
+  function bring(how: 'open' | 'save', projectId: string, path: string) {
+    const name = path.split('/').at(-1) ?? path;
+    void phone.bring(how, tippi.projects.contentUrl(projectId, path), name);
+  }
+
+  /** The same for one version of an artifact. */
+  function bringVersion(how: 'open' | 'save', projectId: string, version: ArtifactVersion) {
+    const name = version.file.split('/').at(-1) ?? version.file;
+    void phone.bring(how, tippi.projects.versionUrl(projectId, version.id), name);
+  }
+
   /** Open one version of an artifact. The Mac app has its file; a tab gets the engine's copy. */
   function openVersion(projectId: string, version: ArtifactVersion) {
-    if (inMacApp) open(projectId, version.file);
+    if (onPhone) bringVersion('open', projectId, version);
+    else if (inMacApp) open(projectId, version.file);
     else window.open(tippi.projects.versionUrl(projectId, version.id), '_blank', 'noopener');
   }
 
-  return { inMacApp, open, openVersion };
+  return { inMacApp, open, openVersion, bring, bringVersion };
 }

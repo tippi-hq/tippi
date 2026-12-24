@@ -1,8 +1,11 @@
-/** The part of a file a `Range` header asks for, both ends included; undefined for the whole file. */
-export function byteRange(
-  header: string | undefined,
-  size: number,
-): { start: number; end: number } | undefined {
+/** Both ends included. */
+export interface ByteRange {
+  start: number;
+  end: number;
+}
+
+/** The part of a file a `Range` header asks for; undefined for the whole file. */
+export function byteRange(header: string | undefined, size: number): ByteRange | undefined {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
   if (!match) return undefined;
   const [, from, to] = match;

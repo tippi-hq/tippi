@@ -33,7 +33,7 @@ vi.stubGlobal(
   () => async (_: string, run: (on: typeof store) => unknown) => run(store),
 );
 vi.stubGlobal('useEngineConnected', () => open.connected);
-vi.stubGlobal('useTippi', () => ({ sessions: { send, upload } }));
+vi.stubGlobal('useTippi', () => ({ sessions: { send, uploadInPieces: upload } }));
 vi.stubGlobal('errorMessage', (error: unknown) => (error instanceof Error ? error.message : ''));
 vi.stubGlobal(
   'wasLost',
@@ -154,7 +154,10 @@ describe('outbox', () => {
     let uploaded = (_: unknown) => {};
     upload.mockReturnValueOnce(new Promise((resolve) => (uploaded = resolve)));
     await add('hi', [new File(['a'], 'a')]);
+    const signal: AbortSignal = upload.mock.calls[0]?.at(-1);
+    expect(signal.aborted).toBe(false);
     await outbox.drop(outbox.waiting.value[0]?.id ?? '');
+    expect(signal.aborted).toBe(true);
     uploaded({ path: 'a' });
     await settle();
     expect(send).not.toHaveBeenCalled();

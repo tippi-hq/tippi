@@ -29,10 +29,10 @@ import { transaction } from '../db/transaction.js';
 import type { Engine } from '../engine.js';
 import { log } from '../log.js';
 import { exportArtifacts } from '../projects/export-artifacts.js';
+import type { FilePart } from '../projects/files.js';
 import { mediaTypeOf } from '../projects/media-types.js';
 import { sessionPath } from '../projects/paths.js';
 import { uploadPath } from '../tools/files.js';
-import { byteRange } from './byte-range.js';
 import { ENGINE } from './engine.token.js';
 import { FROM_PHONE, MAX_PHONE_FILE_BYTES } from './phone-requests.js';
 import { parseInput } from './validation.js';
@@ -44,7 +44,11 @@ interface HeaderSink {
 }
 
 const PathQuery = z.object({ path: ProjectPath.default('') });
-const UploadQuery = z.object({ name: z.string().min(1).max(255) });
+const UploadQuery = z.object({
+  name: z.string().min(1).max(255),
+  /** A file that came in pieces before. Without one, the body is the file. */
+  upload: z.uuid().optional(),
+});
 const Bytes = z.instanceof(Buffer);
 
 /**
@@ -65,14 +69,14 @@ export class FilesController {
   async content(
     @Param('id') id: string,
     @Query() query: unknown,
+    @Headers('range') range: string | undefined,
     @Headers(FROM_PHONE) fromPhone: string | undefined,
     @Res({ passthrough: true }) reply: HeaderSink,
   ): Promise<Buffer> {
     const { path } = parseInput(PathQuery, query);
     const projectId = await this.#project(id);
-    const body = await this.engine.files.read(projectId, path, undefined, maxBytes(fromPhone));
-    sendFileHeaders(reply, path);
-    return body;
+    const limits = { range, maxBytes: maxBytes(fromPhone) };
+    return sendPart(reply, path, await this.engine.files.readPart(projectId, path, limits));
   }
 
   /** A file's path on this machine, so the Mac app can open the file itself (WS-2). */
@@ -149,19 +153,13 @@ export class FilesController {
     @Res({ passthrough: true }) reply: HeaderSink,
   ): Promise<Buffer> {
     const projectId = await this.#project(id);
-    const { version, content } = await this.engine.artifacts.read(
+    const { version, ...part } = await this.engine.artifacts.read(
       this.engine.tenantId,
       projectId,
       parseInput(Id, versionId),
-      maxBytes(fromPhone),
+      { range, maxBytes: maxBytes(fromPhone) },
     );
-    sendFileHeaders(reply, version.file);
-    // WebKit plays audio and video only from a server that answers ranges.
-    reply.header('accept-ranges', 'bytes');
-    const part = byteRange(range, content.length);
-    if (!part) return content;
-    reply.code(206).header('content-range', `bytes ${part.start}-${part.end}/${content.length}`);
-    return content.subarray(part.start, part.end + 1);
+    return sendPart(reply, version.file, part);
   }
 
   /**
@@ -179,7 +177,7 @@ export class FilesController {
       this.engine.tenantId,
       await this.#project(id),
       parseInput(Id, versionId),
-      maxBytes(fromPhone),
+      { maxBytes: maxBytes(fromPhone) },
     );
     if (mediaTypeOf(version.path) !== 'text/html') throw new NotFoundException();
     reply
@@ -191,17 +189,21 @@ export class FilesController {
     return content;
   }
 
-  /** Upload a file to attach to a message (CHAT-3). The body is the raw bytes. */
+  /** Upload a file to attach to a message (CHAT-3): raw bytes, or pieces that came before. */
   @Post('sessions/:id/uploads')
   async upload(
     @Param('id') id: string,
     @Query() query: unknown,
     @Body() body: unknown,
   ): Promise<Attachment> {
-    const { name } = parseInput(UploadQuery, query);
+    const { name, upload } = parseInput(UploadQuery, query);
+    if (upload === undefined) return this.#attach(id, name, parseInput(Bytes, body));
+    return this.engine.uploads.attach(upload, (content) => this.#attach(id, name, content));
+  }
+
+  async #attach(id: string, name: string, bytes: Buffer): Promise<Attachment> {
     const session = await this.engine.chat.getSession(this.engine.tenantId, parseInput(Id, id));
     if (!session) throw new NotFoundException();
-    const bytes = parseInput(Bytes, body);
     const projectId = await this.#project(session.projectId, true);
     // Files of the same name each keep their own: `nov.pdf`, `nov (1).pdf` (TP-308).
     const path = await this.engine.files.create(projectId, uploadPath(session.id, name), bytes);
@@ -246,6 +248,14 @@ const LIVE_POLICY = [
 /** A phone gets no answer larger than this, so a larger file isn't read for one. */
 function maxBytes(fromPhone: string | undefined): number | undefined {
   return fromPhone === undefined ? undefined : MAX_PHONE_FILE_BYTES;
+}
+
+/** WebKit plays audio and video only from a server that answers ranges. */
+function sendPart(reply: HeaderSink, path: string, { content, size, range }: FilePart): Buffer {
+  sendFileHeaders(reply, path);
+  reply.header('accept-ranges', 'bytes');
+  if (range) reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${size}`);
+  return content;
 }
 
 function sendFileHeaders(reply: HeaderSink, path: string): void {

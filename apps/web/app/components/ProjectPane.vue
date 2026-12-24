@@ -8,6 +8,7 @@ const emit = defineEmits<{ close: []; 'hand-back': [approvalId: string] }>();
 const tab = defineModel<string>('tab', { required: true });
 const shown = defineModel<ShownArtifact>('shown');
 const tippi = useTippi();
+const { canPick } = usePhoneFiles();
 const openFile = useOpenFile();
 
 const TABS = [
@@ -144,15 +145,25 @@ watch(tab, (value) => value === 'files' && loadFiles());
         :ui="{ link: 'text-[12px]' }"
       />
       <ul class="-mx-1.5 flex min-h-0 flex-1 flex-col gap-px overflow-auto" aria-label="Project files">
-        <li v-for="entry in entries" :key="entry.path">
+        <li v-for="entry in entries" :key="entry.path" class="flex items-center">
           <button
             type="button"
-            class="flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] text-(--text-2)"
+            class="flex h-7.5 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] text-(--text-2)"
             @click="open(entry)"
           >
             <UIcon :name="entry.kind === 'dir' ? 'i-tabler-folder' : 'i-tabler-file'" class="size-3.5 shrink-0 text-(--icon)" />
             <span class="truncate font-mono text-[12px]">{{ entry.name }}</span>
           </button>
+          <UButton
+            v-if="canPick && entry.kind !== 'dir'"
+            icon="i-tabler-download"
+            color="neutral"
+            variant="ghost"
+            square
+            :aria-label="`Save ${entry.name} to this phone`"
+            class="size-7.5 shrink-0"
+            @click="openFile.bring('save', projectId, entry.path)"
+          />
         </li>
         <li v-if="!entries.length" class="px-2 text-[12.5px] text-(--text-3)">Nothing here yet.</li>
       </ul>

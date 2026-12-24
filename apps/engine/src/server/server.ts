@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { MAX_UPLOAD_BYTES } from '@tippi/protocol';
 import { MCP_PATH } from '../cli-agents/tool-grants.js';
 import type { Engine } from '../engine.js';
 import { appPreferences } from '../preferences.js';
@@ -15,8 +16,6 @@ import { staticUi, UI_POLICY } from './static-ui.js';
  * with the page each time, from what the engine keeps, so it never opens in another one (TP-312).
  */
 const THEME_COOKIE = 'tippi-theme';
-
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /** Build the HTTP server. `port` is the port it will listen on, needed for the Host check. */
 export async function createServer(engine: Engine, port: number): Promise<NestFastifyApplication> {

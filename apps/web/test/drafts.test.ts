@@ -20,6 +20,7 @@ for (const [name, value] of Object.entries({ computed, onScopeDispose, shallowRe
   vi.stubGlobal(name, value);
 }
 vi.stubGlobal('usePreferences', () => kept);
+vi.stubGlobal('onPhone', false);
 vi.stubGlobal('addEventListener', (type: string, listener: () => void) =>
   windowEvents.set(type, [...(windowEvents.get(type) ?? []), listener]),
 );

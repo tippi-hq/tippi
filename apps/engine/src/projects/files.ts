@@ -23,6 +23,7 @@ import {
   hookFolders,
   isRepository,
 } from '../sandbox/git-config.js';
+import { type ByteRange, byteRange } from './byte-range.js';
 import { projectDir, sessionPath } from './paths.js';
 import { ProjectError } from './project-error.js';
 
@@ -46,6 +47,21 @@ export class ProjectFileTooLargeError extends Error {
     super('This file is too large to open here');
     this.name = 'ProjectFileTooLargeError';
   }
+}
+
+/** What of a file to read: `range` is a request's header of that name. */
+export interface ReadLimits {
+  range?: string | undefined;
+  /** Of a range, this much is read. A whole file that is larger is refused. */
+  maxBytes?: number | undefined;
+}
+
+/** A file, or the part of it that was asked for. */
+export interface FilePart {
+  content: Buffer;
+  /** Of the whole file. */
+  size: number;
+  range?: ByteRange | undefined;
 }
 
 /** How many files of one name `create` keeps in a folder. */
@@ -124,7 +140,7 @@ export class ProjectFiles {
   /** Read a file inside a folder the project added. */
   async readIn(folder: string, path: string): Promise<Buffer> {
     try {
-      return await readNoFollow(await this.#inFolder(folder, path));
+      return (await readNoFollow(await this.#inFolder(folder, path))).content;
     } catch (error) {
       if (isMissing(error)) throw new ProjectFileMissingError(path);
       throw error;
@@ -155,13 +171,22 @@ export class ProjectFiles {
    * With `within`, a folder in the project, the file must really be in that folder, which must
    * really be where it says: no link leads in or out.
    */
-  async read(projectId: string, path: string, within?: string, maxBytes?: number): Promise<Buffer> {
+  async read(projectId: string, path: string, within?: string): Promise<Buffer> {
+    return (await this.readPart(projectId, path, {}, within)).content;
+  }
+
+  async readPart(
+    projectId: string,
+    path: string,
+    limits: ReadLimits,
+    within?: string,
+  ): Promise<FilePart> {
     try {
       const full = await this.#real(projectId, path);
       if (within !== undefined && !(await this.#holds(projectId, within, full))) {
         throw new ProjectPathError(path, `Not a file in ${within}`);
       }
-      return await readNoFollow(full, maxBytes);
+      return await readNoFollow(full, limits);
     } catch (error) {
       if (isMissing(error)) throw new ProjectFileMissingError(path);
       throw error;
@@ -238,8 +263,8 @@ export class ProjectFiles {
   }
 
   /** The engine's own files in the project, such as its copies of artifact versions. */
-  async readInternal(projectId: string, path: string, maxBytes?: number): Promise<Buffer> {
-    return readNoFollow(await this.#real(projectId, path, { internal: true }), maxBytes);
+  async readInternal(projectId: string, path: string, limits: ReadLimits = {}): Promise<FilePart> {
+    return readNoFollow(await this.#real(projectId, path, { internal: true }), limits);
   }
 
   async putInternal(projectId: string, path: string, content: Buffer): Promise<void> {
@@ -464,11 +489,22 @@ async function listDir(dir: string, root: string, hideInternal: boolean): Promis
  * Background processes keep running in the project, so a checked path's last part can turn
  * into a symlink before the engine opens it: reads refuse one.
  */
-async function readNoFollow(full: string, maxBytes = Infinity): Promise<Buffer> {
+async function readNoFollow(full: string, limits: ReadLimits = {}): Promise<FilePart> {
+  const { range: header, maxBytes = Infinity } = limits;
   const file = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    if ((await file.stat()).size > maxBytes) throw new ProjectFileTooLargeError();
-    return await file.readFile();
+    const { size } = await file.stat();
+    const asked = byteRange(header, size);
+    if (!asked) {
+      if (size > maxBytes) throw new ProjectFileTooLargeError();
+      return { content: await file.readFile(), size };
+    }
+    const range = { start: asked.start, end: Math.min(asked.end, asked.start + maxBytes - 1) };
+    const part = Buffer.alloc(range.end - range.start + 1);
+    const { bytesRead } = await file.read(part, 0, part.length, range.start);
+    // It got shorter since it was measured.
+    if (bytesRead < part.length) throw new ProjectFileMissingError(full);
+    return { content: part, size, range };
   } finally {
     await file.close();
   }

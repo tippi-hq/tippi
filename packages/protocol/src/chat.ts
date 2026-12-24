@@ -99,6 +99,16 @@ export const Attachment = z.object({
 });
 export type Attachment = z.infer<typeof Attachment>;
 
+/** The largest file that can be attached. */
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** How much of a file that comes in pieces is here, and what it became once it was attached. */
+export const UploadProgress = z.object({
+  size: z.number().int().nonnegative(),
+  attachment: Attachment.optional(),
+});
+export type UploadProgress = z.infer<typeof UploadProgress>;
+
 export const MessageStatus = z.enum(['complete', 'streaming', 'failed', 'stopped']);
 
 export const Message = z.object({

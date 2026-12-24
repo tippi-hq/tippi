@@ -459,6 +459,7 @@ onUnmounted(() => {
             v-else
             v-model="prompt"
             v-model:files="files"
+            :draft="sessionId"
             :status="status"
             :disabled="readOnly || agent?.status !== 'active' || switchedOff"
             :placeholder="placeholder"

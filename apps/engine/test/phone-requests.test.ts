@@ -99,14 +99,16 @@ describe('the engine’s API for a paired phone', () => {
       .join('');
 
   function ask(method: string, path: string, body?: unknown, headers = {}): string {
+    const isBytes = Buffer.isBuffer(body);
+    const type = isBytes ? 'application/octet-stream' : 'application/json';
     const id = randomBytes(16).toString('base64url');
     void link.hear(PHONE, {
       type: 'request',
       id,
       method,
       path,
-      headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...headers },
-      body: body && deflateRawSync(JSON.stringify(body)).toString('base64'),
+      headers: { ...(body !== undefined && { 'content-type': type }), ...headers },
+      body: body && deflateRawSync(isBytes ? body : JSON.stringify(body)).toString('base64'),
     });
     return id;
   }
@@ -290,6 +292,41 @@ describe('the engine’s API for a paired phone', () => {
     void link.hear(PHONE, { type: 'part', id, n: 2, body: pack('}') });
     await vi.waitFor(() => expect(about(id)[0]?.status).toBe(200));
     slow.mockRestore();
+  });
+
+  it('takes a file in pieces, and gives one in parts', async () => {
+    const hired = await fetched('POST', '/v1/agents', { roleId: 'content-writer' });
+    const { session } = JSON.parse(hired.text);
+    const upload = '4d6f1a52-8f6e-4c43-9a51-6f0f3a1c2b3d';
+    const piece = (at: number, text: string) =>
+      fetched('PUT', `/v1/uploads/${upload}?at=${at}`, Buffer.from(text));
+    expect(JSON.parse((await piece(0, 'one ')).text)).toEqual({ size: 4 });
+    expect((await piece(9, 'three')).status).toBe(409);
+    expect(JSON.parse((await fetched('GET', `/v1/uploads/${upload}`)).text)).toEqual({ size: 4 });
+    await piece(4, 'two');
+    expect((await fetched('PUT', '/v1/uploads/..%2Fengine.db?at=0', Buffer.from('x'))).status).toBe(
+      400,
+    );
+    const attach = `/v1/sessions/${session.id}/uploads?name=a.txt&upload=${upload}`;
+    const attached = JSON.parse((await fetched('POST', attach)).text);
+    expect(attached).toMatchObject({ name: 'a.txt', size: 7, mediaType: 'text/plain' });
+    expect(JSON.parse((await fetched('POST', attach)).text)).toEqual(attached);
+
+    const url = `/v1/projects/${session.projectId}/content?path=${encodeURIComponent(attached.path)}`;
+    const part = await fetched('GET', url, undefined, { range: 'bytes=4-' });
+    expect(part).toMatchObject({ status: 206, text: 'two' });
+    expect(part.headers['content-range']).toBe('bytes 4-6/7');
+  });
+
+  it('sends a phone the first 10 MB of a larger file when it asks for a range', async () => {
+    const project = JSON.parse((await fetched('POST', '/v1/projects', { name: 'Ranges' })).text);
+    const root = engine.files.root(project.id);
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'large.bin'), Buffer.alloc(11 * 1024 * 1024));
+    const url = `/v1/projects/${project.id}/content?path=large.bin`;
+    const part = await fetched('GET', url, undefined, { range: 'bytes=0-5242879' });
+    expect(part.status).toBe(206);
+    expect(part.headers['content-range']).toBe(`bytes 0-5242879/${11 * 1024 * 1024}`);
   });
 
   it('doesn’t read a file that is too large for a phone', async () => {

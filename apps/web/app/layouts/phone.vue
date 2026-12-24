@@ -2,6 +2,7 @@
 /** One screen at a time, for the phone apps. Each page fills the bar at the top. */
 useAppData();
 useNotificationAsk();
+usePhoneFiles().start();
 const offline = useEngineOffline();
 const route = useRoute();
 </script>

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TippiClient } from './client.js';
 import { subscribeEvents } from './events.js';
-import { askPhone, fetchThrough, type PhoneLink } from './phone-link.js';
+import { askPhone, onPhoneShare, openOnPhone, pickOnPhone, sharedOnPhone } from './phone-app.js';
+import { fetchThrough, type PhoneLink } from './phone-link.js';
 
 const encode = (text: string) => btoa(text);
 const decode = (bytes?: Uint8Array) => new TextDecoder().decode(bytes);
@@ -147,6 +148,44 @@ describe('fetch through a phone app', () => {
     answer(2, 'granted');
     expect(await request).toBe('granted');
     vi.useRealTimers();
+  });
+
+  it('has the app pick, share and open files', async () => {
+    const id = expect.any(String);
+    const file = { name: 'a.jpg', type: 'image/jpeg', size: 3, path: '/picked/x' };
+    const large = { name: 'b.mov', type: 'video/quicktime', size: 60_000_000 };
+    const picking = pickOnPhone(link, 'photos', false);
+    expect(asked).toEqual([{ type: 'pick', id, from: 'photos', original: false }]);
+    tell({ type: 'picked', id: asked[0]?.id, files: [file, large] });
+    expect(await picking).toEqual([file, large]);
+
+    // An address of the page's own that isn't for this would be read as if the user had picked it.
+    const odd = pickOnPhone(link, 'files', true);
+    tell({ type: 'picked', id: asked[1]?.id, files: [{ ...file, path: '/v1/preferences' }] });
+    expect(await odd).toEqual([]);
+
+    const heard = vi.fn();
+    const stop = onPhoneShare(heard);
+    tell({ type: 'shared' });
+    expect(heard).toHaveBeenCalledOnce();
+    const sharing = sharedOnPhone(link);
+    tell({ type: 'shared', id: asked[2]?.id, shares: ['s'], files: [file], text: 'look' });
+    expect(await sharing).toMatchObject({ shares: ['s'], files: [file], text: 'look' });
+    expect(heard).toHaveBeenCalledOnce();
+    stop();
+    tell({ type: 'shared' });
+    expect(heard).toHaveBeenCalledOnce();
+
+    const opening = openOnPhone(link, 'save', { path: '/v1/projects/p/content?path=a', name: 'a' });
+    expect(asked[3]).toEqual({
+      type: 'file',
+      id,
+      ask: 'save',
+      path: '/v1/projects/p/content?path=a',
+      name: 'a',
+    });
+    tell({ type: 'file', id: asked[3]?.id, status: 'done' });
+    expect(await opening).toBe('done');
   });
 
   it('ignores what it doesn’t know', async () => {

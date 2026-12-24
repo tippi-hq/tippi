@@ -131,7 +131,17 @@ function open() {
           aria-label="Version"
           :ui="{ base: 'h-6.5 shrink-0 text-(--text-2)', content: 'min-w-48' }"
         />
-        <UButton v-if="version && !onPhone" label="Open" color="neutral" variant="soft" class="h-6.5 shrink-0" @click="open" />
+        <UButton v-if="version" label="Open" color="neutral" variant="soft" class="h-6.5 shrink-0" @click="open" />
+        <UButton
+          v-if="version && onPhone"
+          icon="i-tabler-download"
+          color="neutral"
+          variant="ghost"
+          square
+          aria-label="Save to this phone"
+          class="size-6.5 shrink-0"
+          @click="openFile.bringVersion('save', projectId, version)"
+        />
         <template v-if="mac.available && version">
           <UButton
             icon="i-tabler-grip-vertical"

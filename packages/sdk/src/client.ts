@@ -22,6 +22,7 @@ import {
   type HireAgent,
   InterpretedSchedule,
   JournalEntry,
+  MAX_UPLOAD_BYTES,
   Memory,
   Message,
   ModelSource,
@@ -57,6 +58,7 @@ import {
   type UpdateSession,
   type UpdateSettings,
   UpdateStatus,
+  UploadProgress,
   WorkspaceSettings,
 } from '@tippi/protocol';
 import { z } from 'zod';
@@ -84,6 +86,9 @@ const Hired = z.object({ agent: Agent, session: Session });
 const Sent = z.object({ message: Message, reply: Message });
 const NoContent = z.undefined();
 const RunResult = z.object({ exitCode: z.number(), output: z.string() });
+
+/** What the link to a phone takes at once. */
+const PIECE_BYTES = 1024 * 1024;
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -160,6 +165,40 @@ export class TippiClient {
     /** Upload a file to attach to the next message (CHAT-3). */
     upload: (id: string, file: Blob, name: string) =>
       this.#request(Attachment, 'POST', `/v1/sessions/${id}/uploads${query({ name })}`, file),
+    /**
+     * The same from a phone, whose link carries only so much at once. Called again with the same
+     * `uploadId`, a UUID, it goes on where it was, and attaches the file only once. After `signal`
+     * nothing more is sent or attached.
+     */
+    uploadInPieces: async (
+      id: string,
+      file: Blob,
+      name: string,
+      uploadId: string,
+      signal?: AbortSignal,
+    ) => {
+      if (file.size === 0) throw new TippiApiError(400, `${name} is empty`);
+      if (file.size > MAX_UPLOAD_BYTES) throw new TippiApiError(413, `${name} is over 50 MB`);
+      const upload = `/v1/uploads/${uploadId}`;
+      let { size, attachment } = await this.#request(UploadProgress, 'GET', upload);
+      while (!attachment && size < file.size) {
+        signal?.throwIfAborted();
+        const piece = file.slice(size, size + PIECE_BYTES);
+        const added = await this.#request(
+          UploadProgress,
+          'PUT',
+          upload + query({ at: size }),
+          piece,
+        );
+        // An engine that takes nothing would otherwise be asked forever.
+        if (added.size <= size) throw new Error('The file could not be uploaded');
+        ({ size, attachment } = added);
+      }
+      if (attachment) return attachment;
+      signal?.throwIfAborted();
+      const attach = `/v1/sessions/${id}/uploads${query({ name, upload: uploadId })}`;
+      return this.#request(Attachment, 'POST', attach);
+    },
     /** What the chat's agents made for the user, last changed first (TP-310). */
     artifacts: (id: string) =>
       this.#request(z.array(Artifact), 'GET', `/v1/sessions/${id}/artifacts`),

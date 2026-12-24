@@ -8,6 +8,8 @@ export interface WaitingMessage {
   sessionId: string;
   content: string;
   files: File[];
+  /** What each of the files is called on its way, so that one cut off goes on where it was. */
+  uploads: string[];
   /** Those of the files that the engine has already. */
   attachments: Attachment[];
   at: number;
@@ -28,6 +30,8 @@ const listeners = new Set<OnSent>();
 /** How often each failed although the computer was there. */
 const failures = new Map<string, number>();
 let isSending = false;
+/** Stops the uploads of the message that is on its way. */
+let sendingNow: { id: string; stop: AbortController } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function keep(message: WaitingMessage) {
@@ -51,6 +55,7 @@ async function change(message: WaitingMessage, by: Partial<WaitingMessage>) {
 async function drop(id: string) {
   waiting.value = waiting.value.filter((message) => message.id !== id);
   failures.delete(id);
+  if (sendingNow?.id === id) sendingNow.stop.abort();
   await inStore('readwrite', (store) => store.delete(id));
 }
 
@@ -67,8 +72,19 @@ export function useOutbox() {
 
   async function send(message: WaitingMessage) {
     let current: WaitingMessage | undefined = message;
-    for (const file of message.files.slice(message.attachments.length)) {
-      const attached = await tippi.sessions.upload(message.sessionId, file, file.name);
+    const stop = new AbortController();
+    sendingNow = { id: message.id, stop };
+    for (const [index, file] of message.files.entries()) {
+      const upload = message.uploads[index];
+      if (index < message.attachments.length || !upload) continue;
+      const { sessions } = tippi;
+      const attached = await sessions.uploadInPieces(
+        message.sessionId,
+        file,
+        file.name,
+        upload,
+        stop.signal,
+      );
       current = await change(current, { attachments: [...current.attachments, attached] });
       if (!current) return;
     }
@@ -140,6 +156,7 @@ export function useOutbox() {
     const added: WaitingMessage = {
       ...message,
       id: crypto.randomUUID(),
+      uploads: message.files.map(() => crypto.randomUUID()),
       attachments: [],
       at: Date.now(),
       state: 'waiting',

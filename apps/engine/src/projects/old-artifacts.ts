@@ -96,7 +96,8 @@ async function moveOne(
     }
     taken.add(file.toLowerCase());
     placed.push({ id, file });
-    await files.write(projectId, file, await files.readInternal(projectId, `${VERSIONS}/${id}`));
+    const { content } = await files.readInternal(projectId, `${VERSIONS}/${id}`);
+    await files.write(projectId, file, content);
   }
   const path = placed[0]?.file ?? wanted;
   await transaction(db, async (tx) => {

@@ -8,7 +8,13 @@ import type { ArtifactVersionRow } from '../db/schema.js';
 import { type Tx, transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import { log } from '../log.js';
-import { ProjectFileMissingError, type ProjectFiles, VERSIONS } from './files.js';
+import {
+  type FilePart,
+  ProjectFileMissingError,
+  type ProjectFiles,
+  type ReadLimits,
+  VERSIONS,
+} from './files.js';
 import { mediaTypeOf } from './media-types.js';
 import { artifactChat, artifactsPath } from './paths.js';
 import { ProjectError } from './project-error.js';
@@ -192,8 +198,8 @@ export class Artifacts {
     tenantId: string,
     projectId: string,
     versionId: string,
-    maxBytes?: number,
-  ): Promise<{ version: ArtifactVersion; content: Buffer }> {
+    limits?: ReadLimits,
+  ): Promise<{ version: ArtifactVersion } & FilePart> {
     const row = await this.db.kysely
       .selectFrom('artifact_versions')
       .selectAll()
@@ -202,7 +208,7 @@ export class Artifacts {
       .where('id', '=', versionId)
       .executeTakeFirst();
     if (!row) throw new ProjectFileMissingError(versionId);
-    return { version: toVersion(row), content: await this.#copy(projectId, row.id, maxBytes) };
+    return { version: toVersion(row), ...(await this.#copy(projectId, row.id, limits)) };
   }
 
   /** Forget a deleted chat's versions. Returns their IDs, whose copies `removeCopies` deletes. */
@@ -299,11 +305,12 @@ export class Artifacts {
   }
 
   async #putBack(projectId: string, row: Row): Promise<void> {
-    await this.files.write(projectId, row.file, await this.#copy(projectId, row.id));
+    const { content } = await this.#copy(projectId, row.id);
+    await this.files.write(projectId, row.file, content);
   }
 
-  #copy(projectId: string, versionId: string, maxBytes?: number): Promise<Buffer> {
-    return this.files.readInternal(projectId, `${VERSIONS}/${versionId}`, maxBytes);
+  #copy(projectId: string, versionId: string, limits?: ReadLimits): Promise<FilePart> {
+    return this.files.readInternal(projectId, `${VERSIONS}/${versionId}`, limits);
   }
 
   #rows(owner: ArtifactOwner): Promise<Row[]> {

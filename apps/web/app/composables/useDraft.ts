@@ -3,9 +3,10 @@
  * reloading doesn't lose them (TP-270). The engine keeps the text with the app's preferences, so
  * it outlives a restart (TP-312). The attached files go in this page's IndexedDB, up to
  * FILES_KEPT_BYTES per draft, and last until tippi quits; files past that, until a reload.
+ * A phone keeps more: what it attached may exist nowhere else, such as a photo taken for the chat.
  */
 export const NEW_CHAT_DRAFT = 'new';
-const FILES_KEPT_BYTES = 25 * 1024 * 1024;
+const FILES_KEPT_BYTES = (onPhone ? 200 : 25) * 1024 * 1024;
 /** Typing is saved once it pauses this long, not on every key. */
 const SAVE_DELAY_MS = 300;
 

@@ -140,6 +140,7 @@ watch(
           <ChatComposer
             v-model="prompt"
             v-model:files="files"
+            :draft="NEW_CHAT_DRAFT"
             :status="sending ? 'submitted' : 'ready'"
             :disabled="!agentActive || (onPhone && offline)"
             :placeholder="onPhone && offline ? 'Starting a chat needs your Mac to be on' : choices.length ? 'Ask, or attach files' : `No agent is switched on in ${project?.name ?? 'this project'}`"

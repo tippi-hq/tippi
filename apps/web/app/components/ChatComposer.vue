@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui';
+import type { PickFrom } from '@tippi/sdk';
+
 /** The message box: attach files (CHAT-3), see or pick the agent, then send or stop (CHAT-2). */
 const props = defineProps<{
   status: 'ready' | 'submitted' | 'streaming';
   disabled?: boolean;
   placeholder?: string;
+  /** The draft that the box shows. */
+  draft: string;
   /** Focus the box as soon as it can be typed in. */
   focusOnOpen?: boolean;
 }>();
@@ -18,6 +23,39 @@ const button = computed(() => {
   const canSend = offline.value || prompt.value.trim() || files.value.length;
   return onPhone && props.status === 'streaming' && canSend ? 'ready' : props.status;
 });
+const phone = usePhoneFiles();
+/** Photos and videos are made smaller for a phone's connection, unless the user wants them as they are. */
+const original = ref(false);
+/** A video takes the phone a while to shrink. */
+const attaching = ref(false);
+const attach = (label: string, icon: string, from: PickFrom): DropdownMenuItem => ({
+  label,
+  icon,
+  onSelect: async () => {
+    // The user may open another chat before the files are there, and then this box is gone.
+    const { draft } = props;
+    attaching.value = true;
+    const picked = await phone.pick(from, original.value);
+    attaching.value = false;
+    if (picked.length) await addToDraft(draft, '', picked);
+  },
+});
+const ways = computed<DropdownMenuItem[][]>(() => [
+  [
+    attach('Photos', 'i-tabler-photo', 'photos'),
+    attach('Camera', 'i-tabler-camera', 'camera'),
+    attach('Files', 'i-tabler-folder', 'files'),
+  ],
+  [
+    {
+      label: 'Send original',
+      type: 'checkbox',
+      checked: original.value,
+      onUpdateChecked: (checked: boolean) => (original.value = checked),
+      onSelect: (event: Event) => event.preventDefault(),
+    },
+  ],
+]);
 // Autofocus only runs on mount, and the box mounts disabled until its agent is known. A draft
 // brought back is focused too, with the cursor after it, ready to carry on typing.
 watch(
@@ -58,7 +96,10 @@ watch(
   >
     <template #footer="{ open }">
       <div class="flex min-w-0 items-center gap-0.5">
-        <UButton icon="i-tabler-paperclip" color="neutral" variant="ghost" square aria-label="Attach files" class="size-6.5" @click="open()" />
+        <UDropdownMenu v-if="phone.canPick.value" :items="ways" :content="{ side: 'top', align: 'start' }">
+          <UButton icon="i-tabler-paperclip" :loading="attaching" color="neutral" variant="ghost" square aria-label="Attach files" class="size-6.5" />
+        </UDropdownMenu>
+        <UButton v-else icon="i-tabler-paperclip" color="neutral" variant="ghost" square aria-label="Attach files" class="size-6.5" @click="open()" />
         <slot name="agent" />
       </div>
       <UChatPromptSubmit
@@ -73,6 +114,7 @@ watch(
         submitted-color="primary"
         submitted-variant="solid"
         square
+        :disabled="attaching && button === 'ready'"
         class="size-6.5 rounded-md p-0 [--icon-stroke:2.25]"
         @stop="emit('stop')"
       />

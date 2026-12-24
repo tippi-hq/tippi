@@ -1,3 +1,4 @@
+import { MAX_UPLOAD_BYTES } from '@tippi/protocol';
 import { describe, expect, it } from 'vitest';
 import { TippiApiError, TippiClient } from './client.js';
 
@@ -37,6 +38,72 @@ describe('TippiClient', () => {
     });
     expect(await client.memories.list({ q: 'early calls & more' })).toEqual([]);
     expect(seen).toBe('http://x/v1/memories?q=early+calls+%26+more');
+  });
+
+  it('uploads a file in pieces, from where it was', async () => {
+    const MB = 1024 * 1024;
+    const session = '01J00000000000000000000000';
+    const upload = '4d6f1a52-8f6e-4c43-9a51-6f0f3a1c2b3d';
+    const attachment = { name: 'a.bin', path: 'a.bin', mediaType: 'x/y', size: 2.5 * MB };
+    const calls: string[] = [];
+    let size = MB;
+    let isAttached = false;
+    const client = new TippiClient({
+      baseUrl: 'http://x',
+      fetch: async (url, init) => {
+        const { pathname, search } = new URL(String(url));
+        const body = init?.body instanceof Blob ? init.body.size : 0;
+        calls.push(`${init?.method} ${pathname}${search} ${body}`);
+        if (init?.method === 'POST') isAttached = true;
+        else size += body;
+        const progress = { size, ...(isAttached && { attachment }) };
+        return new Response(JSON.stringify(init?.method === 'POST' ? attachment : progress));
+      },
+    });
+    const file = new Blob([new Uint8Array(2.5 * MB)]);
+    const send = () => client.sessions.uploadInPieces(session, file, 'a.bin', upload);
+    expect(await send()).toEqual(attachment);
+    expect(calls).toEqual([
+      `GET /v1/uploads/${upload} 0`,
+      `PUT /v1/uploads/${upload}?at=${MB} ${MB}`,
+      `PUT /v1/uploads/${upload}?at=${2 * MB} ${MB / 2}`,
+      `POST /v1/sessions/${session}/uploads?name=a.bin&upload=${upload} 0`,
+    ]);
+    // Its answer was lost, so it is asked again.
+    expect(await send()).toEqual(attachment);
+    expect(calls).toHaveLength(5);
+    const empty = client.sessions.uploadInPieces(session, new Blob([]), 'a.txt', upload);
+    await expect(empty).rejects.toThrow('a.txt is empty');
+    const large = client.sessions.uploadInPieces(
+      session,
+      new Blob([new Uint8Array(MAX_UPLOAD_BYTES + 1)]),
+      'b.mov',
+      upload,
+    );
+    await expect(large).rejects.toMatchObject({ status: 413 });
+    expect(calls).toHaveLength(5);
+  });
+
+  it('sends and attaches nothing more of a file that is taken back', async () => {
+    const stop = new AbortController();
+    const calls: string[] = [];
+    const client = new TippiClient({
+      baseUrl: 'http://x',
+      fetch: async (_, init) => {
+        calls.push(init?.method ?? '');
+        if (init?.method === 'PUT') stop.abort();
+        return new Response(JSON.stringify({ size: calls.length - 1 }));
+      },
+    });
+    const sending = client.sessions.uploadInPieces(
+      '01J00000000000000000000000',
+      new Blob(['a']),
+      'a.txt',
+      '4d6f1a52-8f6e-4c43-9a51-6f0f3a1c2b3d',
+      stop.signal,
+    );
+    await expect(sending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toEqual(['GET', 'PUT']);
   });
 
   it('starts a connector sign-in and validates the link it returns', async () => {

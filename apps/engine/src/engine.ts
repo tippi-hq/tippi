@@ -30,6 +30,7 @@ import { PhoneStore } from './phones/phone-store.js';
 import { Phones } from './phones/phones.js';
 import { isAtComputer } from './phones/presence.js';
 import { type RelayClient, relayClient } from './phones/relay-client.js';
+import { Uploads } from './phones/uploads.js';
 import { type WakePhone, wakeThrough } from './phones/wake.js';
 import { addedFolders, SYSTEM_FOLDERS } from './projects/added-folders.js';
 import { Artifacts } from './projects/artifacts.js';
@@ -114,6 +115,7 @@ interface EngineParts {
   phones: Phones;
   phoneStore: PhoneStore;
   phoneNews: PhoneNews;
+  uploads: Uploads;
 }
 
 /** How often to look for the Mac moving time zones. */
@@ -196,6 +198,8 @@ export class Engine {
   readonly phoneStore: PhoneStore;
   /** What the phones have yet to be told (APP-2). */
   readonly phoneNews: PhoneNews;
+  /** Files on their way from a phone (CHAT-3). */
+  readonly uploads: Uploads;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -240,6 +244,7 @@ export class Engine {
     this.phones = parts.phones;
     this.phoneStore = parts.phoneStore;
     this.phoneNews = parts.phoneNews;
+    this.uploads = parts.uploads;
     this.#port = parts.port;
   }
 
@@ -489,6 +494,7 @@ export class Engine {
       phones,
       phoneStore,
       phoneNews,
+      uploads: new Uploads(join(config.home, 'uploads'), clock),
     });
   }
 
@@ -526,6 +532,7 @@ export class Engine {
     await this.browser.start();
     this.notifier.startPhones(this.tenantId, (notice) => this.phoneNews.take(notice));
     this.phones.start();
+    this.uploads.start();
     // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
     process.env.TZ = this.#zone.value;
     this.#zoneWatch = setInterval(() => this.#checkZone(), ZONE_CHECK_MS);
@@ -547,6 +554,7 @@ export class Engine {
     await this.chatService.close();
     this.updater.stop();
     this.phones.stop();
+    this.uploads.stop();
     this.phoneNews.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();

@@ -10,6 +10,7 @@ import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
 import { PhoneError } from '../phones/phone-error.js';
+import { UploadError } from '../phones/uploads.js';
 import {
   ProjectFileMissingError,
   ProjectFileTooLargeError,
@@ -58,6 +59,7 @@ function statusFor(error: unknown): number | undefined {
   }
   if (error instanceof McpUnreachableError) return 502;
   if (error instanceof PhoneError) return error.code === 'not-found' ? 404 : 502;
+  if (error instanceof UploadError) return error.code === 'conflict' ? 409 : 413;
   if (error instanceof ScheduleError) return 400;
   if (error instanceof ScheduledJobError) {
     return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;

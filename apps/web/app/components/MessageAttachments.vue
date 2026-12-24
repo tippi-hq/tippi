@@ -8,9 +8,9 @@ const openFile = useOpenFile();
 const url = (file: Attachment) => tippi.projects.contentUrl(props.projectId, file.path);
 const isImage = (file: Attachment) => file.mediaType.startsWith('image/');
 
-/** In a browser the link opens the file; the Mac app opens it on disk instead. */
+/** In a browser the link opens the file; the apps open it themselves instead. */
 function open(event: MouseEvent, file: Attachment) {
-  if (!openFile.inMacApp) return;
+  if (!openFile.inMacApp && !onPhone) return;
   event.preventDefault();
   openFile.open(props.projectId, file.path);
 }

@@ -1690,11 +1690,16 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     /** Wait until the task's event went out, then until the notifier handled it. */
     const handled = async (reply: Message, state: string) => {
       await expect
-        .poll(() =>
-          events.some(
-            (event) =>
-              event.type === 'task' && event.task.id === reply.taskId && event.task.state === state,
-          ),
+        .poll(
+          () =>
+            events.some(
+              (event) =>
+                event.type === 'task' &&
+                event.task.id === reply.taskId &&
+                event.task.state === state,
+            ),
+          // An agent that goes on to its step limit takes most of the usual second on Postgres.
+          { timeout: 5000 },
         )
         .toBe(true);
       await notifier.settled();

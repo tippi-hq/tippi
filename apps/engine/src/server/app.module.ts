@@ -19,6 +19,7 @@ import { SandboxController } from './sandbox.controller.js';
 import { ScheduledJobsController } from './scheduled-jobs.controller.js';
 import { TasksController } from './tasks.controller.js';
 import { UpdatesController } from './updates.controller.js';
+import { WebUiController } from './web-ui.controller.js';
 
 @Module({})
 class AppModule {}
@@ -43,6 +44,7 @@ export function appModule(engine: Engine): DynamicModule {
       PhonesController,
       ScheduledJobsController,
       UpdatesController,
+      WebUiController,
       BrowserController,
     ],
     providers: [

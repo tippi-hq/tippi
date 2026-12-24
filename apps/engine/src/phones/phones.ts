@@ -3,6 +3,7 @@ import type { PairingCodes, PairingState, PhonesStatus, ShowCodes } from '@tippi
 import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
 import { cleanName, decodeMessage, encodeMessage } from './device-messages.js';
+import { type Answerer, LinkRequests } from './link-requests.js';
 import { PhoneError } from './phone-error.js';
 import type { PhoneStore } from './phone-store.js';
 import { codeOf, type RelayClient, type RelayLink } from './relay-client.js';
@@ -35,6 +36,9 @@ export class Phones {
   /** Which codes `#pairing` is about: another window may still show older ones. */
   #showing: string | null = null;
   #stopped = false;
+  #answer: Answerer | undefined;
+  /** What phones have asked for over the latest connection. */
+  #requests: LinkRequests | undefined;
   /** The user's actions, one at a time: each may end the connection the next one needs. */
   #lastAction: Promise<unknown> = Promise.resolve();
   /** Status events, one at a time: a slow read must not send an old list after a newer one. */
@@ -64,6 +68,11 @@ export class Phones {
           this.#connection.connect().catch(() => undefined);
         }),
     });
+  }
+
+  /** What answers the phones' requests. The HTTP server sets it before the engine starts. */
+  answerWith(answer: Answerer): void {
+    this.#answer = answer;
   }
 
   /** Connects soon, if there are phones to wait for. */
@@ -128,7 +137,7 @@ export class Phones {
     if (!(await this.deps.store.isPaired(id))) {
       throw new PhoneError('not-found', 'That phone isn’t paired');
     }
-    await this.deps.store.leave(id);
+    await this.#leave(id);
     void this.#changed();
     this.#inBackground(async () => {
       await this.#tellLeaving(await this.#connection.signedIn());
@@ -142,7 +151,7 @@ export class Phones {
       if (url === (await this.deps.store.relayUrl())) return;
       // First, or a device could finish pairing unseen while the others are unpaired.
       await this.#cancelPairing();
-      for (const phone of await this.deps.store.list()) await this.deps.store.leave(phone.id);
+      for (const phone of await this.deps.store.list()) await this.#leave(phone.id);
       await this.#tellLeaving(await this.#connection.signedIn());
       this.#connection.close();
       await this.deps.store.setRelayUrl(url);
@@ -205,7 +214,7 @@ export class Phones {
     if (this.#pairing !== 'used') return;
     try {
       if (this.#usedBy && (await this.deps.store.isPaired(this.#usedBy))) {
-        await this.deps.store.leave(this.#usedBy);
+        await this.#leave(this.#usedBy);
         await this.#tellLeaving(await this.#connection.signedIn());
       }
     } catch (error) {
@@ -215,6 +224,12 @@ export class Phones {
       return;
     }
     if (this.#pairing === 'used') this.#setPairing('failed');
+  }
+
+  /** Ends a pairing here, with all that the phone still waits for. */
+  async #leave(id: string): Promise<void> {
+    await this.deps.store.leave(id);
+    this.#requests?.end(id);
   }
 
   /** Tells the relay about phones unpaired here, which passes it on to them. */
@@ -239,17 +254,32 @@ export class Phones {
     const { store, client } = this.deps;
     const identity = await store.identity(() => client.createIdentity());
     const relayUrl = await store.relayUrl();
+    const requests = new LinkRequests({
+      answer: async (request, signal) => {
+        if (!this.#answer) throw new Error('The engine is still starting');
+        return this.#answer(request, signal);
+      },
+      send: (peer, message) => link.send(peer, encodeMessage(message)),
+    });
+    this.#requests = requests;
+    let lastMessage: Promise<unknown> = Promise.resolve();
     const link: RelayLink = await client.connect(identity, {
       relayUrl,
       peers: {
         get: (peer) => store.secret(peer),
         set: (peer, secret) => store.pair(peer, secret),
         delete: async (peer) => {
+          requests.end(peer);
           await store.forget(peer);
           void this.#changed();
         },
       },
-      onMessage: (peer, message) => this.#receive(peer, message),
+      // One after another, or the parts of a request could change places while the database answers.
+      onMessage: (peer, message) => {
+        const received = lastMessage.then(() => this.#receive(requests, peer, message));
+        lastMessage = received.catch(() => undefined);
+        return received;
+      },
       onCodeUsed: (peer) => {
         // One phone at a time: the other code on screen would let a second one in.
         link.withdrawCodes();
@@ -270,7 +300,10 @@ export class Phones {
         if (wasPairing && peer === this.#usedBy) this.#setPairing('failed');
         this.#phoneLeft();
       },
-      onClosed,
+      onClosed: () => {
+        requests.end();
+        onClosed();
+      },
     });
     return link;
   }
@@ -290,9 +323,16 @@ export class Phones {
     await this.#changed();
   }
 
-  async #receive(peer: string, bytes: Uint8Array): Promise<void> {
+  async #receive(requests: LinkRequests, peer: string, bytes: Uint8Array): Promise<void> {
     const message = decodeMessage(bytes);
-    const name = message && cleanName(message.name);
+    // Only the engine sends answers.
+    if (!message || message.type === 'response') return;
+    if (message.type !== 'name') {
+      // It may have been unpaired here while this was on its way.
+      if (await this.deps.store.isPaired(peer)) requests.receive(peer, message);
+      return;
+    }
+    const name = cleanName(message.name);
     if (!name) return;
     await this.deps.store.rename(peer, name);
     await this.#changed();

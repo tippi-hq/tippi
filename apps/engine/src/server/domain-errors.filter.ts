@@ -10,7 +10,11 @@ import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
 import { PhoneError } from '../phones/phone-error.js';
-import { ProjectFileMissingError, ProjectPathError } from '../projects/files.js';
+import {
+  ProjectFileMissingError,
+  ProjectFileTooLargeError,
+  ProjectPathError,
+} from '../projects/files.js';
 import { ProjectError } from '../projects/project-error.js';
 import { SandboxError } from '../sandbox/sandbox.js';
 import { ScheduleError } from '../schedules/rule.js';
@@ -41,6 +45,7 @@ function statusFor(error: unknown): number | undefined {
   if (error instanceof ProjectPathError) return 400;
   if (error instanceof SandboxError) return 503;
   if (error instanceof ProjectFileMissingError) return 404;
+  if (error instanceof ProjectFileTooLargeError) return 413;
   if (error instanceof ProjectError) {
     return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
   }

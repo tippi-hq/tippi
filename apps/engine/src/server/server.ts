@@ -7,26 +7,8 @@ import { appPreferences } from '../preferences.js';
 import { appModule } from './app.module.js';
 import { decide, SESSION_COOKIE } from './auth.js';
 import { attachEventsSocket, requestFacts } from './events-socket.js';
-import { staticUi } from './static-ui.js';
-
-/**
- * The UI talks only to its own engine: no fonts, icons or scripts from anywhere else. The one
- * outside source is app logos from logo.dev, images only. Nuxt's small inline boot scripts need
- * 'unsafe-inline'.
- */
-const UI_POLICY = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://img.logo.dev",
-  // Fonts inside a Word file being previewed.
-  "font-src 'self' data:",
-  // WebKit (the Mac and iOS shells) does not count ws: as 'self', so loopback sockets are named.
-  "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
-  "frame-ancestors 'none'",
-  "base-uri 'none'",
-  "form-action 'self'",
-].join('; ');
+import { answerPhones } from './phone-requests.js';
+import { staticUi, UI_POLICY } from './static-ui.js';
 
 /**
  * Where the page's color-mode script reads the theme before the first paint (nuxt.config.ts). Sent
@@ -61,6 +43,7 @@ export async function createServer(engine: Engine, port: number): Promise<NestFa
     }
   });
   engine.listeningOn(port);
+  answerPhones(fastify, engine, port);
   // Uploads and file writes send raw bytes; only those routes accept large bodies.
   fastify.addContentTypeParser(
     'application/octet-stream',

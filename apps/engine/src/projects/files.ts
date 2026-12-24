@@ -41,6 +41,13 @@ export class ProjectFileMissingError extends Error {
   }
 }
 
+export class ProjectFileTooLargeError extends Error {
+  constructor() {
+    super('This file is too large to open here');
+    this.name = 'ProjectFileTooLargeError';
+  }
+}
+
 /** How many files of one name `create` keeps in a folder. */
 const MAX_COPIES = 1000;
 /** Engine bookkeeping inside the project: artifact versions. Read-only in the sandbox. */
@@ -148,13 +155,13 @@ export class ProjectFiles {
    * With `within`, a folder in the project, the file must really be in that folder, which must
    * really be where it says: no link leads in or out.
    */
-  async read(projectId: string, path: string, within?: string): Promise<Buffer> {
+  async read(projectId: string, path: string, within?: string, maxBytes?: number): Promise<Buffer> {
     try {
       const full = await this.#real(projectId, path);
       if (within !== undefined && !(await this.#holds(projectId, within, full))) {
         throw new ProjectPathError(path, `Not a file in ${within}`);
       }
-      return await readNoFollow(full);
+      return await readNoFollow(full, maxBytes);
     } catch (error) {
       if (isMissing(error)) throw new ProjectFileMissingError(path);
       throw error;
@@ -231,8 +238,8 @@ export class ProjectFiles {
   }
 
   /** The engine's own files in the project, such as its copies of artifact versions. */
-  async readInternal(projectId: string, path: string): Promise<Buffer> {
-    return readNoFollow(await this.#real(projectId, path, { internal: true }));
+  async readInternal(projectId: string, path: string, maxBytes?: number): Promise<Buffer> {
+    return readNoFollow(await this.#real(projectId, path, { internal: true }), maxBytes);
   }
 
   async putInternal(projectId: string, path: string, content: Buffer): Promise<void> {
@@ -457,9 +464,10 @@ async function listDir(dir: string, root: string, hideInternal: boolean): Promis
  * Background processes keep running in the project, so a checked path's last part can turn
  * into a symlink before the engine opens it: reads refuse one.
  */
-async function readNoFollow(full: string): Promise<Buffer> {
+async function readNoFollow(full: string, maxBytes = Infinity): Promise<Buffer> {
   const file = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
+    if ((await file.stat()).size > maxBytes) throw new ProjectFileTooLargeError();
     return await file.readFile();
   } finally {
     await file.close();

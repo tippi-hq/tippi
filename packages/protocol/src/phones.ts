@@ -79,3 +79,21 @@ export type PairingCodes = z.infer<typeof PairingCodes>;
 
 export const SetRelay = z.object({ url: RelayUrl });
 export type SetRelay = z.infer<typeof SetRelay>;
+
+/** One file of the web UI. */
+export const WebUiFile = z.object({
+  /** Where the engine serves it, such as `/index.html`. */
+  path: z.string().startsWith('/'),
+  type: z.string(),
+  size: z.int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type WebUiFile = z.infer<typeof WebUiFile>;
+
+/** The web UI, for a phone to keep a copy of. It checks each file before using it. */
+export const WebUi = z.object({
+  /** The Content-Security-Policy that every page of it needs. */
+  policy: z.string().min(1),
+  files: z.array(WebUiFile),
+});
+export type WebUi = z.infer<typeof WebUi>;

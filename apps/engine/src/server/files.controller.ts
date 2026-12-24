@@ -34,6 +34,7 @@ import { sessionPath } from '../projects/paths.js';
 import { uploadPath } from '../tools/files.js';
 import { byteRange } from './byte-range.js';
 import { ENGINE } from './engine.token.js';
+import { FROM_PHONE, MAX_PHONE_FILE_BYTES } from './phone-requests.js';
 import { parseInput } from './validation.js';
 
 /** The part of Fastify's reply we use, so the controller needs no Fastify types. */
@@ -64,10 +65,12 @@ export class FilesController {
   async content(
     @Param('id') id: string,
     @Query() query: unknown,
+    @Headers(FROM_PHONE) fromPhone: string | undefined,
     @Res({ passthrough: true }) reply: HeaderSink,
   ): Promise<Buffer> {
     const { path } = parseInput(PathQuery, query);
-    const body = await this.engine.files.read(await this.#project(id), path);
+    const projectId = await this.#project(id);
+    const body = await this.engine.files.read(projectId, path, undefined, maxBytes(fromPhone));
     sendFileHeaders(reply, path);
     return body;
   }
@@ -142,6 +145,7 @@ export class FilesController {
     @Param('id') id: string,
     @Param('versionId') versionId: string,
     @Headers('range') range: string | undefined,
+    @Headers(FROM_PHONE) fromPhone: string | undefined,
     @Res({ passthrough: true }) reply: HeaderSink,
   ): Promise<Buffer> {
     const projectId = await this.#project(id);
@@ -149,6 +153,7 @@ export class FilesController {
       this.engine.tenantId,
       projectId,
       parseInput(Id, versionId),
+      maxBytes(fromPhone),
     );
     sendFileHeaders(reply, version.file);
     // WebKit plays audio and video only from a server that answers ranges.
@@ -167,12 +172,14 @@ export class FilesController {
   async live(
     @Param('id') id: string,
     @Param('versionId') versionId: string,
+    @Headers(FROM_PHONE) fromPhone: string | undefined,
     @Res({ passthrough: true }) reply: HeaderSink,
   ): Promise<Buffer> {
     const { version, content } = await this.engine.artifacts.read(
       this.engine.tenantId,
       await this.#project(id),
       parseInput(Id, versionId),
+      maxBytes(fromPhone),
     );
     if (mediaTypeOf(version.path) !== 'text/html') throw new NotFoundException();
     reply
@@ -235,6 +242,11 @@ const LIVE_POLICY = [
   "base-uri 'none'",
   "frame-ancestors 'self'",
 ].join('; ');
+
+/** A phone gets no answer larger than this, so a larger file isn't read for one. */
+function maxBytes(fromPhone: string | undefined): number | undefined {
+  return fromPhone === undefined ? undefined : MAX_PHONE_FILE_BYTES;
+}
 
 function sendFileHeaders(reply: HeaderSink, path: string): void {
   const type = mediaTypeOf(path);

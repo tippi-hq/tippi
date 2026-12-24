@@ -192,6 +192,7 @@ export class Artifacts {
     tenantId: string,
     projectId: string,
     versionId: string,
+    maxBytes?: number,
   ): Promise<{ version: ArtifactVersion; content: Buffer }> {
     const row = await this.db.kysely
       .selectFrom('artifact_versions')
@@ -201,7 +202,7 @@ export class Artifacts {
       .where('id', '=', versionId)
       .executeTakeFirst();
     if (!row) throw new ProjectFileMissingError(versionId);
-    return { version: toVersion(row), content: await this.#copy(projectId, row.id) };
+    return { version: toVersion(row), content: await this.#copy(projectId, row.id, maxBytes) };
   }
 
   /** Forget a deleted chat's versions. Returns their IDs, whose copies `removeCopies` deletes. */
@@ -301,8 +302,8 @@ export class Artifacts {
     await this.files.write(projectId, row.file, await this.#copy(projectId, row.id));
   }
 
-  #copy(projectId: string, versionId: string): Promise<Buffer> {
-    return this.files.readInternal(projectId, `${VERSIONS}/${versionId}`);
+  #copy(projectId: string, versionId: string, maxBytes?: number): Promise<Buffer> {
+    return this.files.readInternal(projectId, `${VERSIONS}/${versionId}`, maxBytes);
   }
 
   #rows(owner: ArtifactOwner): Promise<Row[]> {

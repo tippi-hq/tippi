@@ -1,5 +1,26 @@
-import { readFile, stat } from 'node:fs/promises';
-import { extname, join, resolve, sep } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { extname, join, relative, resolve, sep } from 'node:path';
+import type { WebUiFile } from '@tippi/protocol';
+
+/**
+ * The UI talks only to its own engine: no fonts, icons or scripts from anywhere else. The one
+ * outside source is app logos from logo.dev, images only. Nuxt's small inline boot scripts need
+ * 'unsafe-inline'.
+ */
+export const UI_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://img.logo.dev",
+  // Fonts inside a Word file being previewed.
+  "font-src 'self' data:",
+  // WebKit (the Mac and iOS shells) does not count ws: as 'self', so loopback sockets are named.
+  "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -34,7 +55,7 @@ export function staticUi(root: string): (urlPath: string) => Promise<StaticFile 
     if (!info?.isFile()) return undefined;
     return {
       body: await readFile(path),
-      type: TYPES[extname(path)] ?? 'application/octet-stream',
+      type: typeOf(path),
       immutable: path.includes(`${sep}_nuxt${sep}`),
     };
   };
@@ -49,4 +70,28 @@ export function staticUi(root: string): (urlPath: string) => Promise<StaticFile 
     if (target !== base && !target.startsWith(base + sep)) return undefined;
     return (await read(target)) ?? (extname(target) ? undefined : read(join(base, 'index.html')));
   };
+}
+
+/** Every file of the web UI build, so that a phone can keep a copy and check it (RLY-6). */
+export async function webUiFiles(root: string): Promise<WebUiFile[]> {
+  const base = resolve(root);
+  const entries = await readdir(base, { recursive: true, withFileTypes: true });
+  const paths = entries
+    .filter((entry) => entry.isFile())
+    .map((each) => join(each.parentPath, each.name));
+  const files: WebUiFile[] = [];
+  for (const path of paths.sort()) {
+    const body = await readFile(path);
+    files.push({
+      path: `/${relative(base, path).split(sep).join('/')}`,
+      type: typeOf(path),
+      size: body.length,
+      sha256: createHash('sha256').update(body).digest('hex'),
+    });
+  }
+  return files;
+}
+
+function typeOf(path: string): string {
+  return TYPES[extname(path)] ?? 'application/octet-stream';
 }

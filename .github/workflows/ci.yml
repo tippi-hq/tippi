@@ -40,3 +40,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; this repo uses SHA-256 commit IDs, which checkout reads from v6.0.3
       - run: swift build --package-path apps/macos
       - run: swift test --package-path apps/macos
+
+  # The engine as the Windows app runs it: SQLite only.
+  windows-engine:
+    runs-on: windows-2025
+    env:
+      # GitHub's own temp folder has a shortened name in its path, which is never a file's real path.
+      TEMP: D:\a\_temp
+      TMP: D:\a\_temp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; this repo uses SHA-256 commit IDs, which checkout reads from v6.0.3
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tippi/protocol build
+      - run: pnpm --filter @tippi/engine build
+      - run: pnpm --filter @tippi/engine test

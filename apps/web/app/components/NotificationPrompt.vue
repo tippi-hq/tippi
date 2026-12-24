@@ -3,6 +3,7 @@ import type { NotificationPrompt } from '~/composables/useAppNotifications';
 
 /** Why the system is asking about notifications, then what the user's answer means (APP-1a). */
 defineProps<{ state: NotificationPrompt['state']; agentName: string }>();
+const platform = platformWords();
 const app = useAppNotifications();
 </script>
 
@@ -20,7 +21,7 @@ const app = useAppNotifications();
     <template v-else>
       <UIcon name="i-tabler-bell-off" class="size-3.75 shrink-0 text-(--icon)" />
       <span class="flex-1">Notifications are off. {{ agentName }}’s updates will show here{{ onPhone ? '' : ' in the sidebar' }}.</span>
-      <UButton :label="onPhone ? 'Open Settings' : 'Open System Settings'" color="neutral" variant="soft" size="xs" @click="app.openSystemSettings()" />
+      <UButton :label="onPhone ? 'Open Settings' : `Open ${platform.systemSettings}`" color="neutral" variant="soft" size="xs" @click="app.openSystemSettings()" />
     </template>
   </div>
 </template>

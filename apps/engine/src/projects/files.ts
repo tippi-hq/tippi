@@ -94,8 +94,8 @@ export class ProjectFiles {
 
   /** Absolute path for a project path. Throws for anything that escapes the project. */
   resolve(projectId: string, path: string, options: { internal?: boolean } = {}): string {
-    const parsed = ProjectPath.safeParse(path);
-    if (!parsed.success) throw new ProjectPathError(path);
+    if (!ProjectPath.safeParse(path).success || misreadOnWindows(path))
+      throw new ProjectPathError(path);
     if (!options.internal && (path === INTERNAL || path.startsWith(`${INTERNAL}/`))) {
       throw new ProjectPathError(path);
     }
@@ -126,7 +126,9 @@ export class ProjectFiles {
 
   /** `#real` for a folder the project added, by a path relative to it. */
   async #inFolder(folder: string, path: string, write = false): Promise<string> {
-    if (!ProjectPath.safeParse(path).success) throw new ProjectPathError(path);
+    if (!ProjectPath.safeParse(path).success || misreadOnWindows(path)) {
+      throw new ProjectPathError(path);
+    }
     const full = resolve(folder, path);
     if (full !== folder && !full.startsWith(folder + sep)) throw new ProjectPathError(path);
     return realUnder(folder, full, path, { internal: true, write });
@@ -389,6 +391,15 @@ export class ProjectFiles {
 }
 
 /**
+ * Whether Windows would read `path` as another file than it names: `:` opens a stream or another
+ * drive, and dots and spaces that end a name are dropped, so `.git.` could reach `.git`.
+ */
+function misreadOnWindows(path: string): boolean {
+  if (process.platform !== 'win32') return false;
+  return /[:\\]/.test(path) || path.split('/').some((name) => /[. ]$/.test(name));
+}
+
+/**
  * The real path of `full`, which must be inside `root` too. Sandboxed commands can make
  * symlinks, and the engine's own reads and writes must not follow one out of `root`.
  */
@@ -485,13 +496,16 @@ async function listDir(dir: string, root: string, hideInternal: boolean): Promis
   );
 }
 
+/** Windows has no such flag: there, a link swapped in after the check is still followed. */
+const NO_FOLLOW = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
+
 /**
  * Background processes keep running in the project, so a checked path's last part can turn
  * into a symlink before the engine opens it: reads refuse one.
  */
 async function readNoFollow(full: string, limits: ReadLimits = {}): Promise<FilePart> {
   const { range: header, maxBytes = Infinity } = limits;
-  const file = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(full, constants.O_RDONLY | NO_FOLLOW);
   try {
     const { size } = await file.stat();
     const asked = byteRange(header, size);

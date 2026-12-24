@@ -122,6 +122,34 @@ importers:
         specifier: 4.23.16
         version: 4.23.16
 
+  apps/linux:
+    dependencies:
+      '@tippi/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@girs/gjs':
+        specifier: 5.6.0
+        version: 5.6.0
+      '@girs/gtk-4.0':
+        specifier: 5.6.0
+        version: 5.6.0
+      '@girs/secret-1':
+        specifier: 5.6.0
+        version: 5.6.0
+      '@girs/soup-3.0':
+        specifier: 5.6.0
+        version: 5.6.0
+      '@girs/webkit-6.0':
+        specifier: 5.6.0
+        version: 5.6.0
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+
   apps/web:
     dependencies:
       '@comark/nuxt':
@@ -179,6 +207,8 @@ importers:
       vue-tsc:
         specifier: 3.4.1
         version: 3.4.1(typescript@6.0.3)
+
+  apps/windows: {}
 
   packages/protocol:
     dependencies:
@@ -731,6 +761,63 @@ packages:
 
   '@fontsource-variable/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
+
+  '@girs/cairo-1.0@5.6.0':
+    resolution: {integrity: sha512-ezZPwEWFjYULtWvMAkx5KPEyixgU7S2dueznV95mgHjYEQNCo1kLUugFMFD2wpiLc6QLARwEkpinbQD2mDzGbw==}
+
+  '@girs/freetype2-2.0@5.6.0':
+    resolution: {integrity: sha512-HeFTwMgz2Ayhu5VABMqQA8nWFUujdpUDUohrUTEKPTo44Btbbgt9/o77/dWZftbx5zyCkt/4OEPiQbKASHC4Qg==}
+
+  '@girs/gdk-4.0@5.6.0':
+    resolution: {integrity: sha512-D38M3vRYQCZ8WWjHe4azPTJlSpwn8zkgLs9jEOGvy0jvgc2F6+USLo1y7spT4Isant+VkkzBnLDbKII75D2tFw==}
+
+  '@girs/gdkpixbuf-2.0@5.6.0':
+    resolution: {integrity: sha512-noH1B0rohtggl/4TMn3asaG9YH1zIynCbEaMsQqvFaVK3+oc355D3CWKV1EQP3njUElDFdpG4mJ+s4OZvFSL5w==}
+
+  '@girs/gio-2.0@5.6.0':
+    resolution: {integrity: sha512-WmAlOC3ywWbPHd1It1JBDmC9xLqwcsLrX30nCMoCn66YgsMS6TBnW/UW/wwErcmjIwdd45dzYYuWfkoUrQ3rQw==}
+
+  '@girs/gjs@5.6.0':
+    resolution: {integrity: sha512-34ca6WPL+5P0SrLiDXSDKxxdf7hO1fqiDcOfIMz+JjEAcifYdTfiilkx1479dFaxRQFfdwHFcM8cxAeoKRBGpQ==}
+
+  '@girs/glib-2.0@5.6.0':
+    resolution: {integrity: sha512-BLeEi8a6+d1H3ViqfAekKApp2bje35aQuylS23k8jBRXbEjdSBQTjnHooCoH7usiA/Wjwf5jb/Ladb2gpN6EUw==}
+
+  '@girs/gmodule-2.0@5.6.0':
+    resolution: {integrity: sha512-15oQ8Zl8cNZA9pQu8rFsaiX5wO3L/6HVBvWo6NRVMoiteEeKvz8DEIRE1I0+jeoLUSROleW2uzWOwd+nFTbJfA==}
+
+  '@girs/gobject-2.0@5.6.0':
+    resolution: {integrity: sha512-Fpx6bQp+v9+QG2H1VWnCulFqVeI//KMZ2+SITKkGeituBAdkT6GOy71ZnRqS6uxPOsr+fMzL7mb4X2/b5sItCA==}
+
+  '@girs/graphene-1.0@5.6.0':
+    resolution: {integrity: sha512-BsHH814prsSYBSN9GEaObb3ZcfznG51Y6HIqpWpu9h5kjEYI7x3WJlX1U1zTwLGxqNGf71MYeDm8M3yXcJ8W/w==}
+
+  '@girs/gsk-4.0@5.6.0':
+    resolution: {integrity: sha512-F8CSqjWLm0awgpYlm5cb/7u8o1pFIv3Z1TmnZ28eBDGTskE/gzyzhJPEwK15AxxwkJVJwcOW85Fg0A1zJg8nVw==}
+
+  '@girs/gtk-4.0@5.6.0':
+    resolution: {integrity: sha512-52GZ2MFT2z+nOJznGw3pp7QuN9qlJjlXps81HO3Iukutm3+4Ku/dA0zKohSP2KM/E0ATzo10+KccyPp9OOVq9g==}
+
+  '@girs/harfbuzz-0.0@5.6.0':
+    resolution: {integrity: sha512-e4hmcl0bRt+aYk2I7mjxjfH5Uk0HNQz4YFMDeAjAbSH8GDdMU73ZZ7oJnBMuOp2FG0ClJNsmI601I28McwBwCg==}
+
+  '@girs/javascriptcore-6.0@5.6.0':
+    resolution: {integrity: sha512-90bIeR7SU5GQetxV2i7VpbjbHUVmJ6K+TgV0jXetjy20fAL6a/N6yWcedeRwD+CcLvw5pgs30BbYXK3Jk1e4/w==}
+
+  '@girs/pango-1.0@5.6.0':
+    resolution: {integrity: sha512-cy8QoaV4JAQB+nftv7/HJ5RqWkWTPlaSI1EYu3IhDjZWN0BXKlhBopPn2usvgEgC02CLioVqyBr700/VMnFugQ==}
+
+  '@girs/pangocairo-1.0@5.6.0':
+    resolution: {integrity: sha512-i9pN3YwzhCTw9SxOFPnWs6fdYIu3hXbK3/rFAS8kaOOtz+ENpPxbMRFz01W8Rq3jEPIvOtVoHTiXdTSe8dM8rg==}
+
+  '@girs/secret-1@5.6.0':
+    resolution: {integrity: sha512-NoFw8gsXeeV5AKpRQMcx6vQ6IZVKK+UzjMYkVRlVZ0Ajl+IckQXb6u4jbbBdjtorxLQKxRJvwHo4Vh0CCm07AQ==}
+
+  '@girs/soup-3.0@5.6.0':
+    resolution: {integrity: sha512-ELaENtDKTkk3aKiEQcS0deuDHHAHr7BSBiDN5OQOo++bGz1MawHw/aRrIoV0f19wYYsiHkdExXgg5M71ozQ2Jg==}
+
+  '@girs/webkit-6.0@5.6.0':
+    resolution: {integrity: sha512-tdTUkZNfTMtm3PuaFgsjlyMAGURv0Pls6THu11yLkIc20txba1VT/9lJVquP5URy2jRpq9RLkdmmEZFEeAMiPQ==}
 
   '@hono/node-server@2.1.12':
     resolution: {integrity: sha512-OgjlUO5pFUPNRYfymDdtefyUZyzD8cEf5PspbyL/zypoJpQnJVpkllrVA52JUhIM4te4f7atommq9hqij4MqHQ==}
@@ -5924,6 +6011,180 @@ snapshots:
   '@fontsource-variable/inter@5.3.2': {}
 
   '@fontsource-variable/jetbrains-mono@5.3.1': {}
+
+  '@girs/cairo-1.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/freetype2-2.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/gdk-4.0@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gdkpixbuf-2.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+      '@girs/harfbuzz-0.0': 5.6.0
+      '@girs/pango-1.0': 5.6.0
+      '@girs/pangocairo-1.0': 5.6.0
+
+  '@girs/gdkpixbuf-2.0@5.6.0':
+    dependencies:
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/gio-2.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/gjs@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/glib-2.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/gmodule-2.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/gobject-2.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+
+  '@girs/graphene-1.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/gsk-4.0@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gdk-4.0': 5.6.0
+      '@girs/gdkpixbuf-2.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+      '@girs/graphene-1.0': 5.6.0
+      '@girs/harfbuzz-0.0': 5.6.0
+      '@girs/pango-1.0': 5.6.0
+      '@girs/pangocairo-1.0': 5.6.0
+
+  '@girs/gtk-4.0@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gdk-4.0': 5.6.0
+      '@girs/gdkpixbuf-2.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+      '@girs/graphene-1.0': 5.6.0
+      '@girs/gsk-4.0': 5.6.0
+      '@girs/harfbuzz-0.0': 5.6.0
+      '@girs/pango-1.0': 5.6.0
+      '@girs/pangocairo-1.0': 5.6.0
+
+  '@girs/harfbuzz-0.0@5.6.0':
+    dependencies:
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/javascriptcore-6.0@5.6.0':
+    dependencies:
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/pango-1.0@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+      '@girs/harfbuzz-0.0': 5.6.0
+
+  '@girs/pangocairo-1.0@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+      '@girs/harfbuzz-0.0': 5.6.0
+      '@girs/pango-1.0': 5.6.0
+
+  '@girs/secret-1@5.6.0':
+    dependencies:
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/soup-3.0@5.6.0':
+    dependencies:
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+
+  '@girs/webkit-6.0@5.6.0':
+    dependencies:
+      '@girs/cairo-1.0': 5.6.0
+      '@girs/freetype2-2.0': 5.6.0
+      '@girs/gdk-4.0': 5.6.0
+      '@girs/gdkpixbuf-2.0': 5.6.0
+      '@girs/gio-2.0': 5.6.0
+      '@girs/gjs': 5.6.0
+      '@girs/glib-2.0': 5.6.0
+      '@girs/gmodule-2.0': 5.6.0
+      '@girs/gobject-2.0': 5.6.0
+      '@girs/graphene-1.0': 5.6.0
+      '@girs/gsk-4.0': 5.6.0
+      '@girs/gtk-4.0': 5.6.0
+      '@girs/harfbuzz-0.0': 5.6.0
+      '@girs/javascriptcore-6.0': 5.6.0
+      '@girs/pango-1.0': 5.6.0
+      '@girs/pangocairo-1.0': 5.6.0
+      '@girs/soup-3.0': 5.6.0
 
   '@hono/node-server@2.1.12(hono@4.13.27)':
     dependencies:

@@ -32,7 +32,7 @@ export class AppKeychain implements Keychain {
     if (!waiting) return;
     this.#waiting.delete(line.id);
     if (line.error !== null) {
-      waiting.reject(new Error(`The Mac app could not use the keychain: ${line.error}`));
+      waiting.reject(new Error(`The app could not use its key store: ${line.error}`));
     } else {
       waiting.resolve(line.value ?? undefined);
     }

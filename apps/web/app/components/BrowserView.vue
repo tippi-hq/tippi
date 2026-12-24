@@ -109,12 +109,14 @@ function mouse(event: MouseEvent | WheelEvent, kind: 'down' | 'up' | 'move' | 'w
 
 function key(event: KeyboardEvent, kind: 'down' | 'up') {
   if (!control.value) return;
-  // ⌘V pastes through the paste event: the hidden browser can't read this Mac's clipboard.
-  if (event.metaKey && event.key.toLowerCase() === 'v') return;
+  // ⌘V and Ctrl+V paste through the paste event: the hidden browser can't read the clipboard.
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') return;
   event.preventDefault();
-  const typed = kind === 'down' && !event.metaKey && !event.ctrlKey;
+  // AltGr types a character, such as @, and shows as Ctrl and Alt on Windows.
+  const altGr = event.getModifierState('AltGraph');
+  const typed = kind === 'down' && !event.metaKey && (!event.ctrlKey || altGr);
   const text = typed ? (event.key.length === 1 ? event.key : event.key === 'Enter' ? '\r' : '') : '';
-  send({ type: 'key', event: kind, key: event.key.slice(0, 32), code: event.code.slice(0, 32), text, modifiers: modifiers(event) });
+  send({ type: 'key', event: kind, key: event.key.slice(0, 32), code: event.code.slice(0, 32), text, modifiers: altGr ? 0 : modifiers(event) });
 }
 
 function paste(event: ClipboardEvent) {
@@ -203,7 +205,7 @@ onBeforeUnmount(() => live?.close());
     </p>
 
     <p v-if="onPhone && reason === 'passkey'" class="shrink-0 border-b border-(--border) px-3 py-2 text-[13px] text-(--strong)">
-      Do this on {{ thisMac }}. A passkey or Touch ID only works there.
+      Do this on {{ thisComputer }}. A passkey or Touch ID only works there.
     </p>
     <!-- A new one for each handover: what was typed and not sent must not show up in the next. -->
     <BrowserTouch v-if="onPhone && frame && tab" :key="`${tab.id} ${tab.handoverId}`" :frame="frame" :control="control" :reason="reason" @input="send" />
@@ -242,7 +244,7 @@ onBeforeUnmount(() => live?.close());
       You are driving. The agent is paused and picks up when you hand back.
     </p>
     <p v-if="!(onPhone && control)" class="shrink-0 border-t border-(--border) px-3 py-1.5 text-[11.5px] text-(--text-3)">
-      Chrome with this project’s own profile · Logins stay on {{ thisMac }}
+      Chrome with this project’s own profile · Logins stay on {{ thisComputer }}
     </p>
   </div>
 </template>

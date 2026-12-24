@@ -1,36 +1,30 @@
 import type { ArtifactVersion } from '@tippi/protocol';
 import type { TippiClient } from '@tippi/sdk';
+import { type ShellHandler, shellHandler } from './shell.js';
 
-/** The Mac app's handler that opens a file on disk (OpenFileBridge in the Swift shell). */
-export interface OpenFileHandler {
-  postMessage(path: string): Promise<unknown>;
-}
-
-function handler(): OpenFileHandler | undefined {
-  const page = window as { webkit?: { messageHandlers?: { openFile?: OpenFileHandler } } };
-  return page.webkit?.messageHandlers?.openFile;
-}
+/** Opens a file on disk, given its path. */
+const handler = () => shellHandler<string>('openFile');
 
 /**
- * Open a project file. The Mac app opens the file itself, with its default app or shown in
- * Finder: a browser would get the engine's API URL, without the token it needs. Elsewhere the
+ * Open a project file. The app opens the file itself, with its default app or shown in its
+ * folder: a browser would get the engine's API URL, without the token it needs. Elsewhere the
  * file opens in a new tab, where the page's session reaches the engine.
  */
 export async function openProjectFile(
-  mac: OpenFileHandler | undefined,
+  shell: ShellHandler<string> | undefined,
   projects: Pick<TippiClient['projects'], 'location' | 'contentUrl'>,
   projectId: string,
   path: string,
   openTab: (url: string) => void,
 ): Promise<void> {
-  if (!mac) {
+  if (!shell) {
     openTab(projects.contentUrl(projectId, path));
     return;
   }
   const location = await projects.location(projectId, path);
-  const reply = await mac.postMessage(location.path);
+  const reply = await shell.postMessage(location.path);
   if (reply !== 'opened' && reply !== 'revealed') {
-    throw new Error('The Mac app sent an unexpected answer.');
+    throw new Error('The app sent an unexpected answer.');
   }
 }
 
@@ -38,7 +32,7 @@ export async function openProjectFile(
 export function useOpenFile() {
   const tippi = useTippi();
   const toast = useToast();
-  const inMacApp = handler() !== undefined;
+  const inApp = handler() !== undefined;
   const phone = usePhoneFiles();
 
   function open(projectId: string, path: string) {
@@ -66,12 +60,12 @@ export function useOpenFile() {
     void phone.bring(how, tippi.projects.versionUrl(projectId, version.id), name);
   }
 
-  /** Open one version of an artifact. The Mac app has its file; a tab gets the engine's copy. */
+  /** Open one version of an artifact. The app has its file; a tab gets the engine's copy. */
   function openVersion(projectId: string, version: ArtifactVersion) {
     if (onPhone) bringVersion('open', projectId, version);
-    else if (inMacApp) open(projectId, version.file);
+    else if (inApp) open(projectId, version.file);
     else window.open(tippi.projects.versionUrl(projectId, version.id), '_blank', 'noopener');
   }
 
-  return { inMacApp, open, openVersion, bring, bringVersion };
+  return { inApp, open, openVersion, bring, bringVersion };
 }

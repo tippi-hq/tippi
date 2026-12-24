@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { WorkspaceSettings } from '@tippi/protocol';
 
+const platform = platformWords();
 const tippi = useTippi();
 const toast = useToast();
 const settings = ref<WorkspaceSettings>();
@@ -25,6 +26,20 @@ const snapshots = computed(() => {
   return `${size(bytes)} used. Kept for 14 days, at most 1 GB per project.`;
 });
 
+const setup = useSystemSetup();
+const settingUp = ref(false);
+
+async function setUp() {
+  settingUp.value = true;
+  try {
+    await setup?.();
+    await load();
+  } catch (error) {
+    toast.add({ title: 'The setup didn’t finish', description: errorMessage(error), color: 'error' });
+  }
+  settingUp.value = false;
+}
+
 async function load() {
   try {
     settings.value = await tippi.workspace.settings();
@@ -48,7 +63,7 @@ onMounted(load);
   <SettingsPage title="Workspace" description="Folders, storage and where your agents run.">
     <SettingsSection title="Workspace folder" description="Each project has its own folder here: its chats, artifacts and files. Add other folders from a project’s page.">
       <SettingsRow label="Location" :description="settings?.folder" mono>
-        <UButton v-if="!onPhone" label="Show in Finder" color="neutral" variant="ghost" :disabled="!settings" @click="showFolder" />
+        <UButton v-if="!onPhone" :label="`Show in ${platform.fileManager}`" color="neutral" variant="ghost" :disabled="!settings" @click="showFolder" />
       </SettingsRow>
       <SettingsRow label="Undo history" :description="snapshots" wrap />
     </SettingsSection>
@@ -69,11 +84,12 @@ onMounted(load);
         <template #leading>
           <UIcon name="i-tabler-alert-triangle" class="size-4 shrink-0 text-(--warn)" />
         </template>
+        <UButton v-if="setup" label="Set up" color="neutral" variant="soft" :loading="settingUp" @click="setUp" />
       </SettingsRow>
     </SettingsSection>
 
     <SettingsSection title="Where agents run" soon>
-      <SettingsRow :label="onPhone ? 'Your Mac' : 'This Mac'" description="Agents stop when your Mac sleeps.">
+      <SettingsRow :label="onPhone ? 'Your computer' : `This ${platform.computer}`" :description="`Agents stop when your ${platform.computer} sleeps.`">
         <UButton label="Move to cloud" icon="i-tabler-cloud-upload" color="neutral" variant="ghost" />
       </SettingsRow>
       <SettingsRow label="Export workspace" description="Everything in one file: agents, memory, chats and files.">

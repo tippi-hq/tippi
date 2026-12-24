@@ -32,6 +32,7 @@ describe('engine API v1', () => {
       version: '999.0.0',
       url: 'https://registry.test/codex.tgz',
       integrity: '',
+      binary: ['codex'],
     };
     const neverAnswers = (() => new Promise<Response>(() => undefined)) as typeof fetch;
     writeFileSync(join(home, 'index.html'), '<html>app</html>');

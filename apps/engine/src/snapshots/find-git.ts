@@ -1,6 +1,7 @@
 import { access, constants } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
+const GIT = process.platform === 'win32' ? 'git.exe' : 'git';
 /** Why a folder on the PATH has no git tippi can run. */
 const SKIPPED = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP']);
 
@@ -10,9 +11,9 @@ const SKIPPED = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP']);
  * instead of running, so it is skipped (their own git comes first in the PATH when installed).
  */
 export async function findGit(path: string): Promise<string | undefined> {
-  for (const dir of path.split(':')) {
+  for (const dir of path.split(delimiter)) {
     if (!dir || (process.platform === 'darwin' && dir === '/usr/bin')) continue;
-    const candidate = join(dir, 'git');
+    const candidate = join(dir, GIT);
     try {
       await access(candidate, constants.X_OK);
       return candidate;

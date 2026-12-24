@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_APP_PREFERENCES, type ServerEvent } from '@tippi/protocol';
@@ -191,9 +191,9 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
 
   it('shows the project folder with ~ for the home folder', async () => {
     const home = dirname(dir);
-    const store = testProjects(harness.db, { dir, home: `${home}/` });
+    const store = testProjects(harness.db, { dir, home: home + sep });
     const site = await store.create(TENANT, { name: 'Site' });
-    expect(site.folder).toBe(`~/${basename(dir)}/${site.id}`);
+    expect(site.folder).toBe(join('~', basename(dir), site.id));
     expect((await projects.get(TENANT, site.id))?.folder).toBe(join(dir, site.id));
   });
 

@@ -17,7 +17,7 @@ import { EngineEvents } from '../src/events.js';
 import { bubblewrapCommand } from '../src/sandbox/bubblewrap.js';
 import { sandboxPolicy } from '../src/sandbox/policy.js';
 import { commandOutput, developerToolCache, userPath } from '../src/sandbox/process-env.js';
-import { Sandbox } from '../src/sandbox/sandbox.js';
+import { type BackendCheck, Sandbox } from '../src/sandbox/sandbox.js';
 import { detectBackend } from '../src/sandbox/setup.js';
 import { sshConfigFiles } from '../src/sandbox/ssh-config.js';
 import { testSandbox } from './sandbox-harness.js';
@@ -40,57 +40,61 @@ const input = {
 };
 
 describe('sandbox policy', () => {
-  it('keeps tippi’s shell away from keys, other projects and every CLI’s sign-in', () => {
-    const policy = sandboxPolicy({ ...input, profile: { kind: 'shell' } });
-    expect(policy.writable).toEqual([
-      '/Users/ana/tippi/W1',
-      '/scratch/tmp',
-      '/scratch/cache',
-      // Only the tokens, caches and logs in these: see stateOnly.
-      '/Users/ana/.config/gcloud',
-      '/Users/ana/.azure',
-    ]);
-    expect(policy.denied).toEqual([input.home, input.tippiHome, input.projectsRoot]);
-    expect(policy.readOnly).toEqual(
-      expect.arrayContaining(['/Users/ana/tippi/W1/.tippi', ...input.gitFiles]),
-    );
-    expect(policy.hidden).toEqual(['/Users/ana/.ssh', '/Users/ana/.gnupg']);
-    expect(policy.readable).toEqual(
-      expect.arrayContaining(['/Users/ana/.nvm', '/Users/ana/.config/gh', ...input.engineFiles]),
-    );
-    expect(policy.readable).not.toContain('/Users/ana/.claude');
-    expect(policy.sockets).toEqual([input.sshAgentSocket]);
-    // Moving a repository or its .git away and back would leave its rules behind.
-    expect(policy.fixed).toEqual(
-      expect.arrayContaining([
-        '/Users/ana/tippi/W1/app/.git/modules/lib',
-        '/Users/ana/tippi/W1/app/.git/modules',
-        '/Users/ana/tippi/W1/app/.git',
-        '/Users/ana/tippi/W1/app',
+  // The paths here are a Mac's and Linux's.
+  it.skipIf(process.platform === 'win32')(
+    'keeps tippi’s shell away from keys, other projects and every CLI’s sign-in',
+    () => {
+      const policy = sandboxPolicy({ ...input, profile: { kind: 'shell' } });
+      expect(policy.writable).toEqual([
         '/Users/ana/tippi/W1',
-      ]),
-    );
-    // The user's own logins, so their tools work: read-only, and settings stay that way.
-    expect(policy.readable).toEqual(
-      expect.arrayContaining([
-        '/Users/ana/Library/Keychains',
-        '/Users/ana/.aws',
+        '/scratch/tmp',
+        '/scratch/cache',
+        // Only the tokens, caches and logs in these: see stateOnly.
         '/Users/ana/.config/gcloud',
-        '/Users/ana/.cargo/credentials.toml',
-      ]),
-    );
-    expect(policy.writable).not.toContain('/Users/ana/.aws');
-    expect(policy.readOnly).toEqual(
-      expect.arrayContaining([
-        '/Users/ana/.azure/clouds.config',
-        '/Users/ana/.config/gcloud/configurations',
-      ]),
-    );
-    expect(policy.stateOnly).toContainEqual({
-      folders: ['/Users/ana/.azure'],
-      state: expect.arrayContaining(['/Users/ana/.azure/msal_token_cache.json']),
-    });
-  });
+        '/Users/ana/.azure',
+      ]);
+      expect(policy.denied).toEqual([input.home, input.tippiHome, input.projectsRoot]);
+      expect(policy.readOnly).toEqual(
+        expect.arrayContaining(['/Users/ana/tippi/W1/.tippi', ...input.gitFiles]),
+      );
+      expect(policy.hidden).toEqual(['/Users/ana/.ssh', '/Users/ana/.gnupg']);
+      expect(policy.readable).toEqual(
+        expect.arrayContaining(['/Users/ana/.nvm', '/Users/ana/.config/gh', ...input.engineFiles]),
+      );
+      expect(policy.readable).not.toContain('/Users/ana/.claude');
+      expect(policy.sockets).toEqual([input.sshAgentSocket]);
+      // Moving a repository or its .git away and back would leave its rules behind.
+      expect(policy.fixed).toEqual(
+        expect.arrayContaining([
+          '/Users/ana/tippi/W1/app/.git/modules/lib',
+          '/Users/ana/tippi/W1/app/.git/modules',
+          '/Users/ana/tippi/W1/app/.git',
+          '/Users/ana/tippi/W1/app',
+          '/Users/ana/tippi/W1',
+        ]),
+      );
+      // The user's own logins, so their tools work: read-only, and settings stay that way.
+      expect(policy.readable).toEqual(
+        expect.arrayContaining([
+          '/Users/ana/Library/Keychains',
+          '/Users/ana/.aws',
+          '/Users/ana/.config/gcloud',
+          '/Users/ana/.cargo/credentials.toml',
+        ]),
+      );
+      expect(policy.writable).not.toContain('/Users/ana/.aws');
+      expect(policy.readOnly).toEqual(
+        expect.arrayContaining([
+          '/Users/ana/.azure/clouds.config',
+          '/Users/ana/.config/gcloud/configurations',
+        ]),
+      );
+      expect(policy.stateOnly).toContainEqual({
+        folders: ['/Users/ana/.azure'],
+        state: expect.arrayContaining(['/Users/ana/.azure/msal_token_cache.json']),
+      });
+    },
+  );
 
   it('lets a project’s added folders be written, with their git settings kept as they are', () => {
     const policy = sandboxPolicy({
@@ -108,7 +112,7 @@ describe('sandbox policy', () => {
     expect(policy.fixed).not.toContain('/Users/ana/tippi/W1/code/site');
   });
 
-  it('lets a coding CLI reach only its own sign-in', () => {
+  it.skipIf(process.platform === 'win32')('lets a coding CLI reach only its own sign-in', () => {
     const claude = sandboxPolicy({
       ...input,
       profile: { kind: 'cli', cli: 'claude-code' },
@@ -136,7 +140,7 @@ describe('sandbox policy', () => {
   });
 });
 
-describe('bubblewrap', () => {
+describe.skipIf(process.platform === 'win32')('bubblewrap', () => {
   it('empties denied folders, mounts allowed paths back, and hides secrets last', () => {
     const policy = sandboxPolicy({ ...input, profile: { kind: 'shell' } });
     const exists = new Set([
@@ -238,22 +242,29 @@ describe('running a command', () => {
     expect(existsSync(join(cwd, 'ran.txt'))).toBe(false);
   });
 
-  it('returns the output written just before it exits', async () => {
-    const { sandbox, projects } = testSandbox({ now: () => 0 });
-    const cwd = join(projects, 'W1');
-    mkdirSync(cwd, { recursive: true });
-    const result = await sandbox.run('W1', {
-      argv: ['/bin/sh', '-c', 'seq 1 20000; echo the-end'],
-      cwd,
-      signal: AbortSignal.timeout(10_000),
-    });
-    expect(result.output.trimEnd().endsWith('the-end')).toBe(true);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'returns the output written just before it exits',
+    async () => {
+      const { sandbox, projects } = testSandbox({ now: () => 0 });
+      const cwd = join(projects, 'W1');
+      mkdirSync(cwd, { recursive: true });
+      const result = await sandbox.run('W1', {
+        argv: ['/bin/sh', '-c', 'seq 1 20000; echo the-end'],
+        cwd,
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(result.output.trimEnd().endsWith('the-end')).toBe(true);
+    },
+  );
 
   it('reads the user’s PATH again when the last try fell back to a bare one', async () => {
     const found = [
       { path: '/usr/bin:/bin', complete: false },
       { path: '/opt/homebrew/bin:/usr/bin:/bin', complete: true },
+    ];
+    const backends: BackendCheck[] = [
+      { problem: 'none here' },
+      { backend: { name: 'new', command: (_policy, argv) => [...argv] } },
     ];
     const sandbox = new Sandbox({
       folders: {
@@ -266,17 +277,21 @@ describe('running a command', () => {
         sshFiles: async () => [],
       },
       events: new EngineEvents(),
-      backend: async () => ({ problem: 'none here' }),
+      backend: async () => backends.shift() ?? { problem: 'asked again' },
       path: async () => found.shift() ?? { path: '', complete: true },
       sshAgentSocket: undefined,
       lang: undefined,
-      network: {},
+      network: async () => ({}),
       tenantOf: async () => undefined,
       addedFolders: async () => [],
     });
     expect(await sandbox.path()).toBe('/usr/bin:/bin');
     expect(await sandbox.path()).toBe('/opt/homebrew/bin:/usr/bin:/bin');
     expect(await sandbox.path()).toBe('/opt/homebrew/bin:/usr/bin:/bin');
+    // A sandbox set up while tippi runs is found, and then kept.
+    expect(await sandbox.status()).toMatchObject({ available: false, problem: 'none here' });
+    expect(await sandbox.status()).toMatchObject({ available: true, name: 'new' });
+    expect(await sandbox.status()).toMatchObject({ available: true, name: 'new' });
   });
 
   it('kills a cancelled command that ignores SIGTERM', async () => {
@@ -294,59 +309,65 @@ describe('running a command', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
-  it('stops what commands left running, but not a coding agent’s run still going', async () => {
-    const { sandbox, projects } = testSandbox({ now: () => 0 });
-    const cwd = join(projects, 'W1');
-    mkdirSync(cwd, { recursive: true });
-    const { output } = await sandbox.run('W1', {
-      argv: ['/bin/sh', '-c', "trap '' TERM; sleep 30 >/dev/null 2>&1 & echo $!"],
-      cwd,
-      signal: AbortSignal.timeout(10_000),
-    });
-    const background = Number(output.trim());
-    const launch = await sandbox.forCli('W1')('codex', ['/bin/sleep', '30'], {}, [], cwd);
-    const cli = spawn(launch.command, launch.args, { env: launch.env, detached: true });
-    launch.started?.(cli);
-    try {
-      // Done only once they're gone, even what ignores SIGTERM.
-      await sandbox.stop('W1');
-      expect(alive(background)).toBe(false);
-      expect(cli.exitCode).toBeNull();
-      sandbox.stopAll();
-      await new Promise((resolve) => cli.once('exit', resolve));
-    } finally {
-      cli.kill('SIGKILL');
-    }
-  });
+  it.skipIf(process.platform === 'win32')(
+    'stops what commands left running, but not a coding agent’s run still going',
+    async () => {
+      const { sandbox, projects } = testSandbox({ now: () => 0 });
+      const cwd = join(projects, 'W1');
+      mkdirSync(cwd, { recursive: true });
+      const { output } = await sandbox.run('W1', {
+        argv: ['/bin/sh', '-c', "trap '' TERM; sleep 30 >/dev/null 2>&1 & echo $!"],
+        cwd,
+        signal: AbortSignal.timeout(10_000),
+      });
+      const background = Number(output.trim());
+      const launch = await sandbox.forCli('W1')('codex', ['/bin/sleep', '30'], {}, [], cwd);
+      const cli = spawn(launch.command, launch.args, { env: launch.env, detached: true });
+      launch.started?.(cli);
+      try {
+        // Done only once they're gone, even what ignores SIGTERM.
+        await sandbox.stop('W1');
+        expect(alive(background)).toBe(false);
+        expect(cli.exitCode).toBeNull();
+        sandbox.stopAll();
+        await new Promise((resolve) => cli.once('exit', resolve));
+      } finally {
+        cli.kill('SIGKILL');
+      }
+    },
+  );
 
-  it('kills what commands left running after the engine crashed, on its next start', async () => {
-    const { sandbox, projects, dir } = testSandbox({ now: () => 0 });
-    const cwd = join(projects, 'W1');
-    mkdirSync(cwd, { recursive: true });
-    const { output } = await sandbox.run('W1', {
-      argv: ['/bin/sh', '-c', "trap '' TERM; sleep 30 >/dev/null 2>&1 & echo $!"],
-      cwd,
-      signal: AbortSignal.timeout(10_000),
-    });
-    const background = Number(output.trim());
-    // And one still in the foreground, its leader running.
-    const foreground = sandbox
-      .run('W1', { argv: ['/bin/sleep', '30'], cwd, signal: AbortSignal.timeout(60_000) })
-      .then(({ exitCode }) => exitCode);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    // The engine dies without stopping anything; a new one starts with the same data folder.
-    const restarted = testSandbox({ now: () => 0 }, { dir }).sandbox;
-    // A command it runs first records its own group without losing the old ones.
-    await restarted.run('W1', {
-      argv: ['/usr/bin/true'],
-      cwd,
-      signal: AbortSignal.timeout(10_000),
-    });
-    await restarted.stopLeftovers();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(alive(background)).toBe(false);
-    expect(await foreground).not.toBe(0);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'kills what commands left running after the engine crashed, on its next start',
+    async () => {
+      const { sandbox, projects, dir } = testSandbox({ now: () => 0 });
+      const cwd = join(projects, 'W1');
+      mkdirSync(cwd, { recursive: true });
+      const { output } = await sandbox.run('W1', {
+        argv: ['/bin/sh', '-c', "trap '' TERM; sleep 30 >/dev/null 2>&1 & echo $!"],
+        cwd,
+        signal: AbortSignal.timeout(10_000),
+      });
+      const background = Number(output.trim());
+      // And one still in the foreground, its leader running.
+      const foreground = sandbox
+        .run('W1', { argv: ['/bin/sleep', '30'], cwd, signal: AbortSignal.timeout(60_000) })
+        .then(({ exitCode }) => exitCode);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      // The engine dies without stopping anything; a new one starts with the same data folder.
+      const restarted = testSandbox({ now: () => 0 }, { dir }).sandbox;
+      // A command it runs first records its own group without losing the old ones.
+      await restarted.run('W1', {
+        argv: ['/usr/bin/true'],
+        cwd,
+        signal: AbortSignal.timeout(10_000),
+      });
+      await restarted.stopLeftovers();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(alive(background)).toBe(false);
+      expect(await foreground).not.toBe(0);
+    },
+  );
 
   it('refuses to run while a path it protects is a symlink', async () => {
     const { sandbox, projects } = testSandbox({ now: () => 0 });
@@ -356,7 +377,7 @@ describe('running a command', () => {
     symlinkSync(join(cwd, 'elsewhere'), join(cwd, 'app', '.git', 'hooks'));
     await expect(
       sandbox.run('W1', { argv: ['/bin/true'], cwd, signal: AbortSignal.timeout(10_000) }),
-    ).rejects.toThrow(/app\/\.git\/hooks is a symbolic link/);
+    ).rejects.toThrow(`${join('app', '.git', 'hooks')} is a symbolic link`);
   });
 });
 
@@ -396,7 +417,7 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
       }),
       sshAgentSocket: undefined,
       lang: undefined,
-      network: {},
+      network: async () => ({}),
       tenantOf: async () => undefined,
       addedFolders: async () => added(home),
     });

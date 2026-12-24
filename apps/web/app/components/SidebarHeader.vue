@@ -1,11 +1,11 @@
 <script setup lang="ts">
-/** The sidebar's top row: room for the Mac window buttons, the logo and the toggle. It stays put
+/** The sidebar's top row: room for the window buttons, the logo and the toggle. It stays put
  *  when the sidebar collapses, so the app's title never moves. */
 const collapsed = defineModel<boolean>('collapsed', { required: true });
 </script>
 
 <template>
-  <div class="flex h-10 shrink-0 items-center gap-3.5 ps-4 pe-2">
+  <div class="flex h-10 shrink-0 items-center gap-3.5 ps-[calc(16px+var(--window-start,0px))] pe-2">
     <!-- The Mac window buttons sit in this row, as designed. -->
     <span class="hidden w-13 shrink-0 in-data-[shell=mac]:block" />
     <NuxtLink to="/" aria-label="New chat" class="text-(--logo)">

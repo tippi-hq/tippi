@@ -1,18 +1,69 @@
 import { constants, createReadStream } from 'node:fs';
-import { type FileHandle, mkdir, mkdtemp, open } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readlink,
+  realpath,
+  stat,
+} from 'node:fs/promises';
+import { basename, dirname, extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
+/** macOS's O_NOFOLLOW_ANY: the open fails if any part of the path is a link. */
+const NO_LINKS = 0x20000000;
+
 /**
- * macOS's O_NOFOLLOW_ANY: the open fails if any part of the path is a link. The engine isn't
- * sandboxed, so a path checked to be in a project mustn't be swapped for a link before it is
- * opened. The browser runs only on the Mac.
+ * Open a file through no link anywhere in its path. The engine isn't sandboxed, so a path checked
+ * to be in a project mustn't be swapped for a link before it is opened. `path` is a real path.
  */
-const NO_LINKS = process.platform === 'darwin' ? 0x20000000 : 0;
+async function openReal(path: string, flags: number): Promise<FileHandle> {
+  if (process.platform === 'win32') {
+    const folder = dirname(path);
+    // Asked first too, so nothing is even made in the wrong folder unless it is swapped right now.
+    if ((await realpath(folder)) !== folder) throw new Error('The folder was swapped for a link');
+    const file = await open(path, flags, 0o644);
+    try {
+      if (await isAt(file, path)) return file;
+      throw new Error('The folder was swapped for a link');
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  }
+  if (process.platform === 'darwin') return open(path, flags | NO_LINKS, 0o644);
+  // Linux has no such flag in Node. It opens the folder, asks which one it got, and goes on from
+  // that very folder, whatever is at its path by then.
+  const folder = await open(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    const held = `/proc/self/fd/${folder.fd}`;
+    if ((await readlink(held)) !== dirname(path))
+      throw new Error('The folder was swapped for a link');
+    return await open(join(held, basename(path)), flags | constants.O_NOFOLLOW, 0o644);
+  } finally {
+    await folder.close();
+  }
+}
+
+/**
+ * Whether an open file is the one at its path. Windows can't say how a file was reached, and a link
+ * may be swapped in and out between two questions, so they are asked often enough to catch that.
+ */
+async function isAt(file: FileHandle, path: string): Promise<boolean> {
+  const { ino, dev } = await file.stat({ bigint: true });
+  for (let times = 0; times < 20; times++) {
+    if ((await realpath(path)) !== path) return false;
+    const there = await stat(path, { bigint: true });
+    if (there.ino !== ino || there.dev !== dev) return false;
+  }
+  return true;
+}
 
 /** A file name a site suggested, kept to a plain name in the Downloads folder. */
 export function safeName(suggested: string): string {
-  // Control characters, and the separators a name can't hold on macOS.
+  // Control characters, and the separators a name can't hold.
   const name = [...basename(suggested)]
     .map((char) => (char.charCodeAt(0) < 32 || '/\\:'.includes(char) ? '_' : char))
     .join('')
@@ -50,18 +101,29 @@ export async function saveDownload(
 export async function copyForUpload(source: string, into: string): Promise<string> {
   await mkdir(into, { recursive: true });
   const target = join(await mkdtemp(join(into, 'upload-')), basename(source));
-  const from = await open(source, constants.O_RDONLY | NO_LINKS);
+  const from = await openReal(source, constants.O_RDONLY);
   const to = await open(target, 'wx');
   await pipeline(from.createReadStream(), to.createWriteStream());
   return target;
 }
 
 async function claim(path: string): Promise<FileHandle | undefined> {
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_LINKS;
+  // Windows makes the file a link leads to, even when asked to make only a new one.
+  if (process.platform === 'win32' && (await isLink(path))) return undefined;
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
   try {
-    return await open(path, flags, 0o644);
+    return await openReal(path, flags);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return undefined;
+    throw error;
+  }
+}
+
+async function isLink(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
     throw error;
   }
 }

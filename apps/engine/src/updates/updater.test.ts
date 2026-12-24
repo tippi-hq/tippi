@@ -5,12 +5,15 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { zstdCompressSync } from 'node:zlib';
 import type { UpdateLine, UpdateManifest, UpdateStatus } from '@tippi/protocol';
 import { describe, expect, it } from 'vitest';
 import { systemClock } from '../clock.js';
 import { openDatabase } from '../db/database.js';
 import { EngineEvents } from '../events.js';
+import { TAR } from '../platform.js';
 import { StepGate } from '../tasks/step-gate.js';
+import { AppPackages } from './app-package.js';
 import { EngineFolders, FAILED_MARKER } from './feed.js';
 import { Updater } from './updater.js';
 
@@ -18,7 +21,7 @@ const FEED = 'https://updates.test/';
 const keys = generateKeyPairSync('ed25519');
 
 /** An engine archive as CI makes it: build.json beside engine/, web/ and roles/. */
-async function archive(build: number): Promise<Buffer> {
+async function archive(build: number, zstd: boolean): Promise<Buffer> {
   const dir = mkdtempSync(join(tmpdir(), 'tippi-archive-'));
   await mkdir(join(dir, 'engine'));
   await writeFile(join(dir, 'engine', 'main.js'), `// build ${build}`);
@@ -26,9 +29,11 @@ async function archive(build: number): Promise<Buffer> {
     join(dir, 'build.json'),
     JSON.stringify({ build, version: `0.1.${build}`, minShellBuild: 1 }),
   );
-  const file = join(dir, 'engine.tar.xz');
-  await promisify(execFile)('/usr/bin/tar', ['-cJf', file, '-C', dir, 'build.json', 'engine']);
-  return readFile(file);
+  const file = join(dir, 'engine.tar');
+  await promisify(execFile)(TAR, [zstd ? '-cf' : '-cJf', file, '-C', dir, 'build.json', 'engine']);
+  const bytes = await readFile(file);
+  // More than tar reads: it stops at the archive's end, while the rest is still being written.
+  return zstd ? zstdCompressSync(Buffer.concat([bytes, Buffer.alloc(4_000_000)])) : bytes;
 }
 
 function signed(manifest: UpdateManifest, key: KeyObject = keys.privateKey) {
@@ -41,30 +46,49 @@ interface Release {
   shellBuild?: number;
   urgent?: UpdateManifest['urgent'];
   key?: KeyObject;
-  /** Serve a different archive than the manifest describes. */
+  /** Serve a different archive, or app, than the manifest describes. */
   tampered?: boolean;
+  /** For Windows or Linux, which get the app from this feed too. */
+  system?: string;
+  /** Whose folder on the feed it is in, when that isn't the system it is for. */
+  servedAs?: string;
 }
 
 /** A feed with one release on it, served from memory. */
 async function feed(release: Release): Promise<typeof fetch> {
-  const body = await archive(release.build);
+  const { system } = release;
+  const folder = release.servedAs ?? system;
+  const base = folder ? `stable/${folder}` : 'stable';
+  const body = await archive(release.build, system !== undefined);
+  const app = Buffer.from(`the app of build ${release.build}`);
   const manifest: UpdateManifest = {
+    system,
     build: release.build,
     version: `0.1.${release.build}`,
     notesUrl: `https://github.com/tippi-hq/tippi/releases/tag/v0.1.${release.build}`,
     shell: { build: release.shellBuild ?? 1 },
     engine: {
-      path: `stable/engines/${release.build}.tar.xz`,
+      path: `${base}/engines/${release.build}.tar.${system ? 'zst' : 'xz'}`,
       sha256: createHash('sha256').update(body).digest('hex'),
       size: body.length,
     },
+    app: system
+      ? {
+          path: `${base}/apps/tippi-${release.build}.AppImage`,
+          sha256: createHash('sha256').update(app).digest('hex'),
+          size: app.length,
+        }
+      : undefined,
     urgent: release.urgent ?? [],
   };
   const files: Record<string, Buffer | object> = {
-    'stable/latest.json': signed(manifest, release.key),
+    [`${base}/latest.json`]: signed(manifest, release.key),
     [manifest.engine.path]: release.tampered
       ? Buffer.concat([body.subarray(1), Buffer.from('x')])
       : body,
+    ...(manifest.app && {
+      [manifest.app.path]: release.tampered ? Buffer.from(String(app).toUpperCase()) : app,
+    }),
   };
   return async (input) => {
     const path = new URL(input instanceof Request ? input.url : input).pathname.slice(1);
@@ -75,7 +99,7 @@ async function feed(release: Release): Promise<typeof fetch> {
 }
 
 async function setup(
-  running: { build: number; shellBuild?: number; home?: string },
+  running: { build: number; shellBuild?: number; home?: string; updaterDone?: boolean },
   release: Release,
 ) {
   const home = running.home ?? mkdtempSync(join(tmpdir(), 'tippi-updates-'));
@@ -83,6 +107,7 @@ async function setup(
   const gate = new StepGate();
   const lines: UpdateLine[] = [];
   const folders = new EngineFolders(join(home, 'engines'));
+  const packages = new AppPackages(join(home, 'app-update'));
   const updater = new Updater({
     db,
     clock: systemClock,
@@ -94,7 +119,10 @@ async function setup(
       shellBuild: running.shellBuild ?? 1,
     },
     feedUrl: FEED,
+    updaterDone: running.updaterDone ?? false,
+    system: release.servedAs ?? release.system,
     folders,
+    packages,
     key: keys.publicKey,
     fetch: await feed(release),
     gate,
@@ -303,6 +331,137 @@ describe('app updates', () => {
     await until(updater, is('installing'));
     expect(actions()).toEqual(['restart-engine']);
     await close();
+  });
+});
+
+describe('updates on Windows and Linux', () => {
+  const system = 'linux-x64';
+  const behindApp = { build: 10, shellBuild: 10 };
+  const newApp = { build: 11, shellBuild: 11, system };
+  const failed = { event: 'app-update', state: { kind: 'failed' } } as const;
+
+  it('unpacks an engine in the format every system can', async () => {
+    const { updater, folders, home, lines, close } = await setup(
+      { build: 10 },
+      { build: 11, system },
+    );
+    await updater.start((line) => lines.push(line));
+    await until(updater, is('ready'));
+    expect(await folders.list()).toEqual([{ build: 11, failed: false }]);
+    expect(await readdir(join(home, 'engines', '11'))).toEqual(['build.json', 'engine']);
+    await close();
+  });
+
+  it('refuses a release that was signed for another system', async () => {
+    const { updater, lines, close } = await setup(
+      { build: 10 },
+      { build: 11, system, servedAs: 'linux-arm64' },
+    );
+    await updater.start((line) => lines.push(line));
+    await until(updater, is('check-failed'));
+    await close();
+  });
+
+  it('downloads and checks the app, then has it replaced once the user says go', async () => {
+    const { updater, lines, actions, close } = await setup(behindApp, newApp);
+    await updater.start((line) => lines.push(line));
+    const ready = await until(updater, is('ready'));
+    expect(ready.state).toMatchObject({ update: { restart: true } });
+    expect(actions()).toEqual([]);
+
+    await updater.install();
+    await until(updater, is('installing'));
+    const line = lines.findLast((each) => each.event === 'update');
+    expect(line).toMatchObject({ action: 'install-app' });
+    expect(await readFile(line?.file ?? '', 'utf8')).toBe('the app of build 11');
+    await close();
+  });
+
+  it('refuses an app download that does not match the manifest', async () => {
+    const { updater, lines, actions, close } = await setup(behindApp, {
+      ...newApp,
+      tampered: true,
+    });
+    await updater.start((line) => lines.push(line));
+    await until(updater, is('download-failed'));
+    await updater.install();
+    expect(actions()).toEqual([]);
+    await close();
+  });
+
+  it('leaves the app for the next quit in automatic mode', async () => {
+    const { updater, lines, actions, close } = await setup(behindApp, newApp);
+    await updater.setInstall('auto');
+    await updater.start((line) => lines.push(line));
+    await until(updater, () => actions().length > 0);
+    expect(actions()).toEqual(['install-app-on-quit']);
+    expect((await updater.status()).state.kind).toBe('ready');
+    await close();
+  });
+
+  it('lets agents carry on when the app says it could not be replaced', async () => {
+    const { updater, gate, lines, close } = await setup(behindApp, newApp);
+    await updater.start((line) => lines.push(line));
+    await until(updater, is('ready'));
+    await updater.install();
+    await until(updater, is('installing'));
+    await updater.fromShell(failed);
+    expect((await updater.status()).state).toEqual({ kind: 'rolled-back', build: 11 });
+    expect(await gate.pass(new AbortController().signal, async () => 'ran')).toBe('ran');
+    await close();
+  });
+
+  it('tries once more when an install was cut short, as by a power cut', async () => {
+    const forced = { ...newApp, urgent: [{ build: 11, reason: 'fixes sign-in' }] };
+    const first = await setup(behindApp, forced);
+    await first.updater.start((line) => first.lines.push(line));
+    await until(first.updater, is('installing'));
+    await first.close();
+    const second = await setup({ ...behindApp, home: first.home }, forced);
+    await second.updater.start((line) => second.lines.push(line));
+    await until(second.updater, is('installing'));
+    await second.close();
+    const third = await setup({ ...behindApp, home: first.home }, forced);
+    await third.updater.start((line) => third.lines.push(line));
+    await until(
+      third.updater,
+      (status) => status.checkedAt !== null && status.state.kind === 'rolled-back',
+    );
+    expect(third.actions()).toEqual([]);
+    await third.close();
+  });
+
+  it('calls off the app left for the next quit when the user goes back to asking', async () => {
+    const { updater, lines, actions, close } = await setup(behindApp, newApp);
+    await updater.setInstall('auto');
+    await updater.start((line) => lines.push(line));
+    await until(updater, () => actions().length > 0);
+    await updater.setInstall('ask');
+    expect(actions()).toEqual(['install-app-on-quit', 'keep-app']);
+    await close();
+  });
+
+  it('never tries a forced app that did not install in a loop, only when the user asks', async () => {
+    const forced = { ...newApp, urgent: [{ build: 11, reason: 'fixes sign-in' }] };
+    const first = await setup(behindApp, forced);
+    await first.updater.start((line) => first.lines.push(line));
+    await until(first.updater, is('installing'));
+    await first.close();
+
+    // The updater starts the app, and it is still the old one.
+    const again = await setup({ ...behindApp, home: first.home, updaterDone: true }, forced);
+    await again.updater.start((line) => again.lines.push(line));
+    const checked = await until(
+      again.updater,
+      (status) => status.checkedAt !== null && status.state.kind !== 'checking',
+    );
+    expect(checked.state).toEqual({ kind: 'rolled-back', build: 11 });
+    expect(again.actions()).toEqual([]);
+
+    await again.updater.check(true);
+    await until(again.updater, is('installing'));
+    expect(again.actions()).toEqual(['install-app']);
+    await again.close();
   });
 });
 

@@ -16,13 +16,15 @@ const Env = z.object({
   TIPPI_ROLES_DIR: z.string().min(1).optional(),
   TIPPI_PARENT_PID: z.coerce.number().int().positive().optional(),
   TIPPI_COMPOSIO_URL: z.url().default(COMPOSIO_URL),
-  // The Mac app passes the release it runs; an engine started any other way is not a release.
+  // The app passes the release it runs; an engine started any other way is not a release.
   TIPPI_VERSION: z.string().min(1).default('dev'),
   TIPPI_BUILD: z.coerce.number().int().nonnegative().default(0),
   TIPPI_SHELL_BUILD: z.coerce.number().int().nonnegative().optional(),
   TIPPI_UPDATES_URL: z.url().optional(),
+  /** Set by Velopack's updater on Windows, for the app it starts once it is done. */
+  VELOPACK_RESTART: z.string().optional(),
   TIPPI_PUSH_URL: z.url().default('https://relay.tippi.dev'),
-  // Set by a Mac app that keeps the vault's master key in its own keychain items.
+  // Set by an app that keeps the vault's master key: in the Mac's keychain, or its own store.
   TIPPI_KEYCHAIN: z.literal('app').optional(),
 });
 
@@ -46,22 +48,36 @@ export interface EngineConfig {
   parentPid: number | undefined;
   /** Composio's API; the relay will take its place by default (CON-1). */
   composioUrl: string;
-  /** This engine's release, and the app's (CFBundleVersion) when the Mac app started it. */
+  /** This engine's release, and the app's when the app started it. */
   release: { version: string; build: number; shellBuild: number | undefined };
+  /** The updater started the app: whichever app this is now, the install wasn't cut short. */
+  updaterDone: boolean;
   /** The update feed's base URL. Without it, and without the app, nothing updates. */
   updatesUrl: string | undefined;
   /** tippi's own relay, the only one that can wake phones (RLY-2). */
   pushUrl: string;
-  /** Where the vault's master key lives: the Mac app's keychain, or the system's directly. */
+  /** Where the vault's master key lives: with the app, or in the Mac's keychain directly. */
   keychain: 'app' | 'system';
+}
+
+/** Where this system keeps apps' data. The app shells look for downloaded engines there too. */
+export function dataFolder(
+  userHome: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'darwin') return join(userHome, 'Library', 'Application Support');
+  if (platform === 'win32') return env.LOCALAPPDATA ?? join(userHome, 'AppData', 'Local');
+  return env.XDG_DATA_HOME ?? join(userHome, '.local', 'share');
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
   const parsed = Env.safeParse(env);
   if (!parsed.success) throw new Error('Invalid engine environment', { cause: parsed.error });
   const vars = parsed.data;
-  const userHome = vars.HOME ?? homedir();
-  const home = vars.TIPPI_HOME ?? join(userHome, 'Library', 'Application Support', 'tippi');
+  // Git Bash sets HOME on Windows, and not always to a Windows path.
+  const userHome = process.platform === 'win32' ? homedir() : (vars.HOME ?? homedir());
+  const home = vars.TIPPI_HOME ?? join(dataFolder(userHome, env), 'tippi');
   return {
     home,
     userHome,
@@ -83,6 +99,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
       build: vars.TIPPI_BUILD,
       shellBuild: vars.TIPPI_SHELL_BUILD,
     },
+    updaterDone: vars.VELOPACK_RESTART !== undefined,
     updatesUrl: vars.TIPPI_UPDATES_URL,
     keychain: vars.TIPPI_KEYCHAIN ?? 'system',
   };

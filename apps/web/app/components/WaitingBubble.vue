@@ -7,9 +7,9 @@ const connected = useEngineConnected();
 const status = computed(() => {
   const { state, problem } = props.message;
   if (state === 'refused') return `Not sent: ${problem}`;
-  if (problem) return `Your Mac may not have this yet: ${problem}`;
+  if (problem) return `Your computer may not have this yet: ${problem}`;
   // Whether it arrived is known only to the computer, so it can't be taken back.
-  if (state === 'unsure') return 'Waiting for your Mac to confirm';
+  if (state === 'unsure') return 'Waiting for your computer to confirm';
   return state === 'sending' || connected.value ? 'Sending…' : 'Waiting to send';
 });
 const isOurs = computed(() => ['waiting', 'refused'].includes(props.message.state));

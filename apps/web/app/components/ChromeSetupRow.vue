@@ -1,12 +1,24 @@
 <script setup lang="ts">
-import { CHROME_DISK_BYTES, CHROME_DOWNLOAD_BYTES, downloadProgress, megabytes } from '~/composables/useChromeSetup';
+import { chromeInstalling, downloadProgress, megabytes } from '~/composables/useChromeSetup';
 
 /**
- * Settings › General: the Chrome agents browse with (TP-301). The Mac's own Google Chrome needs
+ * Settings › General: the Chrome agents browse with (TP-301). The user's own Google Chrome needs
  * nothing; without it, Chrome can be downloaded ahead of the first browser task.
  */
 const chrome = useChromeSetup();
 const setup = chrome.setup;
+
+const installing = computed(() => !!setup.value && chromeInstalling(setup.value));
+const offer = computed(() => {
+  if (!setup.value) return '';
+  const { blocked, installs, expected } = setup.value;
+  // Where Chrome is installed, the policy that blocks it would block a new one too.
+  if (blocked && installs) return blocked;
+  const download = `About ${megabytes(expected.download)} MB to download`;
+  return installs
+    ? `Agents browse in Google Chrome, with tippi’s own profile for each project. This installs it on your computer. ${download}.`
+    : `${blocked ? `${blocked} ` : ''}Agents browse in a copy of Chrome from Google, with tippi’s own profile for each project. ${download}, ${megabytes(expected.disk)} MB on disk.`;
+});
 
 const checked = computed(() => {
   const at = setup.value?.checkedAt;
@@ -14,10 +26,39 @@ const checked = computed(() => {
   return ` · checked ${new Date(at).toDateString() === new Date().toDateString() ? 'today' : new Date(at).toLocaleDateString()}`;
 });
 
-onMounted(() => chrome.refresh());
+const systemSetup = shellHandler<'run' | 'status'>('systemSetup');
+/** Some Linux systems let Chrome make its sandbox only after tippi's admin setup. */
+const needsSetup = ref(false);
+const settingUp = ref(false);
+const toast = useToast();
+
+async function checkSetup() {
+  needsSetup.value = (await systemSetup?.postMessage('status')) === 'needed';
+}
+
+async function setUp() {
+  settingUp.value = true;
+  try {
+    await systemSetup?.postMessage('run');
+    await checkSetup();
+  } catch (error) {
+    toast.add({ title: 'The setup didn’t finish', description: errorMessage(error), color: 'error' });
+  }
+  settingUp.value = false;
+}
+
+onMounted(() => Promise.all([chrome.refresh(), checkSetup()]));
 </script>
 
 <template>
+  <SettingsRow
+    v-if="needsSetup"
+    label="Set up tippi on this computer"
+    wrap
+    description="Agents’ commands and browser run in a sandbox. Your system asks for your password once, to allow it."
+  >
+    <UButton label="Set up" color="neutral" variant="soft" size="xs" :loading="settingUp" @click="setUp" />
+  </SettingsRow>
   <template v-if="setup">
     <SettingsRow
       v-if="setup.state === 'ready' && setup.source === 'installed'"
@@ -37,20 +78,20 @@ onMounted(() => chrome.refresh());
       v-else-if="setup.state === 'ready'"
       label="Chrome for browser use"
       wrap
-      :description="`Version ${setup.version} · ${megabytes(setup.diskBytes ?? CHROME_DISK_BYTES)} MB on disk${checked}. Updates itself in the background.`"
+      :description="`Version ${setup.version} · ${megabytes(setup.diskBytes ?? setup.expected.disk)} MB on disk${checked}. Updates itself in the background.`"
     />
     <SettingsRow
       v-else-if="setup.state === 'downloading'"
-      label="Downloading Chrome"
-      :description="`${downloadProgress(setup)}, from Google. You can keep working.`"
+      :label="installing ? 'Installing Chrome' : 'Downloading Chrome'"
+      :description="installing ? 'You can keep working.' : `${downloadProgress(setup)}, from Google. You can keep working.`"
     >
-      <UButton label="Cancel" color="neutral" variant="ghost" size="xs" @click="chrome.cancel()" />
+      <UButton v-if="!installing" label="Cancel" color="neutral" variant="ghost" size="xs" @click="chrome.cancel()" />
     </SettingsRow>
     <SettingsRow
       v-else-if="setup.state === 'failed'"
       label="Download Chrome for browser use"
       wrap
-      :description="`The download stopped at ${megabytes(setup.received)} MB. Check your connection.`"
+      :description="installing ? 'Google’s installer didn’t finish. You can also install it yourself from google.com/chrome.' : `The download stopped at ${megabytes(setup.received)} MB. Check your connection.`"
     >
       <UButton label="Try again" color="neutral" variant="soft" size="xs" @click="chrome.download()" />
     </SettingsRow>
@@ -58,9 +99,9 @@ onMounted(() => chrome.refresh());
       v-else
       label="Download Chrome for browser use"
       wrap
-      :description="`${setup.blocked ? `${setup.blocked} ` : ''}Agents browse in a copy of Chrome from Google, with tippi’s own profile for each project. About ${megabytes(CHROME_DOWNLOAD_BYTES)} MB to download, ${megabytes(CHROME_DISK_BYTES)} MB on disk.`"
+      :description="offer"
     >
-      <UButton label="Download" color="neutral" variant="soft" size="xs" @click="chrome.download()" />
+      <UButton v-if="!setup.blocked || !setup.installs" label="Download" color="neutral" variant="soft" size="xs" @click="chrome.download()" />
     </SettingsRow>
   </template>
 </template>

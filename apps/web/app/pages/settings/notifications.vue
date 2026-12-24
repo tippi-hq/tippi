@@ -2,6 +2,7 @@
 import { NotificationSettings, type NotificationType } from '@tippi/protocol';
 import type { NotificationPermission } from '@tippi/sdk';
 
+const platform = platformWords();
 const tippi = useTippi();
 const toast = useToast();
 const app = useAppNotifications();
@@ -100,23 +101,23 @@ onScopeDispose(() => {
         <SettingsRow
           v-else-if="permission"
           label="Notifications on this phone"
-          description="It stays quiet while you use your Mac. What you choose below is for this phone only."
+          description="It stays quiet while you use your computer. What you choose below is for this phone only."
           wrap
         />
       </template>
       <template v-else-if="app.available">
         <SettingsRow
           v-if="permission === 'denied'"
-          label="macOS is blocking tippi’s notifications"
-          description="Allow them in System Settings to see anything here."
+          :label="`${platform.system} is blocking tippi’s notifications`"
+          :description="`Allow them in ${platform.systemSettings} to see anything here.`"
         >
-          <UButton label="Open System Settings" color="neutral" variant="soft" @click="app.openSystemSettings()" />
+          <UButton :label="`Open ${platform.systemSettings}`" color="neutral" variant="soft" @click="app.openSystemSettings()" />
         </SettingsRow>
-        <SettingsRow label="Notifications on this Mac">
+        <SettingsRow :label="`Notifications on this ${platform.computer}`">
           <USwitch
             :model-value="settings?.desktop"
             :disabled="!settings"
-            aria-label="Notifications on this Mac"
+            :aria-label="`Notifications on this ${platform.computer}`"
             @update:model-value="save({ desktop: $event })"
           />
         </SettingsRow>
@@ -131,7 +132,7 @@ onScopeDispose(() => {
       </template>
       <SettingsRow
         v-else
-        label="Notifications show in the tippi Mac app"
+        label="Notifications show in the tippi app"
         description="What you choose below applies there."
       />
     </SettingsSection>

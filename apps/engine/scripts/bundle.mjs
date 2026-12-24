@@ -1,5 +1,5 @@
-// Packs the built engine (dist/) for the Mac app: one esbuild bundle per entry, plus the few
-// packages that must stay files on disk, trimmed to darwin-arm64. See AGENTS.md > Build & packaging.
+// Packs the built engine (dist/) for the app on this machine's system: one esbuild bundle per
+// entry, plus the few packages that must stay files on disk, trimmed to that system. See AGENTS.md > Build & packaging.
 // Usage: node scripts/bundle.mjs <out-dir>
 import { existsSync, realpathSync } from 'node:fs';
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,6 +10,18 @@ import { build } from 'esbuild';
 if (!process.argv[2]) throw new Error('usage: node scripts/bundle.mjs <out-dir>');
 const out = resolve(process.argv[2]);
 const engine = resolve(import.meta.dirname, '..');
+
+/** The native files for each system tippi ships on. */
+const NATIVE = {
+  darwin: {
+    // The binding links @rpath/libonnxruntime.1.dylib; the versioned file is a second copy.
+    onnxruntime: ['onnxruntime_binding.node', 'libonnxruntime.1.dylib'],
+    sqliteVec: 'vec0.dylib',
+  },
+  linux: { onnxruntime: ['onnxruntime_binding.node', 'libonnxruntime.so.1'], sqliteVec: 'vec0.so' },
+  win32: { onnxruntime: ['onnxruntime_binding.node', 'onnxruntime.dll'], sqliteVec: 'vec0.dll' },
+}[process.platform];
+if (!NATIVE) throw new Error(`tippi has no app for ${process.platform}`);
 
 /**
  * Packages shipped as files, with the only files each needs at runtime: onnxruntime-node and
@@ -26,9 +38,9 @@ const SHIPPED = [
       'dist/backend.js',
       'dist/binding.js',
       'dist/version.js',
-      // The binding links @rpath/libonnxruntime.1.dylib; the versioned file is a second copy.
-      'bin/napi-v6/darwin/arm64/onnxruntime_binding.node',
-      'bin/napi-v6/darwin/arm64/libonnxruntime.1.dylib',
+      ...NATIVE.onnxruntime.map(
+        (file) => `bin/napi-v6/${process.platform}/${process.arch}/${file}`,
+      ),
     ],
   },
   {
@@ -36,7 +48,11 @@ const SHIPPED = [
     via: ['@huggingface/transformers', 'onnxruntime-node'],
     files: ['package.json', 'dist/cjs', 'dist/esm'],
   },
-  { name: 'sqlite-vec-darwin-arm64', via: ['sqlite-vec'], files: ['package.json', 'vec0.dylib'] },
+  {
+    name: `sqlite-vec-${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}`,
+    via: ['sqlite-vec'],
+    files: ['package.json', NATIVE.sqliteVec],
+  },
   { name: '@agentclientprotocol/codex-acp', via: [], files: ['package.json', 'dist/index.js'] },
   // The browser driver, loaded on the first browser task. Its trace viewer, recorder, report and
   // CLI tools aren't used.
@@ -132,7 +148,7 @@ function locate(name, fromDir) {
 
 /** The package folder a bundled file came from, or undefined for our own code. */
 function packageDir(file) {
-  const match = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(file);
+  const match = /^(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/.exec(file);
   return match?.[1];
 }
 

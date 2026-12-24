@@ -153,14 +153,15 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
       maxStoreBytes: 150_000,
     });
     const ids: string[] = [];
-    for (let index = 0; index < 4; index += 1) {
+    // Five: after a trim, the next comes at twice the cap, which the fifth is well past.
+    for (let index = 0; index < 5; index += 1) {
       write('data.bin', randomBytes(60_000).toString('hex'));
       ids.push((await small.take('w1', `take ${index}`, ids[0]))?.id ?? '');
     }
     const left = (await small.list('w1')).map((snapshot) => snapshot.id);
     expect(left).toContain(ids[0]);
-    expect(left).toContain(ids[3]);
-    expect(left.length).toBeLessThan(4);
+    expect(left).toContain(ids[4]);
+    expect(left.length).toBeLessThan(5);
     // Their space is freed by the nightly cleanup, not before a command.
     await small.prune('w1');
     expect(await small.size('w1')).toBeLessThanOrEqual(150_000);
@@ -235,7 +236,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
   });
 
   it('counts storage across projects, past stray files in the store folder', async () => {
-    write('a.txt', 'one');
+    write('a.txt', randomBytes(3_000).toString('hex'));
     await snapshots.take('w1', 'before');
     writeFileSync(join(dir, 'snapshots', '.DS_Store'), 'Finder was here');
     expect(await snapshots.totalSize()).toBeGreaterThan(0);
@@ -516,7 +517,7 @@ describe.skipIf(!git)('snapshots (WS-11)', () => {
 describe('finding git for snapshots', () => {
   it('looks again after a PATH without git, and keeps git once found', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'tippi-git-'));
-    const git = join(folder, 'git');
+    const git = join(folder, process.platform === 'win32' ? 'git.exe' : 'git');
     writeFileSync(git, '#!/bin/sh\n', { mode: 0o755 });
     // The login shell was slow at first, so the PATH was a stand-in without the user's git.
     const paths = ['/nowhere', folder, '/nowhere'];

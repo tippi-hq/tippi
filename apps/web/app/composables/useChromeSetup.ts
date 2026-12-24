@@ -1,9 +1,5 @@
 import type { ChromeSetup } from '@tippi/protocol';
 
-/** Google's DMG and the app it holds, for the sizes shown before the download says its own. */
-export const CHROME_DOWNLOAD_BYTES = 291_000_000;
-export const CHROME_DISK_BYTES = 755_000_000;
-
 export const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
 
 /** The Chrome agents browse with (TP-301), kept current by `browser.setup` events. */
@@ -33,5 +29,10 @@ export function useChromeSetup() {
 
 /** "82 of 291 MB". */
 export function downloadProgress(setup: ChromeSetup): string {
-  return `${megabytes(setup.received)} of ${megabytes(setup.total ?? CHROME_DOWNLOAD_BYTES)} MB`;
+  return `${megabytes(setup.received)} of ${megabytes(setup.total ?? setup.expected.download)} MB`;
+}
+
+/** All of Google's installer is here, and runs: only on Windows, where it can't be stopped. */
+export function chromeInstalling(setup: ChromeSetup): boolean {
+  return setup.installs && setup.total !== null && setup.received >= setup.total;
 }

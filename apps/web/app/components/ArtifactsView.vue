@@ -2,11 +2,12 @@
 import type { DropdownMenuItem } from '@nuxt/ui';
 import type { Artifact } from '@tippi/protocol';
 
+const platform = platformWords();
 /** What this chat's agents made: one entry per artifact, with its versions and a preview (WS-8). */
 const props = defineProps<{ projectId: string; artifacts: Artifact[] }>();
 const shown = defineModel<ShownArtifact>('shown');
 const openFile = useOpenFile();
-const mac = useFileActions();
+const files = useFileActions();
 
 const picking = ref(false);
 const filter = ref('');
@@ -48,10 +49,12 @@ function pick(next: Artifact) {
   picking.value = false;
 }
 
-const act = (action: FileAction) => version.value && mac.run(action, props.projectId, version.value.file);
+const act = (action: FileAction) => version.value && files.run(action, props.projectId, version.value.file);
 const more: DropdownMenuItem[] = [
   { label: 'Copy file', icon: 'i-tabler-copy', onSelect: () => act('copy') },
-  { label: 'Quick Look', icon: 'i-tabler-eye', onSelect: () => act('quickLook') },
+  ...(files.quickLook
+    ? [{ label: 'Quick Look', icon: 'i-tabler-eye', onSelect: () => act('quickLook') }]
+    : []),
 ];
 
 function open() {
@@ -142,15 +145,15 @@ function open() {
           class="size-6.5 shrink-0"
           @click="openFile.bringVersion('save', projectId, version)"
         />
-        <template v-if="mac.available && version">
+        <template v-if="files.available && version">
           <UButton
             icon="i-tabler-grip-vertical"
             color="neutral"
             variant="ghost"
             square
             draggable="true"
-            aria-label="Drag this version to Finder or another app"
-            title="Drag to Finder or another app"
+            :aria-label="`Drag this version to ${platform.fileManager} or another app`"
+            :title="`Drag to ${platform.fileManager} or another app`"
             class="size-6.5 shrink-0 cursor-grab"
             @dragstart.prevent="act('drag')"
           />
@@ -159,8 +162,8 @@ function open() {
             color="neutral"
             variant="ghost"
             square
-            aria-label="Show in Finder"
-            title="Show in Finder"
+            :aria-label="`Show in ${platform.fileManager}`"
+            :title="`Show in ${platform.fileManager}`"
             class="size-6.5 shrink-0"
             @click="act('reveal')"
           />

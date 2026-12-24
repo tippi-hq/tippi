@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { CodexStatus } from '@tippi/protocol';
+import { COMPUTER, TAR } from '../platform.js';
 import { which } from './cli-agents.js';
 
 /** A Codex CLI build to download: the npm tarball and the lockfile's hash of it. */
@@ -14,18 +15,52 @@ export interface CodexRelease {
   version: string;
   url: string;
   integrity: string;
+  /** Where the binary sits inside the unpacked tarball. */
+  binary: readonly string[];
 }
 
-/** The build codex-acp is made for. A test keeps it in step with pnpm-lock.yaml. */
-export const CODEX_RELEASE: CodexRelease = {
-  version: '0.177.4',
-  url: 'https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-darwin-arm64.tgz',
-  integrity:
-    'sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==',
+/** The version codex-acp is made for. A test keeps it, and each hash, in step with pnpm-lock.yaml. */
+export const CODEX_VERSION = '0.177.4';
+
+/** Each system tippi runs on: OpenAI's name for it, the binary there and the tarball's hash. */
+export const CODEX_BUILDS: Record<string, { target: string; binary: string; integrity: string }> = {
+  'darwin-arm64': {
+    target: 'aarch64-apple-darwin',
+    binary: 'codex',
+    integrity:
+      'sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==',
+  },
+  'linux-x64': {
+    target: 'x86_64-unknown-linux-musl',
+    binary: 'codex',
+    integrity:
+      'sha512-DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw==',
+  },
+  'linux-arm64': {
+    target: 'aarch64-unknown-linux-musl',
+    binary: 'codex',
+    integrity:
+      'sha512-vjnkpPe0ZsQRgJSin3gjQ7pxkwXwjNKl6JCVna1aATurelz76ezktRGvjhkZY+T8GK/bGsjFiBgVAtOXt1nM1Q==',
+  },
+  'win32-x64': {
+    target: 'x86_64-pc-windows-msvc',
+    binary: 'codex.exe',
+    integrity:
+      'sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==',
+  },
 };
 
-/** Where the binary sits inside the unpacked tarball. */
-const BINARY = ['vendor', 'aarch64-apple-darwin', 'bin', 'codex'];
+/** The build for this machine, if tippi has one to download. */
+export function codexRelease(system = `${process.platform}-${process.arch}`): CodexRelease | null {
+  const build = CODEX_BUILDS[system];
+  if (!build) return null;
+  return {
+    version: CODEX_VERSION,
+    url: `https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-${system}.tgz`,
+    integrity: build.integrity,
+    binary: ['vendor', build.target, 'bin', build.binary],
+  };
+}
 
 export class CodexDownloadError extends Error {
   constructor(reason: string, options?: { cause?: unknown }) {
@@ -53,7 +88,7 @@ export class CodexInstall {
 
   constructor(
     private readonly dir: string,
-    private readonly release: CodexRelease = CODEX_RELEASE,
+    private readonly release: CodexRelease | null = codexRelease(),
     private readonly fetchUrl: typeof fetch = fetch,
   ) {}
 
@@ -100,8 +135,9 @@ export class CodexInstall {
 
   async #installed(): Promise<string | undefined> {
     const own = await which('codex');
-    if (own && (await isAtLeast(own, this.release.version))) return own;
-    const downloaded = join(this.dir, this.release.version, ...BINARY);
+    if (own && (await isAtLeast(own, CODEX_VERSION))) return own;
+    if (!this.release) return undefined;
+    const downloaded = join(this.dir, this.release.version, ...this.release.binary);
     try {
       await access(downloaded, constants.X_OK);
       return downloaded;
@@ -111,20 +147,24 @@ export class CodexInstall {
   }
 
   async #fetch(): Promise<string> {
+    const { release } = this;
     this.#failure = undefined;
     this.#progress = { receivedBytes: 0, totalBytes: null };
     await mkdir(this.dir, { recursive: true });
     const work = await mkdtemp(join(this.dir, '.download-'));
     try {
+      if (!release) {
+        throw new CodexDownloadError(`OpenAI has no build for this ${COMPUTER} that tippi can use`);
+      }
       const archive = join(work, 'codex.tgz');
-      await this.#save(archive);
+      await this.#save(release, archive);
       // The hash matched the lockfile's, so the archive is the one we pinned.
-      await run('tar', ['-xzf', archive, '-C', work]);
-      const target = join(this.dir, this.release.version);
+      await run(TAR, ['-xzf', archive, '-C', work]);
+      const target = join(this.dir, release.version);
       await rm(target, { recursive: true, force: true });
       await rename(join(work, 'package'), target);
-      await this.#removeAllBut([this.release.version, basename(work)]);
-      return join(target, ...BINARY);
+      await this.#removeAllBut([release.version, basename(work)]);
+      return join(target, ...release.binary);
     } catch (error) {
       const failure =
         error instanceof CodexDownloadError
@@ -139,8 +179,8 @@ export class CodexInstall {
     }
   }
 
-  async #save(archive: string): Promise<void> {
-    const response = await this.fetchUrl(this.release.url);
+  async #save(release: CodexRelease, archive: string): Promise<void> {
+    const response = await this.fetchUrl(release.url);
     if (!response.ok || !response.body) {
       throw new CodexDownloadError(`the server answered ${response.status}`);
     }
@@ -161,7 +201,7 @@ export class CodexInstall {
       }),
       createWriteStream(archive),
     );
-    if (`sha512-${hash.digest('base64')}` !== this.release.integrity) {
+    if (`sha512-${hash.digest('base64')}` !== release.integrity) {
       throw new CodexDownloadError('the file was damaged on the way. Try again');
     }
   }

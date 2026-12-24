@@ -267,15 +267,18 @@ export class Approvals {
     return row?.project_id;
   }
 
-  /** Pending handovers, which a restarted engine ends: their tabs closed with the old one. */
-  async pendingHandovers(tenantId: string): Promise<Approval[]> {
+  /**
+   * Pending questions that something other than the user can end: handovers, whose tabs close with
+   * the engine, and installs, once the program is there another way.
+   */
+  async pendingOf(tenantId: string, kind: 'handover' | 'install'): Promise<Approval[]> {
     const rows = await this.db.kysely
       .selectFrom('approvals')
       .selectAll()
       .where('tenant_id', '=', tenantId)
       .where('status', '=', 'pending')
       .execute();
-    return rows.map(approvalFromRow).filter((approval) => approval.action.handover);
+    return rows.map(approvalFromRow).filter((approval) => approval.action[kind]);
   }
 
   /** The approved action was carried out. */

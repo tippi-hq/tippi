@@ -64,7 +64,11 @@ export function releaseGate(
   return async (tool, input, label, context, askFirst) => {
     const sessionId = task.sessionId;
     // A page-changing step is its one call: its answer and its effect are that call's alone.
-    const key = actionKey(tool.name, tool.actsOutside ? { input, call: context.callId } : input);
+    // Installing a program is one question in the task, whichever call needs it first.
+    const install = await tool.askFirst?.install?.();
+    const key = install
+      ? actionKey('install', { install })
+      : actionKey(tool.name, tool.actsOutside ? { input, call: context.callId } : input);
     // Asked already in this task (before a replay or restart): its answer stands. Sandbox work
     // that was carried out is done, though: the same call again is new work.
     let approval = await deps.approvals.forAction(task.tenantId, task.id, key);
@@ -73,9 +77,14 @@ export function releaseGate(
       const pin = tool.askFirst?.pin;
       const pinned = pin ? Fields.parse(await pin(input, context)) : input;
       // A call asked about once, such as lifting a refusal, asks every time and covers nothing else.
-      const once = tool.askFirst?.once === true;
+      const once = tool.askFirst?.once === true || install !== undefined;
       const where = tool.askFirst?.coversIn;
-      const covers = once ? [] : where ? await where(pinned, context) : coverage(tool, pinned);
+      const covers =
+        once || tool.askFirst?.install
+          ? []
+          : where
+            ? await where(pinned, context)
+            : coverage(tool, pinned);
       const refusedBy = tool.askFirst?.refusedBy?.(input) ?? [];
       const manual = (task.scope.mode ?? 'manual') === 'manual';
       const mustAsk =
@@ -127,6 +136,7 @@ export function releaseGate(
               always,
               ...(handover ? { handover } : {}),
               ...(unlock ? { unlock } : {}),
+              ...(install ? { install } : {}),
             },
           });
         });
@@ -158,6 +168,7 @@ export function releaseGate(
       // Expired as the run ended, nobody is left to carry on; an agent that hung up carries on.
       if (approval.status !== 'expired' || context.signal.aborted) await wait.onDecided();
     }
+    if (approval.action.install) return allowed(deps, stage, tool, approval, input, context);
     return answered(
       deps,
       stage,
@@ -232,6 +243,36 @@ async function held(
   }
 }
 
+/** What the agent hears about an action nobody said yes to. */
+function notApproved({ status, action }: Approval): ToolOutput | undefined {
+  if (status === 'approved' || status === 'done') return undefined;
+  const why = status === 'declined' ? 'the user declined it' : 'nobody approved it in time';
+  return { ok: false, error: `Not done: ${why} (${action.label}).` };
+}
+
+/**
+ * Run a call whose program the user let tippi install. The yes is for the program, not the call: it
+ * runs as itself, as it would with the program there, and again after a failure or a restart.
+ */
+async function allowed(
+  deps: ReleaseDeps,
+  stage: StageContext,
+  tool: EngineTool,
+  approval: Approval,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolOutput> {
+  const refused = notApproved(approval);
+  if (refused) return refused;
+  const output = await carryOut(stage, tool, input, context, undefined);
+  if (output.ok && approval.status === 'approved') {
+    await transaction(deps.db, (tx) =>
+      deps.approvals.markDone(tx, stage.task.tenantId, approval.id),
+    );
+  }
+  return output;
+}
+
 /** Carry out an approved action, once per task even across a restart; anything else is not done. */
 async function answered(
   deps: ReleaseDeps,
@@ -242,12 +283,8 @@ async function answered(
   effect: string,
 ): Promise<ToolOutput> {
   const { action } = approval;
-  if (approval.status === 'declined') {
-    return { ok: false, error: `Not done: the user declined it (${action.label}).` };
-  }
-  if (approval.status !== 'approved' && approval.status !== 'done') {
-    return { ok: false, error: `Not done: nobody approved it in time (${action.label}).` };
-  }
+  const refused = notApproved(approval);
+  if (refused) return refused;
   // Approved where it was asked: a browser tab that went on to another site isn't covered.
   const stillCovered = async () => {
     const where = tool.askFirst?.coversIn;

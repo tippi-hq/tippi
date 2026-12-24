@@ -1,0 +1,97 @@
+name: publish-app
+
+# Part of the release workflow: adds one Windows or Linux app to a GitHub release, and puts it on
+# that system's update feed (docs/platform-tech-decisions.md > updates).
+on:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      # As in the feed, such as linux-x64.
+      system:
+        type: string
+        required: true
+      # The app a user downloads: the build's artifact, and its name in the release.
+      artifact:
+        type: string
+        required: true
+      name:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # The update key and the feed's secrets live in this environment, which only accepts main.
+    environment: release
+    env:
+      BUILD: ${{ inputs.build }}
+      SYSTEM: ${{ inputs.system }}
+      UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: ${{ inputs.artifact }}
+          path: app
+      - uses: actions/download-artifact@v5
+        if: env.UPDATES_URL != ''
+        with:
+          name: update-${{ inputs.system }}
+          path: update
+      - name: Upload the update
+        if: env.UPDATES_URL != ''
+        env:
+          SIGNING_KEY: ${{ secrets.ENGINE_UPDATE_PRIVATE_KEY }}
+        run: |
+          # The build made this without the key. Only what this release is gets signed.
+          jq -e --arg system "$SYSTEM" --argjson build "$BUILD" \
+            '.system == $system and .build == $build' update/payload.json
+          PUBLIC_KEY=$(sed -nE "s/^export const UPDATE_KEY = '(.*)';$/\1/p" apps/engine/src/updates/feed.ts)
+          export PUBLIC_KEY
+          signature=$(node apps/macos/scripts/sign-update.mjs update/payload.json)
+          jq -n --rawfile payload update/payload.json --arg signature "$signature" \
+            '{payload: $payload, signature: $signature}' > latest.json
+          aws s3 cp "update/stable/$SYSTEM" "s3://$R2_BUCKET/stable/$SYSTEM" --recursive --only-show-errors
+      - name: Add the app to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          ARTIFACT: ${{ inputs.artifact }}
+          NAME: ${{ inputs.name }}
+        run: |
+          mv "app/$ARTIFACT" "$NAME"
+          gh release upload "v$VERSION" "$NAME" --clobber
+      # Last, once the release has it: from here on, apps see the build.
+      - name: Make the build live on the update feed
+        if: env.UPDATES_URL != ''
+        run: |
+          # A failed job may be run again after a newer release went out.
+          code=$(curl -sS -o live.json -w '%{http_code}' "${UPDATES_URL%/}/stable/$SYSTEM/latest.json")
+          case "$code" in
+            200) live=$(jq -er '.payload | fromjson | .build' live.json) ;;
+            404) live=0 ;;
+            *) echo "The update feed answered $code"; exit 1 ;;
+          esac
+          if [ "$live" -gt "$BUILD" ]; then
+            echo "Build $live is live already."
+            exit 0
+          fi
+          aws s3 cp latest.json "s3://$R2_BUCKET/stable/$SYSTEM/latest.json" --cache-control no-cache --only-show-errors

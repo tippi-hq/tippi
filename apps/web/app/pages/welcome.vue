@@ -14,6 +14,7 @@ import {
 // agents ask before acting.
 definePageMeta({ layout: false });
 
+const platform = platformWords();
 const tippi = useTippi();
 const toast = useToast();
 const { refresh: refreshAgents } = useAgents();
@@ -50,10 +51,10 @@ const choices = computed(() => {
   return kinds.map((kind) => {
     const added = sources.value.some((source) => source.kind === kind);
     const local = found.get(kind);
-    let status = detecting.value ? `Looking on ${thisMac}…` : `Not found on ${thisMac}`;
+    let status = detecting.value ? `Looking on ${thisComputer}…` : `Not found on ${thisComputer}`;
     if (added) status = 'Added · ready';
     else if (local && LocalSourceKind.safeParse(kind).success) status = `${local.models.length} models ready`;
-    else if (local) status = `Found on ${thisMac} · uses its own sign-in`;
+    else if (local) status = `Found on ${thisComputer} · uses its own sign-in`;
     return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], status, added, disabled: !local && !added };
   });
 });
@@ -194,7 +195,7 @@ onMounted(async () => {
         </WelcomeHeading>
         <div class="flex flex-col gap-4">
           <fieldset class="grid grid-cols-2 gap-2 max-md:grid-cols-1">
-            <legend class="sr-only">Subscription or model on {{ thisMac }}</legend>
+            <legend class="sr-only">Subscription or model on {{ thisComputer }}</legend>
             <ChoiceCard
               v-for="choice in choices"
               :key="choice.kind"
@@ -276,7 +277,7 @@ onMounted(async () => {
             <ChoiceCard
               group="connect"
               name="Bring your own Composio key"
-              :status="`${onPhone ? 'Your' : 'This'} Mac calls Composio directly, billed to your Composio account.`"
+              :status="`${onPhone ? 'Your' : 'This'} ${platform.computer} calls Composio directly, billed to your Composio account.`"
               checked
             />
           </fieldset>

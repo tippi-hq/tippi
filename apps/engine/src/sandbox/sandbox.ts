@@ -1,8 +1,8 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { lstat, mkdir, readdir, readlink, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readlink, realpath, writeFile } from 'node:fs/promises';
 import { uptime } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { CliSandbox } from '../cli-agents/acp-run.js';
@@ -13,12 +13,13 @@ import { enclosingRepository, globalHookFolders, hookFolders } from './git-confi
 import {
   cliProjectFolders,
   GIT_PROTECTED,
+  LOGIN_PLACEHOLDERS,
   type SandboxPolicy,
   type SandboxProfile,
   sandboxPolicy,
 } from './policy.js';
 import { processEnv } from './process-env.js';
-import { killGroup } from './process-groups.js';
+import { killGroup, OWN_GROUP } from './process-groups.js';
 
 /** No sandbox can run here, so nothing runs: commands never run unsandboxed (WS-3). */
 export class SandboxError extends Error {
@@ -28,7 +29,7 @@ export class SandboxError extends Error {
   }
 }
 
-/** One way to sandbox a process: Seatbelt on a Mac, bubblewrap on Linux. */
+/** One way to sandbox a process: Seatbelt on a Mac, bubblewrap on Linux, our own on Windows. */
 export interface SandboxBackend {
   readonly name: string;
   command(policy: ReturnType<typeof sandboxPolicy>, argv: readonly string[]): string[];
@@ -121,7 +122,8 @@ export class Sandbox {
       path: () => Promise<{ path: string; complete: boolean }>;
       sshAgentSocket: string | undefined;
       lang: string | undefined;
-      network: Record<string, string>;
+      /** Proxy and certificate settings for every command. */
+      network: () => Promise<Record<string, string>>;
       tenantOf: (projectId: string) => Promise<string | undefined>;
       /** Folders the project added that still exist, by real path. */
       addedFolders: (projectId: string) => Promise<string[]>;
@@ -202,6 +204,7 @@ export class Sandbox {
       sshAgentSocket: this.deps.sshAgentSocket,
       sshFiles: await folders.sshFiles(),
     };
+    if (process.platform === 'win32') await makePlaceholders(gitFiles, folders.home);
     // bubblewrap can only allow folders that exist.
     await Promise.all(cliProjectFolders(input).map((dir) => mkdir(dir, { recursive: true })));
     const policy = await withRealPaths(sandboxPolicy(input));
@@ -221,7 +224,7 @@ export class Sandbox {
           lang: this.deps.lang,
           gitTemplate,
           projectsRoot: [...new Set([folders.projects, await realpath(folders.projects)])],
-          network: this.deps.network,
+          network: await this.deps.network(),
         }),
         ...env,
       },
@@ -278,7 +281,8 @@ export class Sandbox {
 
   /** Kill what commands left running when the engine last stopped without cleaning up (a crash). */
   async stopLeftovers(): Promise<void> {
-    const leftovers = this.#leftovers;
+    // On Windows a command ends with the engine that started it.
+    const leftovers = process.platform === 'win32' ? undefined : this.#leftovers;
     if (!leftovers) return;
     // After a restart of the machine, every ID may belong to someone else.
     if (sameBoot(leftovers.recorded.boot)) {
@@ -346,9 +350,13 @@ export class Sandbox {
     }
   }
 
-  #check(): Promise<BackendCheck> {
+  /** Keeps a sandbox once found. A problem is looked at again: the user may have fixed it. */
+  async #check(): Promise<BackendCheck> {
     this.#backend ??= this.deps.backend();
-    return this.#backend;
+    const looking = this.#backend;
+    const check = await looking;
+    if ('problem' in check && this.#backend === looking) this.#backend = undefined;
+    return check;
   }
 
   /**
@@ -367,7 +375,7 @@ export class Sandbox {
         cwd: options.cwd,
         env: launch.env,
         stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true,
+        ...OWN_GROUP,
       });
       const group = child.pid;
       this.#track(projectId, child, () => false);
@@ -446,6 +454,7 @@ async function withRealPaths(policy: SandboxPolicy): Promise<SandboxPolicy> {
     ),
     fixed: await expand(policy.fixed),
     denied: await expand(policy.denied),
+    temporary: await expand(policy.temporary),
     readable: await expand(policy.readable),
     hidden: await expand(policy.hidden),
     revealed: await expand(policy.revealed),
@@ -699,6 +708,33 @@ async function protectGit(
     ),
   );
   return [...gitFiles, ...hooks];
+}
+
+/** What git reads as if the file weren't there. */
+const GIT_PLACEHOLDERS: Record<string, string> = {
+  config: '',
+  'config.worktree': '',
+  commondir: '.\n',
+};
+
+/**
+ * Windows can keep a file as it is, but not keep one from being made: a command could make a
+ * repository's `commondir`, which sends the user's git to hooks elsewhere. So what is protected but
+ * missing is made first, in a way that changes nothing.
+ */
+async function makePlaceholders(gitFiles: readonly string[], home: string): Promise<void> {
+  const there = (error: unknown) => {
+    if (errorCode(error) !== 'EEXIST') throw error;
+  };
+  for (const file of gitFiles) {
+    const content = GIT_PLACEHOLDERS[basename(file)];
+    // Hooks folders that a config names by one of these names exist by now.
+    if (content !== undefined) await writeFile(file, content, { flag: 'wx' }).catch(there);
+  }
+  for (const { folder, make } of LOGIN_PLACEHOLDERS) {
+    const used = await lstat(join(home, folder)).catch(() => undefined);
+    if (used?.isDirectory()) await mkdir(join(home, make), { recursive: true });
+  }
 }
 
 const within = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);

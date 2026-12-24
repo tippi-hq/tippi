@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { narrowScope } from '../tasks/limits.js';
-import { commandAnswers, commandNames } from './shell.js';
+import { commandAnswers, commandNames, powershellNames } from './shell.js';
 import { coverage, defineTool, modelInput, splitFlag } from './tool.js';
 
 const base = {
@@ -129,5 +129,42 @@ describe('narrowScope', () => {
     expect(narrowScope(scope('manual'), scope('auto')).mode).toBe('manual');
     expect(narrowScope(scope('auto'), scope('manual')).mode).toBe('manual');
     expect(narrowScope(scope(), scope('auto')).mode).toBe('manual');
+  });
+});
+
+describe('powershellNames', () => {
+  it.each([
+    ['rm -Recurse build', ['rm']],
+    ['cd app; NPM.cmd run deploy | Tee-Object log', ['npm', 'tee-object']],
+    ['git commit -m "wip (rm temp)" ', undefined],
+    ['git.exe status', ['git']],
+    ['Remove-Item build', ['remove-item']],
+  ])('reads %s', (command, names) => {
+    expect(powershellNames(command)).toEqual(names);
+  });
+
+  it.each([
+    'ls | % { rm $_ }',
+    'ls | ForEach-Object Delete',
+    'iex "rm x"',
+    'cmd /c rm x',
+    'PowerShell.exe -c rm x',
+    '& "rm" x',
+    '$a = "rm"; & $a x',
+    'echo (rm x)',
+    'echo "$(rm x)"',
+    'r`m x',
+    'Set-Alias ls rm; ls x',
+    'Start-Process rm x',
+    '[IO.File]::Delete("x")',
+    'node.exe -e "x"',
+    'Python -c "x"',
+    '.\\rm.ps1 x',
+  ])('leaves %s to be asked about as itself', (command) => {
+    expect(powershellNames(command)).toBeUndefined();
+  });
+
+  it.each(['r`m x', 'RM x', 'cmd /c "rm x"'])('holds a refused rm against %s', (command) => {
+    expect(commandAnswers.refusedBy({ command })).toContain('run_command:rm');
   });
 });

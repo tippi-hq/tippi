@@ -9,9 +9,11 @@ import type { StepUpdate } from '../src/agents/steps.js';
 import { CliAgentError } from '../src/cli-agents/acp-agent.js';
 import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import {
-  CODEX_RELEASE,
+  CODEX_BUILDS,
+  CODEX_VERSION,
   CodexInstall,
   type CodexRelease,
+  codexRelease,
   type DownloadProgress,
 } from '../src/cli-agents/codex-install.js';
 import { unsandboxed } from './sandbox-harness.js';
@@ -30,7 +32,7 @@ async function userCodex(version: string): Promise<string> {
 /** An npm-style tarball holding a codex binary, and a release that pins it. */
 async function tarball(): Promise<{ bytes: Buffer; release: CodexRelease }> {
   const root = await mkdtemp(join(tmpdir(), 'tippi-tgz-'));
-  const bin = join(root, 'package', 'vendor', 'aarch64-apple-darwin', 'bin');
+  const bin = join(root, 'package', 'vendor', 'here', 'bin');
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, 'codex'), '#!/bin/sh\necho downloaded\n');
   await chmod(join(bin, 'codex'), 0o755);
@@ -39,7 +41,12 @@ async function tarball(): Promise<{ bytes: Buffer; release: CodexRelease }> {
   const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
   return {
     bytes,
-    release: { version: '9.9.9', url: 'https://registry.test/codex.tgz', integrity },
+    release: {
+      version: '9.9.9',
+      url: 'https://registry.test/codex.tgz',
+      integrity,
+      binary: ['vendor', 'here', 'bin', 'codex'],
+    },
   };
 }
 
@@ -67,47 +74,54 @@ describe('Codex CLI install', () => {
     process.env.PATH = originalPath;
   });
 
-  it("uses the user's own Codex when it is new enough", async () => {
-    process.env.PATH = [await userCodex('99.0.0'), originalPath].join(delimiter);
-    const { bytes, release } = await tarball();
-    const server = serve(bytes);
-    const install = new CodexInstall(dir, release, server.fetch);
+  // Codex is stood in for by a script here, which Windows can't start.
+  it.skipIf(process.platform === 'win32')(
+    "uses the user's own Codex when it is new enough",
+    async () => {
+      process.env.PATH = [await userCodex('99.0.0'), originalPath].join(delimiter);
+      const { bytes, release } = await tarball();
+      const server = serve(bytes);
+      const install = new CodexInstall(dir, release, server.fetch);
 
-    expect(await install.status()).toEqual({ state: 'ready' });
-    expect(await install.path()).toMatch(/tippi-bin-.*\/codex$/);
-    expect(server.calls()).toBe(0);
-  });
+      expect(await install.status()).toEqual({ state: 'ready' });
+      expect(await install.path()).toMatch(/tippi-bin-.*\/codex$/);
+      expect(server.calls()).toBe(0);
+    },
+  );
 
-  it('downloads the pinned Codex once, with progress, when the user’s is too old', async () => {
-    process.env.PATH = [await userCodex('0.1.0'), originalPath].join(delimiter);
-    const { bytes, release } = await tarball();
-    const server = serve(bytes);
-    await mkdir(join(dir, '1.0.0'));
-    const install = new CodexInstall(dir, release, server.fetch);
-    expect(await install.status()).toEqual({ state: 'missing' });
+  it.skipIf(process.platform === 'win32')(
+    'downloads the pinned Codex once, with progress, when the user’s is too old',
+    async () => {
+      process.env.PATH = [await userCodex('0.1.0'), originalPath].join(delimiter);
+      const { bytes, release } = await tarball();
+      const server = serve(bytes);
+      await mkdir(join(dir, '1.0.0'));
+      const install = new CodexInstall(dir, release, server.fetch);
+      expect(await install.status()).toEqual({ state: 'missing' });
 
-    expect(await install.prepare()).toEqual({
-      state: 'downloading',
-      receivedBytes: 0,
-      totalBytes: null,
-    });
-    const progress: DownloadProgress[] = [];
-    const [path, again] = await Promise.all([
-      install.path((each) => progress.push(each)),
-      install.path(),
-    ]);
+      expect(await install.prepare()).toEqual({
+        state: 'downloading',
+        receivedBytes: 0,
+        totalBytes: null,
+      });
+      const progress: DownloadProgress[] = [];
+      const [path, again] = await Promise.all([
+        install.path((each) => progress.push(each)),
+        install.path(),
+      ]);
 
-    expect(path).toBe(join(dir, '9.9.9', 'vendor', 'aarch64-apple-darwin', 'bin', 'codex'));
-    expect(again).toBe(path);
-    const { stdout } = await run(path);
-    expect(stdout.trim()).toBe('downloaded');
-    expect(progress.at(-1)).toEqual({ receivedBytes: bytes.length, totalBytes: bytes.length });
-    expect(await install.status()).toEqual({ state: 'ready' });
-    expect(await install.path()).toBe(path);
-    expect(server.calls()).toBe(1);
-    // The version an older engine pinned is gone, and so is the download's work folder.
-    expect(await readdir(dir)).toEqual(['9.9.9']);
-  });
+      expect(path).toBe(join(dir, '9.9.9', 'vendor', 'here', 'bin', 'codex'));
+      expect(again).toBe(path);
+      const { stdout } = await run(path);
+      expect(stdout.trim()).toBe('downloaded');
+      expect(progress.at(-1)).toEqual({ receivedBytes: bytes.length, totalBytes: bytes.length });
+      expect(await install.status()).toEqual({ state: 'ready' });
+      expect(await install.path()).toBe(path);
+      expect(server.calls()).toBe(1);
+      // The version an older engine pinned is gone, and so is the download's work folder.
+      expect(await readdir(dir)).toEqual(['9.9.9']);
+    },
+  );
 
   it('refuses a download whose hash does not match the pin', async () => {
     process.env.PATH = [await userCodex('0.1.0'), originalPath].join(delimiter);
@@ -176,14 +190,21 @@ describe('Codex CLI install', () => {
     ]);
   });
 
-  it('pins the build in pnpm-lock.yaml, which codex-acp depends on', async () => {
-    const lock = await readFile(new URL('../../../pnpm-lock.yaml', import.meta.url), 'utf8');
-    const entry = new RegExp(
-      `'@openai/codex@${CODEX_RELEASE.version}-darwin-arm64':\\n\\s+resolution: \\{integrity: (\\S+)\\}`,
-    ).exec(lock);
-    expect(entry?.[1]).toBe(CODEX_RELEASE.integrity);
-    expect(CODEX_RELEASE.url).toBe(
-      `https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_RELEASE.version}-darwin-arm64.tgz`,
-    );
+  it.each(Object.keys(CODEX_BUILDS))(
+    'pins the %s build in pnpm-lock.yaml, which codex-acp depends on',
+    async (system) => {
+      const lock = await readFile(new URL('../../../pnpm-lock.yaml', import.meta.url), 'utf8');
+      const entry = new RegExp(
+        `'@openai/codex@${CODEX_VERSION}-${system}':\\n\\s+resolution: \\{integrity: (\\S+)\\}`,
+      ).exec(lock);
+      expect(entry?.[1]).toBe(codexRelease(system)?.integrity);
+    },
+  );
+
+  it('says so where OpenAI has no build, and still starts', async () => {
+    const install = new CodexInstall(dir, codexRelease('plan9-mips'));
+    process.env.PATH = '';
+    expect(await install.status()).toEqual({ state: 'missing' });
+    await expect(install.path()).rejects.toThrow('no build');
   });
 });

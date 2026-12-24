@@ -944,13 +944,13 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           once: true,
           handover: { reason: 'sign-in', site: 'shop.example', tabId: 'tab-1' },
         });
-        expect((await approvals.pendingHandovers(TENANT)).map((each) => each.id)).toEqual([
+        expect((await approvals.pendingOf(TENANT, 'handover')).map((each) => each.id)).toEqual([
           asked.id,
         ]);
         await approvals.decide(TENANT, asked.id, { decision: 'approve', once: true });
         await settled(reply, 'done');
         expect(ordered).toEqual(['signed in']);
-        expect(await approvals.pendingHandovers(TENANT)).toEqual([]);
+        expect(await approvals.pendingOf(TENANT, 'handover')).toEqual([]);
         // Every handover asks: the next one waits again.
         await settled(await say(session, 'Sign in again'), 'waiting');
       });
@@ -1206,10 +1206,14 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           decided.count++;
         },
       });
-      const call = (signal = new AbortController().signal, flagged = askFirst) =>
+      const call = (
+        signal = new AbortController().signal,
+        flagged = askFirst,
+        input = { to: 'sam', text: 'hello' },
+      ) =>
         release(
           tool,
-          { to: 'sam', text: 'hello' },
+          input,
           'Send a note to sam',
           { ...toolContextOf(context, 'call-1'), signal },
           flagged,
@@ -1230,6 +1234,114 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       await expect(call()).resolves.toEqual({ ok: true, value: { sent: true } });
       expect(sent).toHaveLength(1);
       expect(decided.count).toBe(1);
+    });
+
+    it('asks once before installing a program a call needs, in any mode, and never after a no', async () => {
+      let missing = true;
+      const opened: unknown[] = [];
+      const open = defineTool({
+        ...sendNote,
+        external: undefined,
+        askFirst: {
+          install: async () => (missing ? ('chrome' as const) : undefined),
+          covers: () => [],
+          describe: async () => 'Install Google Chrome to browse the web',
+        },
+        run: async (input) => {
+          missing = false;
+          opened.push(input);
+          return { opened: true };
+        },
+      });
+      const refused = await holdGate(open, false, 'auto');
+      const no = refused.call();
+      await refused.waiting().toMatchObject({ action: { install: 'chrome', covers: [] } });
+      const asked = await pending(refused.session);
+      await approvals.decide(TENANT, asked.id, { decision: 'decline', once: true });
+      await expect(no).resolves.toMatchObject({ ok: false });
+      // Not asked again in the same reply.
+      await expect(refused.call()).resolves.toMatchObject({ ok: false });
+      expect(await approvals.ofSession(TENANT, refused.session.id)).toHaveLength(1);
+      expect(opened).toEqual([]);
+
+      const allowed = await holdGate(open, false, 'auto');
+      const yes = allowed.call();
+      await allowed.waiting().toBeDefined();
+      const again = await pending(allowed.session);
+      await approvals.decide(TENANT, again.id, { decision: 'approve', once: true });
+      await expect(yes).resolves.toEqual({ ok: true, value: { opened: true } });
+      // It is there now: nothing left to ask.
+      await expect(allowed.call()).resolves.toEqual({ ok: true, value: { opened: true } });
+      expect(opened).toHaveLength(2);
+      expect(await approvals.ofSession(TENANT, allowed.session.id)).toHaveLength(1);
+    });
+
+    describe('that needs a program installed', () => {
+      /** Opens pages once Chrome is there, and gets it on the first run that doesn't fail. */
+      const opener = () => {
+        const chrome = { missing: true, failures: 0 };
+        const opened: string[] = [];
+        const tool = defineTool({
+          ...sendNote,
+          external: undefined,
+          askFirst: {
+            install: async () => (chrome.missing ? ('chrome' as const) : undefined),
+            covers: () => [],
+          },
+          run: async (input) => {
+            if (chrome.failures-- > 0) throw new Error('The download failed');
+            chrome.missing = false;
+            const { to } = z.object({ to: z.string() }).parse(input);
+            opened.push(to);
+            return { opened: to };
+          },
+        });
+        return { chrome, opened, tool };
+      };
+      const page = (to: string) => ({ to, text: '' });
+      const yes = { decision: 'approve', once: true } as const;
+
+      it('tries again after a failed download, without asking again', async () => {
+        const { chrome, opened, tool } = opener();
+        chrome.failures = 1;
+        const { session, call, waiting } = await holdGate(tool);
+        const first = call(undefined, false, page('a'));
+        await waiting().toBeDefined();
+        await approvals.decide(TENANT, (await pending(session)).id, yes);
+        await expect(first).rejects.toThrow('The download failed');
+        await expect(call(undefined, false, page('b'))).resolves.toEqual({
+          ok: true,
+          value: { opened: 'b' },
+        });
+        expect(opened).toEqual(['b']);
+        expect(await approvals.ofSession(TENANT, session.id)).toHaveLength(1);
+      });
+
+      it('runs every call that waited on the one answer, each as itself', async () => {
+        const { opened, tool } = opener();
+        const { session, call, waiting } = await holdGate(tool);
+        const first = call(undefined, false, page('a'));
+        await waiting().toBeDefined();
+        const second = call(undefined, false, page('b'));
+        await approvals.decide(TENANT, (await pending(session)).id, yes);
+        await expect(first).resolves.toEqual({ ok: true, value: { opened: 'a' } });
+        await expect(second).resolves.toEqual({ ok: true, value: { opened: 'b' } });
+        expect(opened.sort()).toEqual(['a', 'b']);
+      });
+
+      it('is a question that ends by itself once the program is there another way', async () => {
+        const { chrome, opened, tool } = opener();
+        const { session, call, waiting } = await holdGate(tool);
+        const held = call(undefined, false, page('a'));
+        await waiting().toBeDefined();
+        chrome.missing = false;
+        const [question] = await approvals.pendingOf(TENANT, 'install');
+        expect(question?.sessionId).toBe(session.id);
+        expect(await approvals.pendingOf(TENANT, 'handover')).toEqual([]);
+        await approvals.decide(TENANT, question?.id ?? '', yes);
+        await expect(held).resolves.toEqual({ ok: true, value: { opened: 'a' } });
+        expect(opened).toEqual(['a']);
+      });
     });
 
     it('runs flagged sandbox work again when called again, without asking again', async () => {
@@ -1581,7 +1693,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     });
   });
 
-  describe('with Claude Code', () => {
+  // These start a stand-in CLI that is a script, which tippi never runs on Windows.
+  describe.skipIf(process.platform === 'win32')('with Claude Code', () => {
     let originalPath: string | undefined;
 
     beforeEach(async () => {

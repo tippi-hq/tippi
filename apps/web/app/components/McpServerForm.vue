@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AddMcpServer } from '@tippi/protocol';
 
+const platform = platformWords();
 /** Add any MCP server, by URL or by a command run on this Mac (CON-3). */
 const emit = defineEmits<{ added: [] }>();
 
@@ -90,7 +91,7 @@ async function add() {
         color="warning"
         variant="subtle"
         icon="i-tabler-alert-triangle"
-        :description="`The command runs on ${thisMac} as you, outside the sandbox, with your files and network. Only add servers you trust.`"
+        :description="`The command runs on ${thisComputer} as you, outside the sandbox, with your files and network. Only add servers you trust.`"
       />
       <UFormField label="Command">
         <UInput v-model="form.command" placeholder="npx" class="w-full" />
@@ -103,8 +104,8 @@ async function add() {
       </UFormField>
     </template>
     <p class="text-sm text-muted">
-      Tokens, headers and environment values are stored encrypted, with the key in your macOS
-      Keychain.
+      Tokens, headers and environment values are stored encrypted, with the key in
+      {{ onPhone ? 'your computer’s own store for passwords' : platform.secrets }}.
     </p>
     <div>
       <UButton type="submit" label="Connect and read its tools" :loading="busy" />

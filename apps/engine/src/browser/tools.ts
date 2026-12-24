@@ -10,8 +10,11 @@ import { pageState, siteOf } from './page-state.js';
 export interface BrowserToolDeps {
   browsers: Browsers;
   chrome: Pick<ChromeInstall, 'download'>;
-  /** Only the Mac app has a browser; elsewhere the tools say so. */
-  available: boolean;
+  /**
+   * On Windows, where Chrome would be installed among the user's own programs, which they are
+   * asked about first: whether it has to be.
+   */
+  toInstall?(): Promise<'chrome' | undefined>;
   /** Tell the chat Chrome is downloading, once per task, with the card that follows it. */
   announceDownload(context: ToolContext): Promise<void>;
   /**
@@ -61,16 +64,18 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
     };
   };
 
-  /** The tab to act in, after downloading Chrome first if this Mac has none. */
+  /** The tab to act in, after downloading Chrome first if this computer has none. */
   const tabFor = async (
     context: ToolContext,
-    options: { tabId?: string; newTab?: boolean } = {},
+    options: { tabId?: string; newTab?: boolean; mayInstall?: boolean } = {},
   ): Promise<Tab> => {
-    if (!deps.available) throw new Error('The browser works only in tippi’s Mac app.');
     try {
       return await browsers.tab(where(context), options);
     } catch (error) {
       if (!(error instanceof ChromeMissing)) throw error;
+      if (deps.toInstall && !options.mayInstall) {
+        throw new Error('There is no browser yet. browser_open asks the user to install one.');
+      }
       await deps.announceDownload(context);
       try {
         // The task may be stopped meanwhile: it stops waiting, and doesn't open the browser.
@@ -137,8 +142,15 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
         new_tab: z.boolean().optional().describe('Open it in a new tab instead of this one.'),
       }),
       label: ({ url }) => `Opening ${siteOf(url)}`,
+      ...(deps.toInstall && {
+        askFirst: {
+          install: deps.toInstall,
+          covers: () => [],
+          describe: async () => 'Install Google Chrome to browse the web',
+        },
+      }),
       run: async ({ url, new_tab }, context) => {
-        const tab = await tabFor(context, { newTab: new_tab });
+        const tab = await tabFor(context, { newTab: new_tab, mayInstall: true });
         if (tab.handover) throw new Error('The user has this tab for now. Use a new tab.');
         await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
         return pageState(browsers, tab);

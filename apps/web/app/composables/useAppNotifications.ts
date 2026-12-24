@@ -1,16 +1,11 @@
 import { askPhone, type NotificationPermission, phoneLink } from '@tippi/sdk';
 
-/** The Mac app's handler for notifications (NotificationsBridge in the Swift shell). */
-interface NotificationsHandler {
-  postMessage(body: { kind: string; sessionId?: string }): Promise<unknown>;
+interface NotificationRequest {
+  kind: string;
+  sessionId?: string;
 }
 
-function handler(): NotificationsHandler | undefined {
-  const page = window as {
-    webkit?: { messageHandlers?: { notifications?: NotificationsHandler } };
-  };
-  return page.webkit?.messageHandlers?.notifications;
-}
+const handler = () => shellHandler<NotificationRequest>('notifications');
 
 async function ask(kind: string, sessionId?: string): Promise<unknown> {
   return handler()?.postMessage({ kind, sessionId });
@@ -18,7 +13,7 @@ async function ask(kind: string, sessionId?: string): Promise<unknown> {
 
 function asPermission(reply: unknown): NotificationPermission {
   if (reply === 'granted' || reply === 'denied' || reply === 'undetermined') return reply;
-  throw new Error('The Mac app sent an unexpected notification permission.');
+  throw new Error('The app sent an unexpected notification permission.');
 }
 
 /** The phone app knows by itself which chat is on screen, and opens what a notification is about. */

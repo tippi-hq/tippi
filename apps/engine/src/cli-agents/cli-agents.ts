@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { access, constants, realpath } from 'node:fs/promises';
+import { access, constants, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { McpServer } from '@agentclientprotocol/sdk';
 import type { AvailableModel, DetectedSource } from '@tippi/protocol';
+import { COMPUTER } from '../platform.js';
 
 export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity';
 
@@ -28,7 +29,7 @@ const TOOL_WAIT_SECONDS = 24 * 60 * 60;
 /** Thrown when the user's own CLI isn't installed: subscriptions run through it (MOD-2). */
 export class CliMissingError extends Error {
   constructor(readonly kind: CliAgentKind) {
-    super(`${CLI_NAMES[kind]} isn't installed on this Mac`);
+    super(`${CLI_NAMES[kind]} isn't installed on this ${COMPUTER}`);
     this.name = 'CliMissingError';
   }
 }
@@ -58,6 +59,11 @@ function searchPath(): string[] {
 /** The first executable named `binary` on the search path. */
 export async function which(binary: string): Promise<string | undefined> {
   for (const dir of searchPath()) {
+    if (process.platform === 'win32') {
+      const found = await windowsProgram(dir, binary);
+      if (found) return found;
+      continue;
+    }
     const candidate = join(dir, binary);
     try {
       await access(candidate, constants.X_OK);
@@ -65,6 +71,27 @@ export async function which(binary: string): Promise<string | undefined> {
     } catch {
       // Not in this directory; keep looking.
     }
+  }
+  return undefined;
+}
+
+/**
+ * `binary` in `dir` on Windows: `binary.exe`, or the one that npm's `binary.cmd` starts. Only a
+ * program is returned, never a script: Windows runs those through a shell, which would read what
+ * an agent passes them as commands.
+ */
+async function windowsProgram(dir: string, binary: string): Promise<string | undefined> {
+  const shim = await readFile(join(dir, `${binary}.cmd`), 'utf8').catch(() => undefined);
+  const installed = shim?.match(/"%~?dp0%?\\([^"]+\.exe)"\s+%\*/i)?.[1];
+  for (const name of [`${binary}.exe`, ...(installed ? [installed] : [])]) {
+    const program = join(dir, name);
+    if (
+      await access(program).then(
+        () => true,
+        () => false,
+      )
+    )
+      return program;
   }
   return undefined;
 }
@@ -99,6 +126,7 @@ export async function launchSpec(
           TIPPI_CLAUDE_MODEL: model,
           MCP_TOOL_TIMEOUT: String(TOOL_WAIT_SECONDS * 1000),
           TIPPI_CLAUDE_OWN_TOOLS: ownTools ? '1' : '',
+          CLAUDE_CODE_USE_POWERSHELL_TOOL: process.platform === 'win32' ? '1' : '',
         },
         mcpServers,
         readable: [await installFolder(claude)],
@@ -115,6 +143,8 @@ export async function launchSpec(
         args: [entry],
         env: {
           CODEX_PATH: codex,
+          // It asks Windows for the home folder, which is that of the account commands run as.
+          ...(process.platform === 'win32' ? { CODEX_HOME: join(homedir(), '.codex') } : {}),
           CODEX_CONFIG: JSON.stringify({ mcp_servers: codexServers(mcpServers) }),
           // Full access asks nothing. Read-only asks before anything that changes something,
           // and is refused; its default mode would run commands without asking.

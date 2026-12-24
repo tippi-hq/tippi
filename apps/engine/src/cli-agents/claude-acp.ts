@@ -137,6 +137,8 @@ function claudeArgs(sessionId: string, session: Session): string[] {
           'bypassPermissions',
           '--settings',
           JSON.stringify({ sandbox: { enabled: false } }),
+          // Git Bash can't start in tippi's sandbox. It has a PowerShell tool as well.
+          ...(process.platform === 'win32' ? ['--disallowedTools', 'Bash'] : []),
         ]
       : ['--tools', '']),
     '--strict-mcp-config',

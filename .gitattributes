@@ -1,0 +1,2 @@
+# Windows checks files out as they are: scripts, fixtures and the lockfile are read byte for byte.
+* -text

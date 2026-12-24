@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
 import { type BrowserSetup, createBrowserSetup } from './browser/setup.js';
@@ -71,7 +71,8 @@ import { fileTools } from './tools/files.js';
 import { memoryTools } from './tools/memory.js';
 import { shellTools } from './tools/shell.js';
 import { webFetch } from './tools/web-fetch.js';
-import { EngineFolders, publicKey, UPDATE_KEY } from './updates/feed.js';
+import { AppPackages } from './updates/app-package.js';
+import { EngineFolders, publicKey, SYSTEM, UPDATE_KEY } from './updates/feed.js';
 import { Updater } from './updates/updater.js';
 
 interface EngineParts {
@@ -180,7 +181,7 @@ export class Engine {
   readonly jobs: JobStore;
   readonly runs: Runs;
   readonly scheduler: Scheduler;
-  /** Engine and app updates, in the Mac app (TP-266). */
+  /** Engine and app updates, in tippi's own app (TP-266). */
   readonly updater: Updater;
   /** The machine's time zone, which jobs without a pinned zone follow. */
   readonly #zone: { value: string };
@@ -295,7 +296,12 @@ export class Engine {
         home: config.userHome,
         tippiHome: config.home,
         projectsRoot: config.projects,
-        runsFrom: async () => [...SYSTEM_FOLDERS, ...(await sandbox.path()).split(':')],
+        runsFrom: async () => [
+          ...SYSTEM_FOLDERS,
+          ...(await sandbox.path()).split(delimiter),
+          // tippi itself, on Linux: agents must not be able to replace it.
+          ...(process.env.APPIMAGE ? [process.env.APPIMAGE] : []),
+        ],
       },
     });
     const agents = new AgentStore(db, clock, chat, projects, roles, (tenantId) =>
@@ -482,7 +488,10 @@ export class Engine {
         tenantId: install.tenantId,
         release: config.release,
         feedUrl: config.updatesUrl,
+        updaterDone: config.updaterDone,
+        system: SYSTEM,
         folders: new EngineFolders(join(config.home, 'engines')),
+        packages: new AppPackages(join(config.home, 'app-update')),
         key: publicKey(UPDATE_KEY),
         fetch: globalThis.fetch,
         gate,

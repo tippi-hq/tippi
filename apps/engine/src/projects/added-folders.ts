@@ -38,9 +38,13 @@ export const SYSTEM_FOLDERS = [
   '/private',
   '/cores',
   '/nix',
+  // Windows' own, wherever it is installed.
+  ...['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'].flatMap(
+    (name) => process.env[name] ?? [],
+  ),
 ];
 /** What the user's apps keep in the home folder, such as editors' extensions. */
-const HOME_APPS = ['Library', 'Applications'];
+const HOME_APPS = ['Library', 'Applications', 'AppData'];
 
 const inside = (path: string, folder: string) =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
@@ -52,7 +56,7 @@ const inside = (path: string, folder: string) =>
  */
 export async function checkAddedFolder(path: string, rules: FolderRules): Promise<string> {
   const given =
-    path === '~' ? rules.home : path.startsWith('~/') ? join(rules.home, path.slice(2)) : path;
+    path === '~' ? rules.home : /^~[/\\]/.test(path) ? join(rules.home, path.slice(2)) : path;
   if (!isAbsolute(given)) {
     throw new ProjectError('Give the folder’s full path, such as ~/code/site', 'invalid');
   }

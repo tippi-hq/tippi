@@ -166,7 +166,7 @@ onMounted(() =>
         />
       </div>
       <!-- A phone can't show the computer's folders to pick from. -->
-      <SettingsRow v-if="onPhone" label="To add a folder, open this project on your Mac." />
+      <SettingsRow v-if="onPhone" label="To add a folder, open this project on your computer." />
       <div v-else-if="!readOnly && pickFolder" class="px-3.5 py-2.5">
         <UButton label="Add folder…" icon="i-tabler-folder-plus" color="neutral" variant="soft" @click="chooseFolder" />
       </div>

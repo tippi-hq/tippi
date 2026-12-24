@@ -37,7 +37,7 @@ async function save() {
       <UButton type="submit" label="Verify" color="neutral" variant="soft" size="md" :loading="saving" />
     </div>
     <p class="text-[12px] leading-[18px] text-(--text-3)">
-      From your Composio project settings. Stored encrypted on {{ thisMac }}.
+      From your Composio project settings. Stored encrypted on {{ thisComputer }}.
       <ULink to="https://app.composio.dev" target="_blank" class="text-(--text-2) hover:text-(--text)">Where do I find it?</ULink>
     </p>
   </UForm>

@@ -110,7 +110,7 @@ const row = computed<Row>(() => {
     case 'rolled-back':
       return {
         label: current.value,
-        description: `Build ${state.build} did not start, so tippi went back to build ${status.build}. Nothing was lost.`,
+        description: `Build ${state.build} did not work, so tippi went back to build ${status.build}. Nothing was lost.`,
         action: tryAgain,
       };
     case 'idle':

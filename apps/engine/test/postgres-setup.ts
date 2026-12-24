@@ -15,6 +15,8 @@ const IMAGE = 'pgvector/pgvector:pg18';
  * otherwise starts a throwaway Postgres container. Missing Docker fails loudly.
  */
 export default async function setup(project: TestProject) {
+  // Windows runs only the SQLite half: see DATABASE_KINDS.
+  if (process.platform === 'win32') return;
   const external = process.env.TIPPI_TEST_POSTGRES_URL;
   if (external) {
     project.provide('postgresUrl', external);

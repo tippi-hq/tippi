@@ -14,6 +14,7 @@ These docs live in `docs/`. They are binding, and you read them before you chang
 | `docs/platform-tech-decisions.md` | Architecture and stack. **The source of truth for technology** |
 | `docs/agent-working-principles.md` | How agents behave |
 | `docs/queue-design.md` | Queue and scheduler |
+| `docs/windows-sandbox.md` | How commands are sandboxed on Windows |
 
 If a task needs something these docs don't allow, **stop and propose a change to the doc.** Never work around a decision in code.
 
@@ -24,6 +25,8 @@ apps/
   engine/     agent engine (local + cloud modes, one codebase)
   web/        web UI (served by the engine; phones load it from there)
   macos/      thin Swift shell
+  linux/      thin GTK shell, in TypeScript through GJS
+  windows/    thin C# shell around WebView2
   cloud/      cloud platform (accounts, gateway, sandbox fleet, moves)
 packages/
   protocol/   versioned API schemas and types, shared by everything
@@ -77,6 +80,21 @@ docs/         the binding docs above
 - The shell stays thin: window, web view, menu bar, notifications, OS integrations (computer use).
 - **No business logic in Swift.** If it isn't OS integration, it belongs in the engine.
 
+### Linux app (GJS)
+- As thin as the Swift shells: window, web view, tray, notifications, OS integrations.
+- `pnpm --filter @tippi/linux test:app` runs the real app on a virtual screen, against a stand-in engine and desktop. Files that import nothing from `gi://` have plain unit tests.
+- The page reaches the app only through `bridge.ts`. Never register a WebKit message handler in the page's own script world: every frame, and so every page an agent wrote, could call it.
+- GTK 4.6 is the oldest supported, so don't use newer classes such as `Gtk.FileDialog`.
+
+### Windows app (C#)
+- As thin as the Swift shells: window, web view, tray, notifications, OS integrations.
+- .NET Framework 4.7.2, which is part of Windows, so the app ships no runtime. Prefer what it has over a NuGet package.
+- `dotnet test apps/windows/unit` runs the unit tests. `pnpm --filter @tippi/windows test:app` runs the built app on the desktop, against the Linux app's stand-in engine. Both need Windows; `.github/workflows/windows-app.yml` has the build steps.
+- `test/update.ps1` installs a real older build, updates it and uninstalls it. Linux has `test/update.sh`. Both change `feed.ts` to trust a test key first, so run them on a copy.
+- `sandbox/` is a program of its own that runs agents' commands. Read `docs/windows-sandbox.md` before you change it: every line there is security-critical, and its tests must attack it.
+- The page reaches the app only through `Bridge.cs`, which answers tippi's own page and never a frame.
+- Never log an error's message, only its type: it may quote what a user or an agent wrote.
+
 ## Architecture invariants
 
 Breaking any of these is a blocking review comment.
@@ -97,6 +115,7 @@ Breaking any of these is a blocking review comment.
 - Every new dependency needs a sentence in the PR: why it's needed, and why the standard library or an existing dependency won't do.
 - Pin exact versions and commit the lockfile.
 - Licenses must be compatible with Apache-2.0 (MIT, BSD, ISC, Apache-2.0). No GPL, AGPL, SSPL or "source-available" in shipped code.
+  - **One exception, in the Linux AppImage only:** the system libraries that GTK, WebKitGTK and GJS need may be LGPL or MPL. They ship as separate files a user can replace, with their notices and a link to their exact source, and we never copy their code into ours. `apps/linux/resources/licences.txt` lists each one, and the build fails on any other. A library that is only GPL stays out even there.
 - Prefer small, maintained, zero-dependency packages. Check the install size and transitive deps.
 - The engine must stay fast to start (< 1 s locally). Load heavy modules lazily.
 
@@ -186,4 +205,6 @@ Change these only through a decisions doc update:
 | Schema validation | Zod |
 | Runtime | Node LTS |
 | Engine bundle (Mac app) | esbuild |
+| Windows app | C# with WebView2 |
+| Linux app | GTK and WebKitGTK, in TypeScript through GJS |
 | Swift | latest stable Xcode, Swift concurrency, SwiftUI for the thin shell UI |

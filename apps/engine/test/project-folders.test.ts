@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
@@ -22,9 +22,8 @@ import { freshDatabase } from './databases.js';
 
 describe('project folders', () => {
   it('live in ~/tippi', () => {
-    const config = loadConfig({ HOME: '/Users/ana' });
-    expect(config.projects).toBe('/Users/ana/tippi');
-    expect(config.home).toBe('/Users/ana/Library/Application Support/tippi');
+    const config = loadConfig({ HOME: homedir() });
+    expect(config.projects).toBe(join(homedir(), 'tippi'));
   });
 
   it('move out of tippi’s data folder once, leaving a taken name where it was', async () => {
@@ -68,22 +67,26 @@ describe('project folders', () => {
     expect(readdirSync(join(projects, 'W1'))).toEqual(['notes.md']);
   });
 
-  it('move the folders they can when one cannot move', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tippi-move-'));
-    const tippiHome = join(dir, 'data');
-    const projects = join(dir, 'tippi');
-    for (const id of ['W1', 'W2'])
-      mkdirSync(join(tippiHome, 'workspaces', id), { recursive: true });
-    // A folder without write access cannot change its parent.
-    chmodSync(join(tippiHome, 'workspaces', 'W1'), 0o500);
-    try {
-      await moveProjectFolders(tippiHome, projects);
-    } finally {
-      chmodSync(join(tippiHome, 'workspaces', 'W1'), 0o700);
-    }
-    expect(existsSync(join(tippiHome, 'workspaces', 'W1'))).toBe(true);
-    expect(existsSync(join(projects, 'W2'))).toBe(true);
-  });
+  // Windows folders have no such access to take away.
+  it.skipIf(process.platform === 'win32')(
+    'move the folders they can when one cannot move',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'tippi-move-'));
+      const tippiHome = join(dir, 'data');
+      const projects = join(dir, 'tippi');
+      for (const id of ['W1', 'W2'])
+        mkdirSync(join(tippiHome, 'workspaces', id), { recursive: true });
+      // A folder without write access cannot change its parent.
+      chmodSync(join(tippiHome, 'workspaces', 'W1'), 0o500);
+      try {
+        await moveProjectFolders(tippiHome, projects);
+      } finally {
+        chmodSync(join(tippiHome, 'workspaces', 'W1'), 0o700);
+      }
+      expect(existsSync(join(tippiHome, 'workspaces', 'W1'))).toBe(true);
+      expect(existsSync(join(projects, 'W2'))).toBe(true);
+    },
+  );
 });
 
 describe('project files and symlinks', () => {
@@ -185,13 +188,18 @@ describe('project files and symlinks', () => {
     expect((await files.list('W1', 'repo/.git')).map((entry) => entry.name)).toContain('hooks');
   });
 
-  it('keeps a file’s permissions when it writes it', async () => {
-    writeFileSync(join(files.root('W1'), 'run.sh'), 'echo old');
-    chmodSync(join(files.root('W1'), 'run.sh'), 0o755);
-    await files.write('W1', 'run.sh', Buffer.from('echo new'));
-    expect(statSync(join(files.root('W1'), 'run.sh')).mode & 0o777).toBe(0o755);
-    expect(readdirSync(join(files.root('W1'))).filter((name) => name.endsWith('.tmp'))).toEqual([]);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'keeps a file’s permissions when it writes it',
+    async () => {
+      writeFileSync(join(files.root('W1'), 'run.sh'), 'echo old');
+      chmodSync(join(files.root('W1'), 'run.sh'), 0o755);
+      await files.write('W1', 'run.sh', Buffer.from('echo new'));
+      expect(statSync(join(files.root('W1'), 'run.sh')).mode & 0o777).toBe(0o755);
+      expect(readdirSync(join(files.root('W1'))).filter((name) => name.endsWith('.tmp'))).toEqual(
+        [],
+      );
+    },
+  );
 });
 
 describe('folders a project adds', () => {
@@ -238,6 +246,8 @@ describe('folders a project adds', () => {
       await expect(checkAddedFolder(folder, rules), folder).rejects.toThrow('can’t be added');
     }
 
+    // Windows folders have no such access to take away.
+    if (process.platform === 'win32') return;
     chmodSync(join(home, 'code'), 0o000);
     try {
       await expect(checkAddedFolder('~/code/site', rules)).rejects.toThrow('Privacy & Security');

@@ -1,4 +1,4 @@
-import { isAbsolute, normalize, relative } from 'node:path';
+import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { ProjectPath } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Db } from '../db/database.js';
@@ -29,7 +29,11 @@ type Place =
   | { projectId: string; folder: { id: string; path: string }; path: string };
 
 export async function placeOf(db: Db, projectId: string, path: string): Promise<Place> {
-  if (!isAbsolute(path)) return { projectId, path: ProjectPath.parse(path) };
+  if (!isAbsolute(path)) {
+    // Models write Windows paths with either slash; the project's own use one.
+    const own = sep === '\\' ? path.replaceAll(sep, '/') : path;
+    return { projectId, path: ProjectPath.parse(own) };
+  }
   const folders = await addedFolders(db, projectId);
   const full = normalize(path);
   const holder = folderHolding(
@@ -43,7 +47,7 @@ export async function placeOf(db: Db, projectId: string, path: string): Promise<
       `Only the project and the folders it added can be reached. Added folders: ${list}`,
     );
   }
-  return { projectId, folder, path: relative(folder.path, full) };
+  return { projectId, folder, path: relative(folder.path, full).split(sep).join('/') };
 }
 
 /**
@@ -75,7 +79,7 @@ export function fileTools(
         }
         const folder = place.folder.path;
         return (await files.listIn(folder, place.path)).map(({ path, kind, size }) => ({
-          path: `${folder}/${path}`,
+          path: join(folder, path),
           kind,
           size,
         }));

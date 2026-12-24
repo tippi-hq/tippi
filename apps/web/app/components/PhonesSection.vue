@@ -61,7 +61,7 @@ async function unpair() {
     <UModal
       :open="!!leaving"
       :title="leaving && `Unpair ${nameOf(leaving)}?`"
-      description="It can no longer reach this Mac. To use it again, pair it again."
+      :description="`It can no longer reach ${thisComputer}. To use it again, pair it again.`"
       @update:open="(open: boolean) => open || (leaving = undefined)"
     >
       <template #footer>

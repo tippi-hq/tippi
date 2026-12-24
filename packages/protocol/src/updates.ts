@@ -89,32 +89,56 @@ export type UpdateStatus = z.infer<typeof UpdateStatus>;
 export const SignedManifest = z.object({ payload: z.string(), signature: z.string() });
 export type SignedManifest = z.infer<typeof SignedManifest>;
 
+/** A file on the feed; `path` is relative to the feed's base URL. */
+export const FeedFile = z.object({
+  path: z.string().regex(/^[\w./-]+$/),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  size: z.number().int().positive(),
+});
+export type FeedFile = z.infer<typeof FeedFile>;
+
 export const UpdateManifest = z.object({
+  /**
+   * What it is for, such as `linux-x64`, so a feed host can't pass one system's off as another's.
+   * The Mac's names none.
+   */
+  system: z.string().optional(),
   build: Build,
   version: z.string(),
   notesUrl: z.url(),
-  /** The oldest app (CFBundleVersion) this build's engine runs in. */
+  /** The oldest app this build's engine runs in: the Mac's CFBundleVersion, else its build. */
   shell: z.object({ build: Build }),
-  /** The engine, web UI and roles, as a .tar.xz; `path` is relative to the feed's base URL. */
-  engine: z.object({
-    path: z.string().regex(/^[\w./-]+$/),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    size: z.number().int().positive(),
-  }),
+  /** The engine, web UI and roles, as a .tar.xz (Mac) or .tar.zst. */
+  engine: FeedFile,
+  /**
+   * That oldest app itself, on Windows and Linux: an AppImage, or a Velopack package. The Mac's is
+   * in Sparkle's own feed.
+   */
+  app: FeedFile.optional(),
   /** Recent builds marked urgent. Any newer than the running one makes the update forced. */
   urgent: z.array(z.object({ build: Build, reason: z.string() })),
 });
 export type UpdateManifest = z.infer<typeof UpdateManifest>;
 
 /**
- * Lines the engine writes on stdout for the Mac app. `restart-engine`: the new engine is staged
- * and no step is running, so stop this engine and start the newest. The `*-app` actions drive
- * Sparkle. `update-ready` tells the menu bar what is waiting for the user, if anything.
+ * Lines the engine writes on stdout for the app. `restart-engine`: the new engine is staged and
+ * no step is running, so stop this engine and start the newest. `check-app` and `download-app`
+ * drive Sparkle. On Windows and Linux the engine has fetched and checked the new app, and `file` is
+ * where: `install-app` replaces the app and restarts it, `install-app-on-quit` waits until the user
+ * quits, and `keep-app` calls that off. `update-ready` tells the menu bar what is waiting for the user, if anything.
  */
 export const UpdateLine = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('update'),
-    action: z.enum(['restart-engine', 'check-app', 'download-app', 'install-app']),
+    action: z.enum([
+      'restart-engine',
+      'check-app',
+      'download-app',
+      'install-app',
+      'install-app-on-quit',
+      'keep-app',
+    ]),
+    file: z.string().optional(),
   }),
   z.object({
     event: z.literal('update-ready'),
@@ -124,8 +148,8 @@ export const UpdateLine = z.discriminatedUnion('event', [
 export type UpdateLine = z.infer<typeof UpdateLine>;
 
 /**
- * Lines the Mac app writes on the engine's stdin: Sparkle's progress, the menu bar's Install, and
- * answers about master keys in the app's keychain.
+ * Lines the app writes on the engine's stdin: how replacing the app is going, the menu bar's
+ * Install, and answers about master keys in the app's keychain.
  */
 export const ShellLine = z.discriminatedUnion('event', [
   z.object({

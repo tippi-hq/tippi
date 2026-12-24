@@ -1,0 +1,24 @@
+#!/bin/sh
+# Stands between WebKit and the system's bubblewrap, in which WebKit runs the pages it shows. WebKit
+# asks for its own folder by the relative path scripts/appimage.sh gave it; a sandbox needs the
+# full one, and the rest of the AppImage too. Everything else passes through as it came.
+set -eu
+usr=$(pwd -P)
+full="s,^\\./*\\(lib/webkitgtk-6.0\\|bin/xdg-dbus-proxy\\),$usr/\\1,"
+
+# WebKit puts most arguments in a file it leaves open, separated by zero bytes: `--args <number>`.
+if [ "$1" = --args ]; then
+  file=$(mktemp)
+  sed -z "$full" < "/proc/self/fd/$2" > "$file"
+  exec 9< "$file"
+  rm "$file"
+  shift 2
+  set -- --args 9 --ro-bind "$usr" "$usr" "$@"
+fi
+count=$#
+while [ "$count" -gt 0 ]; do
+  set -- "$@" "$(printf '%s' "$1" | sed "$full")"
+  shift
+  count=$((count - 1))
+done
+exec bwrap "$@"

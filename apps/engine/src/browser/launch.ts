@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { BrowserContext, Page } from 'patchright-core';
 import { z } from 'zod';
 import { log } from '../log.js';
+import { ChromeUnusable } from './chrome.js';
 
 export interface LaunchOptions {
   executable: string;
@@ -14,8 +15,11 @@ export interface LaunchOptions {
 /** Starts Chrome for one project; tests stand in for it. */
 export type LaunchChrome = (options: LaunchOptions) => Promise<BrowserContext>;
 
-/** A MacBook's screen, so headless Chrome doesn't report the 800×600 that marks it out. */
-const SCREEN = '--screen-info={0,0 3024x1964 devicePixelRatio=2}';
+/** A common screen, so headless Chrome doesn't report the 800×600 that marks it out. */
+const SCREEN =
+  process.platform === 'darwin'
+    ? '--screen-info={0,0 3024x1964 devicePixelRatio=2}'
+    : '--screen-info={0,0 1920x1080}';
 /** Chrome trims each profile's cache to this itself, so profiles stay small; logins are kept. */
 const CACHE_CAP = `--disk-cache-size=${100 * 1024 * 1024}`;
 /** tippi's Chrome, popped out, is themed so it can be told from the user's own. */
@@ -23,22 +27,30 @@ const THEME_COLOR = 0xffe8a33d;
 
 /**
  * Launch Chrome over a private pipe (patchright drives it without the automation flags and
- * protocol leaks bot checks look for). Cookies stay sealed with Chrome's own Keychain key, so
- * logins are tied to this Mac. Chrome is loaded only when a browser is first needed.
+ * protocol leaks bot checks look for). Cookies stay sealed with Chrome's own key in the Keychain or
+ * keyring, or for the Windows account, so logins are tied to this computer. Chrome is loaded only when a browser is first needed.
  */
 export const launchChrome: LaunchChrome = async ({ executable, profile, window }) => {
   await seedPreferences(profile);
   const { chromium } = await import('patchright-core');
-  const context = await chromium.launchPersistentContext(profile, {
+  const start = chromium.launchPersistentContext(profile, {
     executablePath: executable,
     headless: !window,
     // patchright turns Chrome's own sandbox off by default; pages are untrusted, so it stays on.
     chromiumSandbox: true,
     viewport: null,
-    // Playwright's fake keychain would keep logins readable by anything that copies the profile.
-    ignoreDefaultArgs: ['--use-mock-keychain'],
+    // Playwright's fake key stores would keep logins readable by anything that copies the profile.
+    ignoreDefaultArgs: ['--use-mock-keychain', '--password-store=basic'],
     args: [CACHE_CAP, ...(window ? ['--window-name=tippi'] : ['--window-size=1280,800', SCREEN])],
     acceptDownloads: true,
+  });
+  const context = await start.catch((error: unknown) => {
+    // Ubuntu lets only programs it knows make a sandbox: the app's setup adds this one.
+    if (!/No usable sandbox/i.test(String(error))) throw error;
+    throw new ChromeUnusable(
+      'Chrome can’t start safely until tippi is set up on this computer. Ask the user to press Set up in Settings, General. If that isn’t there, installing Google Chrome with the system’s package manager works too.',
+      error,
+    );
   });
   if (!window) {
     const identity = await chromeIdentity(context);

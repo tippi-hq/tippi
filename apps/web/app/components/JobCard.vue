@@ -12,6 +12,7 @@ import {
   zoneName,
 } from '~/composables/schedules';
 
+const platform = platformWords();
 /** A scheduled job in its chat: three lines at most, or every fact when asked what it does. */
 const props = defineProps<{ job: ScheduledJob; view: 'card' | 'details'; sessionId: string }>();
 
@@ -58,12 +59,12 @@ const note = computed((): { text: string; danger?: boolean } | undefined => {
   }
   if (status.value === 'late' && run?.startedAt) {
     const due = formatTime(run.dueAt, calendar.value);
-    return { text: `Due ${due}, ran ${formatTime(run.startedAt, calendar.value)} when your Mac woke.` };
+    return { text: `Due ${due}, ran ${formatTime(run.startedAt, calendar.value)} when your ${platform.computer} woke.` };
   }
   const next = job.nextRuns[0];
   if (job.timeZone && next !== undefined) {
     return {
-      text: `Pinned to ${zoneName(job.timeZone)}. That is ${formatTime(next, calendar.value)} on ${thisMac} right now.`,
+      text: `Pinned to ${zoneName(job.timeZone)}. That is ${formatTime(next, calendar.value)} on ${thisComputer} right now.`,
     };
   }
   if (job.createdBy && creator.value) {
@@ -73,10 +74,10 @@ const note = computed((): { text: string; danger?: boolean } | undefined => {
 });
 
 const WAKE_NOTE = {
-  on: `Runs on ${thisMac}. tippi wakes it for the run, or runs the job when it next wakes.`,
-  off: 'Let tippi wake your Mac for jobs? Until then, they run when it next wakes.',
-  needsApproval: 'Turn on tippi in Login Items so it can wake your Mac. Until then, jobs run when it next wakes.',
-  unavailable: `Runs on ${thisMac} while it is awake, or when it next wakes.`,
+  on: `Runs on ${thisComputer}. tippi wakes it for the run, or runs the job when it next wakes.`,
+  off: `Let tippi wake your ${platform.computer} for jobs? Until then, they run when it next wakes.`,
+  needsApproval: `Turn on tippi in ${platform.startupApps} so it can wake your ${platform.computer}. Until then, jobs run when it next wakes.`,
+  unavailable: `Runs on ${thisComputer} while it is awake, or when it next wakes.`,
 } as const;
 const showsWake = computed(() => props.view === 'card' && props.job.status === 'active' && !note.value);
 
@@ -187,7 +188,7 @@ onMounted(() => {
         <UButton v-if="wake.status.value === 'off'" label="Allow" color="neutral" variant="soft" size="xs" class="shrink-0" @click="act(wake.allow)" />
         <UButton
           v-else-if="wake.status.value === 'needsApproval'"
-          label="Open Login Items"
+          :label="`Open ${platform.startupApps}`"
           color="neutral"
           variant="soft"
           size="xs"

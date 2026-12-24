@@ -12,6 +12,13 @@ export const ChromeSetup = z.object({
   version: z.string().nullable(),
   /** A downloaded copy's size on disk; null for the Mac's own Chrome. */
   diskBytes: z.number().int().nonnegative().nullable(),
+  /** Google's own installer puts it among the user's programs, instead of a copy inside tippi. */
+  installs: z.boolean(),
+  /** About how large it is, before the download says so. */
+  expected: z.object({
+    download: z.number().int().positive(),
+    disk: z.number().int().positive(),
+  }),
   /** Downloaded so far, or where a failed download stopped. */
   received: z.number().int().nonnegative(),
   /** The download's size, once Google has said it. */

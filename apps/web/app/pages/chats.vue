@@ -83,11 +83,11 @@ watch(filters, (all) => {
         <button
           type="button"
           class="flex h-8 items-center gap-1.5 text-[12px] text-(--text-3)"
-          :aria-label="offline ? 'Mac, offline. Switch or pair' : 'Mac. Switch or pair'"
+          :aria-label="offline ? 'Computer, offline. Switch or pair' : 'Computer. Switch or pair'"
           @click="openMachines"
         >
           <UIcon :name="offline ? 'i-tabler-cloud-off' : 'i-tabler-device-laptop'" class="size-3.5" />
-          {{ offline ? 'Offline' : 'Mac' }}
+          {{ offline ? 'Offline' : 'Computer' }}
         </button>
       </div>
     </header>

@@ -14,6 +14,10 @@ xcuserdata/
 DerivedData/
 apps/macos/.build/
 apps/macos/build/
+apps/linux/build/
+apps/windows/build/
+apps/windows/*/bin/
+apps/windows/*/obj/
 # Agent worktrees (Claude Code)
 .claude/worktrees/
 # Worktrees made by pnpm cw

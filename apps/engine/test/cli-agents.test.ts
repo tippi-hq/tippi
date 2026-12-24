@@ -19,7 +19,8 @@ import { codingTool } from '../src/tools/coding.js';
 import { defineTool } from '../src/tools/tool.js';
 import { sandboxDeps, unsandboxed } from './sandbox-harness.js';
 
-describe('Claude Code over ACP', () => {
+// These start a stand-in CLI that is a script, which tippi never runs on Windows.
+describe.skipIf(process.platform === 'win32')('Claude Code over ACP', () => {
   let originalPath: string | undefined;
 
   beforeAll(async () => {
@@ -243,7 +244,7 @@ else {
 }
 `;
 
-describe('a CLI agent that is slow to start', () => {
+describe.skipIf(process.platform === 'win32')('a CLI agent that is slow to start', () => {
   let originalPath: string | undefined;
 
   beforeAll(async () => {
@@ -315,26 +316,29 @@ describe('lending tools to a CLI agent', () => {
     });
   });
 
-  it('hands Claude Code our server in the session, with its tool timeout raised', async () => {
-    const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
-    await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
-    await chmod(join(bin, 'claude'), 0o755);
-    const originalPath = process.env.PATH;
-    process.env.PATH = [bin, originalPath].join(delimiter);
-    try {
-      const launch = await launchSpec(
-        'claude-code',
-        'haiku',
-        [server],
-        async () => '/bin/codex',
-        false,
-      );
-      expect(launch.mcpServers).toEqual([server]);
-      expect(launch.env.MCP_TOOL_TIMEOUT).toBe(String(DAY_SECONDS * 1000));
-    } finally {
-      process.env.PATH = originalPath;
-    }
-  });
+  it.skipIf(process.platform === 'win32')(
+    'hands Claude Code our server in the session, with its tool timeout raised',
+    async () => {
+      const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
+      await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
+      await chmod(join(bin, 'claude'), 0o755);
+      const originalPath = process.env.PATH;
+      process.env.PATH = [bin, originalPath].join(delimiter);
+      try {
+        const launch = await launchSpec(
+          'claude-code',
+          'haiku',
+          [server],
+          async () => '/bin/codex',
+          false,
+        );
+        expect(launch.mcpServers).toEqual([server]);
+        expect(launch.env.MCP_TOOL_TIMEOUT).toBe(String(DAY_SECONDS * 1000));
+      } finally {
+        process.env.PATH = originalPath;
+      }
+    },
+  );
 });
 
 describe('a CLI agent’s own tools', () => {

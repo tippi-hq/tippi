@@ -91,13 +91,13 @@ export function memoryKeychain(): RemovableKeychain {
 }
 
 /**
- * The keychain for this OS. Windows and Linux get theirs when those apps ship; until then the
- * engine still starts there, and only storing or reading a secret fails.
+ * The keychain for an engine started without the app. Windows and Linux have one only through
+ * their apps (`AppKeychain`): elsewhere the engine starts, and only its secrets fail.
  */
 export function systemKeychain(): Keychain {
   if (process.platform === 'darwin') return macosKeychain();
   const unsupported = async (): Promise<never> => {
-    throw new Error(`No keychain support for ${process.platform} yet`);
+    throw new Error('Secrets need the tippi app, which keeps their key');
   };
   return { get: unsupported, set: unsupported };
 }

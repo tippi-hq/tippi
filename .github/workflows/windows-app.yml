@@ -1,0 +1,163 @@
+name: windows-app
+
+# The Windows app: its own tests, then the whole app started once with its real engine.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/windows-app.yml
+      - apps/engine/scripts/**
+      - apps/engine/src/cli-agents/**
+      - apps/engine/src/sandbox/**
+      - apps/engine/src/updates/**
+      - apps/engine/src/browser/**
+      - apps/engine/src/untar.ts
+      - apps/engine/test/windows-chrome.test.ts
+      - apps/engine/test/update-*
+      - apps/engine/test/windows-sandbox.test.ts
+      - apps/linux/test/fake-engine.js
+      - apps/windows/**
+      - packages/protocol/**
+      - pnpm-lock.yaml
+  pull_request:
+    paths: *paths
+  # From the release workflow, which builds and tests the commit it ships.
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      # Why the build can't wait for the user, if it can't.
+      urgent:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows-app:
+    runs-on: windows-2025
+    env:
+      # GitHub's own temp folder has a shortened name in its path, which is never a file's real path.
+      TEMP: D:\a\_temp
+      TMP: D:\a\_temp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.version
+        run: npm pkg set version=${{ inputs.version }}
+        working-directory: apps/engine
+      - run: apps/windows/scripts/icon.ps1 apps/windows/build/icon
+      - run: dotnet build apps/windows/src/tippi.csproj -c Release
+      - run: dotnet test apps/windows/unit/tippi.tests.csproj -c Release
+      - run: dotnet build apps/windows/sandbox/sandbox.csproj -c Release
+      - name: The sandbox keeps commands in their project
+        run: |
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          & $env:TIPPI_SANDBOX_HELPER setup $sid
+          if ($LASTEXITCODE) { throw 'The setup failed' }
+          pnpm --filter @tippi/protocol build
+          pnpm --filter @tippi/engine exec vitest run test/windows-sandbox.test.ts
+        env:
+          TIPPI_SANDBOX_HELPER: ${{ github.workspace }}\apps\windows\sandbox\bin\Release\net472\tippi-sandbox.exe
+      - name: Agents can browse in the Chrome tippi installs
+        run: |
+          # As for a new user of a PC that never had Chrome. GitHub's machines have one.
+          $chrome = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'Google Chrome'
+          Start-Process msiexec "/x $($chrome.PSChildName) /qn" -Wait
+          # Google's installer wants this list, which a new account doesn't have: tippi must see to it.
+          Remove-Item -Recurse 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+          pnpm --filter @tippi/engine exec vitest run test/windows-chrome.test.ts
+        env:
+          TIPPI_TEST_CHROME: 1
+      - run: pnpm --filter @tippi/windows typecheck
+      - run: pnpm --filter @tippi/windows test:app
+      - run: pnpm build
+      # The whole app is replaced only when it changed.
+      - name: Compare the app with the last released one
+        if: inputs.version
+        shell: bash
+        env:
+          TIPPI_BUILD: ${{ inputs.build }}
+          TIPPI_UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
+        run: |
+          app=$(node apps/engine/scripts/release-shell.mjs win32-x64 apps/windows/build/shell.json \
+            apps/windows/src apps/windows/scripts apps/windows/.config)
+          echo "TIPPI_MIN_SHELL_BUILD=$app" | tee -a "$GITHUB_ENV"
+      - run: node apps/windows/scripts/stage.mjs apps/windows/build/tippi
+        env:
+          TIPPI_BUILD: ${{ inputs.build || 0 }}
+          TIPPI_UPDATES_URL: ${{ inputs.version && vars.UPDATES_BASE_URL }}
+      - run: apps/windows/scripts/installer.ps1 apps/windows/build/tippi apps/windows/build/installer
+      - name: Start it with its real engine
+        run: apps/windows/test/smoke.ps1 apps/windows/build/tippi apps/windows/build/screen.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen
+          path: apps/windows/build/screen.png
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tippi-setup.exe
+          path: apps/windows/build/installer/tippi-setup.exe
+          compression-level: 0
+          retention-days: 7
+      - name: Pack it for the update feed
+        if: inputs.version
+        env:
+          URGENT: ${{ inputs.urgent }}
+        run: |
+          node apps/engine/scripts/pack-update.mjs apps/windows/build/shell.json apps/windows/build/tippi `
+            apps/windows/build/installer/tippi.nupkg apps/windows/build/update
+      - uses: actions/upload-artifact@v4
+        if: inputs.version
+        with:
+          name: update-win32-x64
+          path: apps/windows/build/update
+          compression-level: 0
+          retention-days: 7
+
+      # Last, since it builds the app again to trust a key of its own.
+      - name: An installed app updates itself, and uninstalls
+        run: |
+          node apps/engine/test/update-key.mjs | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            Set-Item "env:$name" $value
+          }
+          pnpm build
+          apps/windows/test/update.ps1
+
+  # Windows on ARM runs tippi, which is an x64 program, but needs Google's ARM installer.
+  browser-on-arm:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          architecture: x64
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tippi/protocol build
+      - run: |
+          $chrome = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'Google Chrome'
+          Start-Process msiexec "/x $($chrome.PSChildName) /qn" -Wait
+          pnpm --filter @tippi/engine exec vitest run test/windows-chrome.test.ts
+        env:
+          TIPPI_TEST_CHROME: 1

@@ -10,7 +10,7 @@ const isImage = (file: Attachment) => file.mediaType.startsWith('image/');
 
 /** In a browser the link opens the file; the apps open it themselves instead. */
 function open(event: MouseEvent, file: Attachment) {
-  if (!openFile.inMacApp && !onPhone) return;
+  if (!openFile.inApp && !onPhone) return;
   event.preventDefault();
   openFile.open(props.projectId, file.path);
 }

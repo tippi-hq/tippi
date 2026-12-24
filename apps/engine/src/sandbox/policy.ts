@@ -1,6 +1,8 @@
 import { dirname, join } from 'node:path';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 
+const WINDOWS = process.platform === 'win32';
+
 /**
  * What one sandboxed process may touch (WS-3, WS-9). Paths are real (symlinks resolved), since
  * both Seatbelt and bubblewrap check the path a file really has.
@@ -9,6 +11,8 @@ export interface SandboxPolicy {
   home: string;
   /** Read and write: the project folder and the run's own temp and cache folders. */
   writable: string[];
+  /** The run's own temp folder, which is in `writable` too. */
+  temporary: string[];
   /** Inside a writable folder but kept read-only: tippi's own files, git hooks and config. */
   readOnly: string[];
   /**
@@ -107,6 +111,20 @@ const HOME_TOOLS = [
   '.tool-versions',
   '.config/mise',
   '.asdfrc',
+  ...(WINDOWS
+    ? [
+        'scoop',
+        'AppData/Roaming/npm',
+        'AppData/Local/pnpm',
+        'AppData/Local/Volta',
+        'AppData/Local/fnm',
+        'AppData/Local/mise',
+        'AppData/Local/Programs/Git',
+        'AppData/Local/Programs/Python',
+        'AppData/Local/Microsoft/WinGet/Links',
+        'AppData/Local/Microsoft/WinGet/Packages',
+      ]
+    : []),
 ];
 
 /**
@@ -130,6 +148,7 @@ const HOME_LOGINS = [
   '.npmrc',
   '.pypirc',
   'Library/Keychains',
+  ...(WINDOWS ? ['AppData/Roaming/GitHub CLI', 'AppData/Roaming/gcloud'] : []),
 ];
 
 /**
@@ -140,7 +159,7 @@ const HOME_LOGINS = [
  */
 const LOGIN_STATE: { folder: string; state: string[]; readOnly: string[] }[] = [
   {
-    folder: '.config/gcloud',
+    folder: WINDOWS ? 'AppData/Roaming/gcloud' : '.config/gcloud',
     state: [
       'logs',
       'cache',
@@ -173,6 +192,12 @@ const LOGIN_STATE: { folder: string; state: string[]; readOnly: string[] }[] = [
   },
 ];
 
+/**
+ * What Windows can only keep from being made by making it first: a folder of extensions the user's
+ * own `az` would run.
+ */
+export const LOGIN_PLACEHOLDERS = [{ folder: '.azure', make: '.azure/cliextensions' }];
+
 /** Private keys: never readable, even if a folder above would allow it. ssh's agent signs. */
 const HOME_SECRETS = ['.ssh', '.gnupg'];
 
@@ -187,7 +212,7 @@ const HOME_REVEALED = ['.ssh/known_hosts', '.ssh/known_hosts2', '.ssh/config'];
  * is only state: never its settings, hooks, plugins, memories or anything else that names a
  * command or instructs it, since the user's own runs of that CLI aren't sandboxed. On macOS only
  * `state` is writable in a `writable` folder; bubblewrap can't say that, so on Linux the folder
- * is writable except `readOnly`. Claude Code and Antigravity keep their sign-in in the login
+ * is writable except `readOnly`; Windows is the same. Claude Code and Antigravity keep their sign-in in the login
  * Keychain, which every command can read (`HOME_LOGINS`).
  */
 const CLI_HOME: Record<
@@ -225,6 +250,8 @@ const CLI_HOME: Record<
       'history.jsonl',
       'stats-cache.json',
       'mcp-needs-auth-cache.json',
+      // Its sign-in, renewed as it runs. A Mac has the Keychain for that.
+      ...(process.platform === 'darwin' ? [] : ['.credentials.json']),
     ].map((path) => `.claude/${path}`),
     readOnly: [],
   },
@@ -385,6 +412,7 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
       ...cliProjectFolders(input),
       ...LOGIN_STATE.map(({ folder }) => inHome(folder)),
     ],
+    temporary: [input.temp],
     stateOnly: [
       ...(cli?.state
         ? cli.writable.map((folder) => ({

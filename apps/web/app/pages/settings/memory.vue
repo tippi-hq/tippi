@@ -152,7 +152,7 @@ async function clearAll() {
 
     <SettingsSection
       title="What agents remember"
-      :description="`${count}. Stored on ${thisMac}.`"
+      :description="`${count}. Stored on ${thisComputer}.`"
     >
       <template #action>
         <UButton label="Add memory" icon="i-tabler-plus" color="neutral" variant="soft" @click="openEditor()" />

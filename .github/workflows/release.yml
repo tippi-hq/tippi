@@ -1,7 +1,15 @@
-name: release-mac
+name: release
 
-# Once a day, the newest main commit that passed CI ships as a signed, notarized tippi DMG on
-# GitHub releases, unless it shipped already. Run it by hand to release sooner.
+# Once a day, the newest main commit that passed CI ships on GitHub releases, unless it shipped
+# already. Run it by hand to release sooner.
+#   Mac      a signed, notarized DMG, which makes the release
+#   Linux    the AppImages, added to that release once they have started on every system we test
+#   Windows  the installer, built and tested. It is added only once the repository variable
+#            PUBLISH_WINDOWS is "true": first it needs code signing, and an outside review of its
+#            sandbox. Until then it is on the run's page.
+# A failure on Linux or Windows doesn't hold up the Mac. Re-run the failed jobs to add their apps to
+# the same release.
+#
 # The patch version goes up by one each release; set major and minor in apps/engine/package.json.
 # The build number counts releases, so "30 builds behind" means 30 releases.
 # Signing secrets live in the "release" environment: set them with apps/macos/scripts/set-release-secrets.sh.
@@ -9,7 +17,8 @@ name: release-mac
 # With the repository variable UPDATES_BASE_URL set (and the R2_* secrets), each release is also
 # published to the update feed on Cloudflare R2 (TP-266): the engine, web UI and roles as a signed
 # engine update, and the whole app for Sparkle when the Swift shell changed since the last
-# release. A PR merged since the last release with a label `urgent:<reason>` marks the build
+# release. Linux and Windows have feeds of their own, with the app itself in them (see
+# publish-app.yml). A PR merged since the last release with a label `urgent:<reason>` marks the build
 # urgent, and it installs even where users chose Ask first. Write the reason so it reads after
 # "Build 419 …", e.g. `urgent:fixes how connectors sign in`.
 on:
@@ -20,7 +29,7 @@ on:
 
 # Releases run one at a time, so two never take the same version.
 concurrency:
-  group: release-mac
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -32,8 +41,13 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       commit: ${{ steps.pick.outputs.commit }}
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      last: ${{ steps.version.outputs.last }}
+      urgent: ${{ steps.urgent.outputs.reason }}
     steps:
       - name: Pick the commit
         id: pick
@@ -53,36 +67,18 @@ jobs:
           fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
-  release:
-    needs: pick
-    if: needs.pick.outputs.commit != ''
-    runs-on: macos-26
-    # The signing secrets live in this environment, which only accepts jobs from main.
-    environment: release
-    permissions:
-      contents: write
-      pull-requests: read
-    env:
-      COMMIT: ${{ needs.pick.outputs.commit }}
-      SIGN_IDENTITY: "Developer ID Application: BitQit Private Limited (2YQW256Z8K)"
-      UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
-    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pick.outputs.commit
         with:
-          ref: ${{ env.COMMIT }}
-          # The build number counts commits, and the version reads earlier release tags.
+          ref: ${{ steps.pick.outputs.commit }}
+          # The version and the build number come from earlier release tags.
           fetch-depth: 0
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-
+      # Every system's app gets the same ones.
       - name: Choose the version
         id: version
+        if: steps.pick.outputs.commit
         run: |
-          base=$(node -p "require('./apps/engine/package.json').version")
+          base=$(jq -r .version apps/engine/package.json)
           line=${base%.*}
           last=$(git tag --list "v$line.*" --sort=-v:refname | head -1)
           if [ -z "$last" ]; then
@@ -92,19 +88,83 @@ jobs:
             next="$line.$((${last##*.} + 1))"
             version=$(printf '%s\n%s\n' "$base" "$next" | sort -V | tail -1)
           fi
-          (cd apps/engine && npm pkg set version="$version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "build=$(( $(git tag --list 'v*' | wc -l) + 1 ))" >> "$GITHUB_OUTPUT"
-          echo "last=$(git tag --list 'v*' --sort=-v:refname | head -1)" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "build=$(( $(git tag --list 'v*' | wc -l) + 1 ))"
+            echo "last=$(git tag --list 'v*' --sort=-v:refname | head -1)"
+          } | tee -a "$GITHUB_OUTPUT"
+      # From `urgent:` labels on the PRs merged since the last release.
+      - name: See whether it is urgent
+        id: urgent
+        if: steps.pick.outputs.commit
+        env:
+          COMMIT: ${{ steps.pick.outputs.commit }}
+          LAST: ${{ steps.version.outputs.last }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for sha in $(git rev-list ${LAST:+"$LAST.."}"$COMMIT"); do
+            reason=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+              --jq '[.[].labels[].name | select(startswith("urgent:")) | ltrimstr("urgent:")] | first // empty')
+            if [ -n "$reason" ]; then
+              echo "reason=$reason" | tee -a "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
+  linux:
+    needs: pick
+    if: needs.pick.outputs.commit != ''
+    uses: ./.github/workflows/linux-app.yml
+    with:
+      commit: ${{ needs.pick.outputs.commit }}
+      version: ${{ needs.pick.outputs.version }}
+      build: ${{ needs.pick.outputs.build }}
+      urgent: ${{ needs.pick.outputs.urgent }}
+
+  windows:
+    needs: pick
+    if: needs.pick.outputs.commit != ''
+    uses: ./.github/workflows/windows-app.yml
+    with:
+      commit: ${{ needs.pick.outputs.commit }}
+      version: ${{ needs.pick.outputs.version }}
+      build: ${{ needs.pick.outputs.build }}
+      urgent: ${{ needs.pick.outputs.urgent }}
+
+  mac:
+    needs: pick
+    if: needs.pick.outputs.commit != ''
+    runs-on: macos-26
+    # The signing secrets live in this environment, which only accepts jobs from main.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      COMMIT: ${{ needs.pick.outputs.commit }}
+      VERSION: ${{ needs.pick.outputs.version }}
+      BUILD: ${{ needs.pick.outputs.build }}
+      SIGN_IDENTITY: "Developer ID Application: BitQit Private Limited (2YQW256Z8K)"
+      UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          # The comparison below reads what changed since the last release's tag.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - run: npm pkg set version="$VERSION"
+        working-directory: apps/engine
 
       # The app is replaced (by Sparkle, with a restart) only when the shell changed; otherwise
       # only the engine updates, and it needs no newer app than the last shell release.
       - name: Compare with the last published release
         id: feed
-        env:
-          BUILD: ${{ steps.version.outputs.build }}
-          LAST: ${{ steps.version.outputs.last }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           shell_hash=$(git ls-files -s apps/macos/Sources apps/macos/Resources apps/macos/Package.swift \
@@ -129,20 +189,12 @@ jobs:
             min_shell=$BUILD
             shell_changed=true
           fi
-          # Reasons from `urgent:` labels on the PRs merged since the last release.
-          urgent=""
-          for sha in $(git rev-list ${LAST:+"$LAST.."}"$COMMIT"); do
-            reason=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
-              --jq '[.[].labels[].name | select(startswith("urgent:")) | ltrimstr("urgent:")] | first // empty')
-            if [ -n "$reason" ]; then urgent=$reason; break; fi
-          done
           {
             echo "shell_hash=$shell_hash"
             echo "min_shell=$min_shell"
             echo "shell_changed=$shell_changed"
-            echo "urgent=$urgent"
           } >> "$GITHUB_OUTPUT"
-          echo "Build $BUILD: shell changed $shell_changed (runs in apps from $min_shell); urgent: ${urgent:-no}"
+          echo "Build $BUILD: shell changed $shell_changed (runs in apps from $min_shell)"
 
       - name: Import the Developer ID certificate
         env:
@@ -164,7 +216,7 @@ jobs:
         env:
           TIPPI_SIGN_IDENTITY: ${{ env.SIGN_IDENTITY }}
           PROVISION_PROFILE: ${{ secrets.MACOS_PROVISION_PROFILE }}
-          TIPPI_BUILD: ${{ steps.version.outputs.build }}
+          TIPPI_BUILD: ${{ env.BUILD }}
           TIPPI_MIN_SHELL_BUILD: ${{ steps.feed.outputs.min_shell }}
           TIPPI_UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
         run: |
@@ -183,7 +235,6 @@ jobs:
       # the image opens on a Mac that is offline; the image then gets one for itself.
       - name: Notarize, package and staple
         env:
-          VERSION: ${{ steps.version.outputs.version }}
           API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
@@ -232,12 +283,10 @@ jobs:
       - name: Upload to the update feed
         if: vars.UPDATES_BASE_URL != ''
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          BUILD: ${{ steps.version.outputs.build }}
           SHELL_HASH: ${{ steps.feed.outputs.shell_hash }}
           MIN_SHELL: ${{ steps.feed.outputs.min_shell }}
           SHELL_CHANGED: ${{ steps.feed.outputs.shell_changed }}
-          URGENT: ${{ steps.feed.outputs.urgent }}
+          URGENT: ${{ needs.pick.outputs.urgent }}
           ENGINE_KEY: ${{ secrets.ENGINE_UPDATE_PRIVATE_KEY }}
           SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -312,7 +361,6 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "v$VERSION" "$DMG" --target "$COMMIT" --title "tippi $VERSION" --generate-notes
 
@@ -339,3 +387,39 @@ jobs:
         run: |
           keychain="$RUNNER_TEMP/release.keychain-db"
           if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
+
+  # After the Mac's, which makes the release.
+  publish-linux:
+    needs: [pick, linux, mac]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, system: linux-x64 }
+          - { arch: aarch64, system: linux-arm64 }
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-app.yml
+    secrets: inherit
+    with:
+      commit: ${{ needs.pick.outputs.commit }}
+      version: ${{ needs.pick.outputs.version }}
+      build: ${{ needs.pick.outputs.build }}
+      system: ${{ matrix.system }}
+      artifact: tippi-${{ matrix.arch }}.AppImage
+      name: tippi-${{ needs.pick.outputs.version }}-${{ matrix.arch }}.AppImage
+
+  publish-windows:
+    needs: [pick, windows, mac]
+    if: vars.PUBLISH_WINDOWS == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-app.yml
+    secrets: inherit
+    with:
+      commit: ${{ needs.pick.outputs.commit }}
+      version: ${{ needs.pick.outputs.version }}
+      build: ${{ needs.pick.outputs.build }}
+      system: win32-x64
+      artifact: tippi-setup.exe
+      name: tippi-${{ needs.pick.outputs.version }}-setup.exe

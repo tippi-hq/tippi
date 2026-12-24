@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { type OpenFileHandler, openProjectFile } from '../app/composables/useOpenFile.js';
+import type { ShellHandler } from '../app/composables/shell.js';
+import { openProjectFile } from '../app/composables/useOpenFile.js';
 
 const CONTENT_URL = 'http://127.0.0.1:4100/v1/projects/W1/content?path=artifacts%2Fafter.mp4';
 const ON_DISK = '/Users/me/tippi/W1/artifacts/after.mp4';
@@ -18,9 +19,9 @@ function engine() {
   };
 }
 
-function mac(reply: unknown) {
+function shell(reply: unknown) {
   const posted: string[] = [];
-  const handler: OpenFileHandler = {
+  const handler: ShellHandler<string> = {
     postMessage: async (path) => {
       posted.push(path);
       return reply;
@@ -30,9 +31,9 @@ function mac(reply: unknown) {
 }
 
 describe('openProjectFile', () => {
-  it('in the Mac app, hands the file on disk to the app and opens no engine URL', async () => {
+  it('in the app, hands the file on disk to the app and opens no engine URL', async () => {
     const { located, projects } = engine();
-    const app = mac('opened');
+    const app = shell('opened');
     const tabs: string[] = [];
     await openProjectFile(app.handler, projects, 'W1', 'artifacts/after.mp4', (url) =>
       tabs.push(url),
@@ -42,16 +43,16 @@ describe('openProjectFile', () => {
     expect(tabs).toEqual([]);
   });
 
-  it('accepts a file the Mac app showed in Finder instead', async () => {
-    const app = mac('revealed');
+  it('accepts a file the app showed in its folder instead', async () => {
+    const app = shell('revealed');
     await expect(
       openProjectFile(app.handler, engine().projects, 'W1', 'run.command', () => {}),
     ).resolves.toBeUndefined();
   });
 
-  it('fails on an answer the Mac app never sends', async () => {
+  it('fails on an answer the app never sends', async () => {
     await expect(
-      openProjectFile(mac(true).handler, engine().projects, 'W1', 'a.png', () => {}),
+      openProjectFile(shell(true).handler, engine().projects, 'W1', 'a.png', () => {}),
     ).rejects.toThrow('unexpected answer');
   });
 

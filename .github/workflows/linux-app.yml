@@ -1,0 +1,200 @@
+name: linux-app
+
+# The Linux app: its own tests, the AppImage, and that AppImage on each family of systems.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/linux-app.yml
+      - apps/engine/src/browser/**
+      - apps/engine/scripts/**
+      - apps/engine/src/updates/**
+      - apps/engine/src/untar.ts
+      - apps/engine/test/linux-chrome.test.ts
+      - apps/engine/test/update-*
+      - apps/linux/**
+      - packages/protocol/**
+      - pnpm-lock.yaml
+  pull_request:
+    paths: *paths
+  # From the release workflow, which builds and tests the commit it ships.
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      # Why the build can't wait for the user, if it can't.
+      urgent:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu tippi supports: an AppImage runs only on systems with its glibc or newer.
+        include:
+          - { arch: x86_64, system: linux-x64, runner: ubuntu-22.04 }
+          - { arch: aarch64, system: linux-arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      SHELL_FILE: ${{ github.workspace }}/apps/linux/build/shell.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install what the app is built from
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gjs gir1.2-gtk-4.0 gir1.2-webkit-6.0 \
+            gir1.2-secret-1 gir1.2-soup-3.0 glib-networking xdg-dbus-proxy bubblewrap dbus-x11 xvfb \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-gl \
+            patchelf squashfs-tools librsvg2-bin libglib2.0-dev-bin
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.version
+        run: npm pkg set version=${{ inputs.version }}
+        working-directory: apps/engine
+      - run: pnpm build
+      - run: pnpm --filter @tippi/linux test:app
+      # The whole app is replaced only when it changed. That includes the system libraries it
+      # carries, so WebKit's security fixes reach everyone.
+      - name: Compare the app with the last released one
+        if: inputs.version
+        env:
+          TIPPI_BUILD: ${{ inputs.build }}
+          TIPPI_UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
+        run: |
+          mkdir -p apps/linux/build
+          dpkg-query -W -f '${source:Package} ${source:Version}\n' | sort -u |
+            awk 'NR == FNR { carried[$1]; next } $1 in carried' apps/linux/resources/licences.txt - \
+            > apps/linux/build/libraries.txt
+          app=$(node apps/engine/scripts/release-shell.mjs "${{ matrix.system }}" "$SHELL_FILE" \
+            apps/linux/dist/tippi.js apps/linux/resources apps/linux/scripts apps/linux/build/libraries.txt)
+          echo "TIPPI_MIN_SHELL_BUILD=$app" | tee -a "$GITHUB_ENV"
+      - run: apps/linux/scripts/appimage.sh
+        env:
+          TIPPI_BUILD: ${{ inputs.build || 0 }}
+          TIPPI_UPDATES_URL: ${{ inputs.version && vars.UPDATES_BASE_URL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tippi-${{ matrix.arch }}.AppImage
+          path: apps/linux/build/tippi-${{ matrix.arch }}.AppImage
+          compression-level: 0
+          retention-days: 7
+      - name: Pack it for the update feed
+        if: inputs.version
+        env:
+          URGENT: ${{ inputs.urgent }}
+        run: |
+          node apps/engine/scripts/pack-update.mjs "$SHELL_FILE" apps/linux/build/AppDir/app \
+            "apps/linux/build/tippi-${{ matrix.arch }}.AppImage" apps/linux/build/update
+      - uses: actions/upload-artifact@v4
+        if: inputs.version
+        with:
+          name: update-${{ matrix.system }}
+          path: apps/linux/build/update
+          compression-level: 0
+          retention-days: 7
+
+      # Last, since it builds the app again to trust a key of its own.
+      - name: An installed app updates itself
+        if: matrix.arch == 'x86_64'
+        run: |
+          node apps/engine/test/update-key.mjs > keys
+          export $(cat keys)
+          pnpm build
+          xvfb-run -a -s '-screen 0 1400x950x24 -noreset' dbus-run-session -- apps/linux/test/update.sh
+        env:
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+
+  # The admin prompt's work on a whole Ubuntu 24.04, with AppArmor and systemd.
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      - run: sudo PKEXEC_UID="$UID" sh apps/linux/resources/setup.sh
+      - name: Commands can run sandboxed
+        run: bwrap --unshare-pid --unshare-ipc --ro-bind / / --dev /dev --proc /proc true
+      - name: The helper sets one wake time, clears it, and does nothing else
+        # The clock of GitHub's ARM machines can't wake them: a timer that would is refused.
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          helper() { sudo PKEXEC_UID="$UID" /usr/local/libexec/tippi-wake "$@"; }
+          at=$(date -d '+2 hours' +%s)
+          helper "$(date -d '+1 hour' +%s)"
+          helper "$at"
+          systemctl show "tippi-wake-$UID.timer" -p WakeSystem -p TimersCalendar | tee timer
+          grep -q WakeSystem=yes timer
+          grep -q "OnCalendar=@$at" timer || grep -q "$(date -u -d "@$at" '+%Y-%m-%d %H:%M:%S')" timer
+          helper off
+          test -z "$(systemctl list-timers --all --no-legend "tippi-wake-$UID.timer")"
+          ! helper '1; touch /tmp/ran'
+          test ! -e /tmp/ran
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tippi/protocol build
+      - name: Agents can browse in the Chrome tippi downloads
+        run: pnpm --filter @tippi/engine exec vitest run test/linux-chrome.test.ts
+        env:
+          TIPPI_TEST_CHROME: 1
+
+  systems:
+    needs: build
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64]
+        system:
+          [
+            "ubuntu:22.04",
+            "ubuntu:24.04",
+            "debian:12",
+            "fedora:latest",
+            "archlinux:latest",
+            "opensuse/tumbleweed:latest",
+          ]
+        include:
+          - { arch: aarch64, system: "ubuntu:24.04", runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: tippi-${{ matrix.arch }}.AppImage
+          path: build
+      - name: Set tippi up and start it on ${{ matrix.system }}
+        run: |
+          app=tippi-${{ matrix.arch }}.AppImage
+          chmod +x "build/$app"
+          # This machine's own limit, which a container has no AppArmor to lift. The setup job does.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Privileged, so bubblewrap can make sandboxes inside the container.
+          docker run --rm --privileged -v "$PWD:/tippi:ro" "${{ matrix.system }}" \
+            sh /tippi/apps/linux/test/smoke.sh "/tippi/build/$app"

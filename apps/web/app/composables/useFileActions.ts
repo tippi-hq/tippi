@@ -1,31 +1,28 @@
 export type FileAction = 'reveal' | 'quickLook' | 'copy' | 'drag';
 
-/** The Mac app's handler for a file on disk (FileActionsBridge in the Swift shell). */
-export interface FileActionsHandler {
-  postMessage(request: { action: FileAction; path: string }): Promise<unknown>;
+interface FileRequest {
+  action: FileAction;
+  path: string;
 }
 
-function handler(): FileActionsHandler | undefined {
-  const page = window as { webkit?: { messageHandlers?: { fileActions?: FileActionsHandler } } };
-  return page.webkit?.messageHandlers?.fileActions;
-}
+const handler = () => shellHandler<FileRequest>('fileActions');
 
 /**
- * Show a project file in Finder or Quick Look, copy it, or drag it out. Only in the Mac app, and
- * not in one older than these: the engine and its pages update on their own.
+ * Show a project file in its folder or Quick Look (Mac only), copy it, or drag it out. Only in
+ * the app: a browser can't reach files on disk.
  */
 export function useFileActions() {
-  const mac = handler();
+  const shell = handler();
   const tippi = useTippi();
   const toast = useToast();
 
   /** Without a `path`, the file is an artifact's version that isn't listed: deleted, most likely. */
   async function run(action: FileAction, projectId: string, path: string | undefined) {
-    if (!mac) return;
+    if (!shell) return;
     try {
       if (!path) throw new Error('It isn’t there any more. It may have been deleted.');
       const location = await tippi.projects.location(projectId, path);
-      await mac.postMessage({ action, path: location.path });
+      await shell.postMessage({ action, path: location.path });
       // With its name: text selected in a preview isn't what was copied.
       if (action === 'copy')
         toast.add({ title: `Copied ${path.split('/').at(-1)}`, color: 'success' });
@@ -38,5 +35,9 @@ export function useFileActions() {
     }
   }
 
-  return { available: mac !== undefined, run };
+  return {
+    available: shell !== undefined,
+    quickLook: shell !== undefined && platformWords().quickLook,
+    run,
+  };
 }

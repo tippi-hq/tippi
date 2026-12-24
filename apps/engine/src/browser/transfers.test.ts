@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { copyForUpload, safeName, saveDownload } from './transfers.js';
 
@@ -44,18 +44,16 @@ describe('saveDownload', () => {
     expect(existsSync(outside)).toBe(false);
   });
 
-  it.runIf(process.platform === 'darwin')(
-    'never writes through a folder swapped for a link after it was checked',
-    async () => {
-      const project = realpathSync(mkdtempSync(join(tmpdir(), 'tippi-project-')));
-      const outside = mkdtempSync(join(tmpdir(), 'tippi-outside-'));
-      symlinkSync(outside, join(project, 'Downloads'));
-      await expect(
-        saveDownload(join(project, 'Downloads'), 'invoice.pdf', finished('one')),
-      ).rejects.toThrow();
-      expect(readdirSync(outside)).toEqual([]);
-    },
-  );
+  it('never writes through a folder swapped for a link after it was checked', async () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'tippi-project-')));
+    const outside = mkdtempSync(join(tmpdir(), 'tippi-outside-'));
+    // A junction, which on Windows anyone may make. Elsewhere it is a link like any other.
+    symlinkSync(outside, join(project, 'Downloads'), 'junction');
+    await expect(
+      saveDownload(join(project, 'Downloads'), 'invoice.pdf', finished('one')),
+    ).rejects.toThrow();
+    expect(readdirSync(outside)).toEqual([]);
+  });
 });
 
 describe('copyForUpload', () => {
@@ -65,20 +63,17 @@ describe('copyForUpload', () => {
     const into = join(mkdtempSync(join(tmpdir(), 'tippi-uploads-')), 'task-1');
     const copy = await copyForUpload(join(project, 'cv.pdf'), into);
     expect(copy.startsWith(into)).toBe(true);
-    expect(copy.endsWith('/cv.pdf')).toBe(true);
+    expect(basename(copy)).toBe('cv.pdf');
     expect(readFileSync(copy, 'utf8')).toBe('mine');
   });
 
-  it.runIf(process.platform === 'darwin')(
-    'reads nothing through a file swapped for a link after it was checked',
-    async () => {
-      const project = realpathSync(mkdtempSync(join(tmpdir(), 'tippi-project-')));
-      const secret = join(mkdtempSync(join(tmpdir(), 'tippi-outside-')), 'id_ed25519');
-      writeFileSync(secret, 'private key');
-      mkdirSync(join(project, 'docs'));
-      symlinkSync(secret, join(project, 'docs', 'cv.pdf'));
-      const into = join(mkdtempSync(join(tmpdir(), 'tippi-uploads-')), 'task-1');
-      await expect(copyForUpload(join(project, 'docs', 'cv.pdf'), into)).rejects.toThrow();
-    },
-  );
+  it('reads nothing through a file swapped for a link after it was checked', async () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'tippi-project-')));
+    const secret = join(mkdtempSync(join(tmpdir(), 'tippi-outside-')), 'id_ed25519');
+    writeFileSync(secret, 'private key');
+    mkdirSync(join(project, 'docs'));
+    symlinkSync(secret, join(project, 'docs', 'cv.pdf'));
+    const into = join(mkdtempSync(join(tmpdir(), 'tippi-uploads-')), 'task-1');
+    await expect(copyForUpload(join(project, 'docs', 'cv.pdf'), into)).rejects.toThrow();
+  });
 });

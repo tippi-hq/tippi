@@ -872,7 +872,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     });
   });
 
-  describe('with Claude Code', () => {
+  // These start a stand-in CLI that is a script, which tippi never runs on Windows.
+  describe.skipIf(process.platform === 'win32')('with Claude Code', () => {
     let originalPath: string | undefined;
     let sessions: string;
 

@@ -24,7 +24,7 @@ const facts = computed(() => [
   },
   {
     label: 'Route',
-    value: props.connector.kind === 'mcp' ? `Directly from ${thisMac}` : 'Composio, with your own key',
+    value: props.connector.kind === 'mcp' ? `Directly from ${thisComputer}` : 'Composio, with your own key',
     mono: false,
   },
 ]);

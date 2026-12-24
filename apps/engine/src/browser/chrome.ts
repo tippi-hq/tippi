@@ -20,64 +20,66 @@ import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import { log } from '../log.js';
 
-const run = promisify(execFile);
-
-/** Google's own DMG: universal only. Thinning it would break Google's signature, so it stays whole. */
-export const CHROME_DMG = 'https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg';
-const APP = 'Google Chrome.app';
-const EXECUTABLE = ['Contents', 'MacOS', 'Google Chrome'];
-/** Google LLC's Apple team: a download signed by anyone else is not Chrome. */
-const GOOGLE_TEAM = 'EQHXZ8M8AV';
-const BUNDLE_ID = 'com.google.Chrome';
 const PROGRESS_MS = 250;
 
-/** The Mac work an install needs, apart so tests can stand in for it. */
-export interface MacTools {
-  /** Mount the disk image read-only and copy the app out of it, untouched. */
-  copyFromImage(image: string, app: string, into: string): Promise<void>;
-  /** Throws unless `app` is intact and signed by Google. */
-  verify(app: string): Promise<void>;
+/** Where Google's Chrome is on one system, and how a download of it is unpacked and checked. */
+export interface ChromeSystem {
+  /** Google's own download, always the newest version. */
+  url: string;
+  /** About how large the download is, and Chrome on disk. */
+  expected: ChromeSetup['expected'];
+  /** The program inside Chrome's folder. */
+  executable: readonly string[];
+  /** Where the user's own Chrome may be. */
+  installed: readonly string[];
+  /** What becomes of the download. */
+  get: ChromeCopy | ChromeInstaller;
   version(app: string): Promise<string>;
-  diskBytes(path: string): Promise<number>;
-  /** The managed policies set for Chrome, as JSON, from every file that sets them. */
+  /** The managed policies set for Chrome, from every file that sets them. */
   policies(): Promise<Record<string, unknown>[]>;
 }
 
+/** A copy of Chrome that is tippi's alone, which tippi keeps up to date. */
+export interface ChromeCopy {
+  kind: 'copy';
+  /** The name of the folder that holds Chrome in the copy. */
+  app: string;
+  /** Take the app out of the download, untouched, to `<into>/<app>`. */
+  unpack(download: string, into: string): Promise<void>;
+  /** Throws unless `app` is a whole Chrome from Google that can run here. */
+  verify(app: string): Promise<void>;
+}
+
+/** Google's installer, after which Chrome is one of the user's own programs. */
+export interface ChromeInstaller {
+  kind: 'install';
+  /** Checks that the download is Google's, and runs it. From then on it can't be cancelled. */
+  install(download: string, signal: AbortSignal): Promise<void>;
+}
+
 export interface ChromeInstallDeps {
-  /** Where downloaded copies live: `<dir>/<version>/Google Chrome.app`. */
+  /** Where downloaded copies live: `<dir>/<version>/<app>`. */
   dir: string;
-  /** Where the Mac's own Chrome may be: /Applications and ~/Applications. */
-  installed: readonly string[];
+  system: ChromeSystem;
   clock: Clock;
   onChange(setup: ChromeSetup): void;
   fetch?: typeof fetch;
-  mac?: MacTools;
 }
 
-/** Saved beside a downloaded copy: which build of Google's DMG it came from. */
+/** Saved beside a downloaded copy: which of Google's downloads it came from. */
 const Origin = z.object({ etag: z.string().nullable() });
 
 /**
- * The Chrome agents browse with. The Mac's own Google Chrome comes first, run with tippi's own
+ * The Chrome agents browse with. The user's own Google Chrome comes first, run with tippi's own
  * profiles: Google keeps it up to date and nothing is downloaded. Without one, or when a policy
- * blocks automation in it, tippi downloads Google's DMG once, keeps it untouched and checks it
- * daily, switching to a newer copy at the next browser restart.
+ * blocks automation in it, tippi downloads Google's once, keeps it untouched and checks it
+ * daily, switching to a newer copy at the next browser restart. On Windows it runs Google's
+ * installer instead, once, and only where no policy would block that Chrome too.
  */
 export class ChromeInstall {
   readonly #fetch: typeof fetch;
-  readonly #mac: MacTools;
   #download: { done: Promise<string>; abort: AbortController } | undefined;
-  #setup: ChromeSetup = {
-    state: 'missing',
-    source: null,
-    version: null,
-    diskBytes: null,
-    received: 0,
-    total: null,
-    updateVersion: null,
-    blocked: null,
-    checkedAt: null,
-  };
+  #setup: ChromeSetup;
   /** The copy browsers start with now; a newer one waits for their restart. */
   #inUse: string | undefined;
   /** Downloaded copies running browsers, by version, with how many: they aren't removed. */
@@ -85,7 +87,19 @@ export class ChromeInstall {
 
   constructor(private readonly deps: ChromeInstallDeps) {
     this.#fetch = deps.fetch ?? globalThis.fetch;
-    this.#mac = deps.mac ?? macTools;
+    this.#setup = {
+      installs: deps.system.get.kind === 'install',
+      expected: deps.system.expected,
+      state: 'missing',
+      source: null,
+      version: null,
+      diskBytes: null,
+      received: 0,
+      total: null,
+      updateVersion: null,
+      blocked: null,
+      checkedAt: null,
+    };
   }
 
   setup(): ChromeSetup {
@@ -96,12 +110,16 @@ export class ChromeInstall {
   async refresh(): Promise<ChromeSetup> {
     if (this.#download) return this.#setup;
     const installed = await this.#installed();
-    const blocked = installed ? await this.#blockedReason() : null;
-    if (installed && !blocked) {
+    // It holds for a Chrome that would be installed, too.
+    const concerned = installed || this.deps.system.get.kind === 'install';
+    const blocked = concerned ? await this.#blockedReason() : null;
+    // One that can't say its version can't run either: agents need a copy of their own.
+    const version = installed && (await this.deps.system.version(installed).catch(() => null));
+    if (version && !blocked) {
       this.#update({
         state: 'ready',
         source: 'installed',
-        version: await this.#mac.version(installed).catch(() => null),
+        version,
         diskBytes: null,
         updateVersion: null,
         blocked: null,
@@ -117,12 +135,11 @@ export class ChromeInstall {
       this.#update({ state: kept, source: null, version: null, diskBytes: null, blocked });
       return this.#setup;
     }
-    const app = join(this.deps.dir, newest, APP);
     this.#update({
       state: 'ready',
       source: 'downloaded',
       version: newest,
-      diskBytes: await this.#mac.diskBytes(app).catch(() => null),
+      diskBytes: await diskBytes(join(this.deps.dir, newest)).catch(() => null),
       updateVersion: this.#inUse && this.#inUse !== newest ? newest : null,
       blocked,
     });
@@ -136,16 +153,19 @@ export class ChromeInstall {
    */
   async executable(): Promise<string | undefined> {
     const setup = await this.refresh();
+    if (setup.blocked && this.deps.system.get.kind === 'install') {
+      throw new ChromeUnusable(setup.blocked);
+    }
     if (setup.state !== 'ready' || !setup.version) return undefined;
     if (setup.source === 'installed') {
       const installed = await this.#installed();
-      return installed && join(installed, ...EXECUTABLE);
+      return installed && join(installed, ...this.deps.system.executable);
     }
     this.#inUse = setup.version;
     this.#running.set(setup.version, (this.#running.get(setup.version) ?? 0) + 1);
     await this.#removeAllBut([setup.version, ...this.#running.keys()]);
     this.#update({ updateVersion: null });
-    return join(this.deps.dir, setup.version, APP, ...EXECUTABLE);
+    return this.#downloaded(setup.version);
   }
 
   /** A browser started with `executable` closed: an older copy goes once nothing runs it. */
@@ -164,9 +184,14 @@ export class ChromeInstall {
     }
   }
 
-  /** Download Chrome, or join the download already going. Resolves with the copy's version. */
+  /** Download Chrome, or join the download already going. Resolves with its version. */
   download(): Promise<string> {
     if (this.#download) return this.#download.done;
+    const { blocked } = this.#setup;
+    // The policy holds for every Chrome the user has, so one more installed wouldn't help.
+    if (blocked && this.deps.system.get.kind === 'install') {
+      return Promise.reject(new ChromeUnusable(blocked));
+    }
     const abort = new AbortController();
     const done = this.#fetchCopy(abort.signal, (state) => this.#update(state))
       .finally(() => {
@@ -181,19 +206,29 @@ export class ChromeInstall {
     return done;
   }
 
+  /** On start: a download the engine didn't live to finish, or couldn't remove. */
+  async removeLeftovers(): Promise<void> {
+    for (const entry of await readdir(this.deps.dir).catch(() => [])) {
+      if (!entry.startsWith('.download-')) continue;
+      await rm(join(this.deps.dir, entry), { recursive: true, force: true }).catch(
+        (error: unknown) => log.warn('browser.download_not_removed', { error: String(error) }),
+      );
+    }
+  }
+
   /** Stop the download; nothing is kept. */
   cancel(): void {
     this.#download?.abort.abort(new ChromeCancelled());
   }
 
   /**
-   * Once a day: a downloaded copy is replaced when Google's DMG changed. The new copy is used
-   * from the next browser restart. The Mac's own Chrome is Google's to update.
+   * Once a day: a downloaded copy is replaced when Google's download changed. The new copy is used
+   * from the next browser restart. The user's own Chrome is Google's to update.
    */
   async checkForUpdate(): Promise<void> {
     const setup = await this.refresh();
     if (setup.source !== 'downloaded' || !setup.version || this.#download) return;
-    const head = await this.#fetch(CHROME_DMG, { method: 'HEAD' });
+    const head = await this.#fetch(this.deps.system.url, { method: 'HEAD' });
     this.#update({ checkedAt: this.deps.clock.now() });
     const known = await this.#origin(setup.version);
     if (!head.ok || head.headers.get('etag') === known.etag) return;
@@ -214,44 +249,58 @@ export class ChromeInstall {
     report: (change: Partial<ChromeSetup>) => void,
   ): Promise<string> {
     report({ state: 'downloading', received: 0, total: null });
+    const { system } = this.deps;
+    const { get } = system;
     await mkdir(this.deps.dir, { recursive: true });
     const work = await mkdtemp(join(this.deps.dir, '.download-'));
     try {
-      const image = join(work, 'googlechrome.dmg');
-      const etag = await this.#save(image, signal, report);
-      await this.#mac.copyFromImage(image, APP, work);
-      const app = join(work, APP);
-      await this.#mac.verify(app);
-      const version = await this.#mac.version(app);
+      const download = join(work, 'download');
+      const etag = await this.#save(download, signal, report);
+      if (get.kind === 'install') {
+        await get.install(download, signal);
+        const installed = await this.#installed();
+        if (!installed) throw new Error('Chrome was not installed');
+        return await system.version(installed);
+      }
+      await get.unpack(download, work);
+      const app = join(work, get.app);
+      await get.verify(app);
+      const version = await system.version(app);
       // Cancelled while it was copied or checked: nothing is kept.
       signal.throwIfAborted();
       const target = join(this.deps.dir, version);
-      if (await exists(join(target, APP, ...EXECUTABLE))) {
+      if (await exists(join(target, get.app, ...system.executable))) {
         // The same version again: the copy there may be running, so it stays as it is.
         await writeFile(join(target, 'origin.json'), JSON.stringify({ etag }));
         return version;
       }
       await rm(target, { recursive: true, force: true });
       await mkdir(target);
-      await rename(app, join(target, APP));
+      await rename(app, join(target, get.app));
       await writeFile(join(target, 'origin.json'), JSON.stringify({ etag }));
       return version;
     } catch (error) {
       const cancelled = signal.aborted;
-      if (!cancelled) log.warn('browser.download_failed', { error: String(error) });
+      if (!cancelled) {
+        log.warn('browser.download_failed', { error: String(error), code: causeCode(error) });
+      }
       report({ state: cancelled ? 'cancelled' : 'failed', ...(cancelled ? { received: 0 } : {}) });
-      throw cancelled ? new ChromeCancelled() : new ChromeDownloadError(error);
+      if (cancelled) throw new ChromeCancelled();
+      throw error instanceof ChromeUnusable ? error : new ChromeDownloadError(error);
     } finally {
-      await rm(work, { recursive: true, force: true });
+      // Windows may still hold the installer. What stays goes at the next start.
+      await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }).catch(
+        (error: unknown) => log.warn('browser.download_not_removed', { error: String(error) }),
+      );
     }
   }
 
   async #save(
-    image: string,
+    file: string,
     signal: AbortSignal,
     report: (change: Partial<ChromeSetup>) => void,
   ): Promise<string | null> {
-    const response = await this.#fetch(CHROME_DMG, { signal });
+    const response = await this.#fetch(this.deps.system.url, { signal });
     if (!response.ok || !response.body) throw new Error(`Google answered ${response.status}`);
     const length = Number(response.headers.get('content-length'));
     const total = length > 0 ? length : null;
@@ -271,17 +320,23 @@ export class ChromeInstall {
           done(null, chunk);
         },
       }),
-      createWriteStream(image),
+      createWriteStream(file),
       { signal },
     );
     report({ received });
     return response.headers.get('etag');
   }
 
+  /** The program in a downloaded copy. */
+  #downloaded(version: string): string {
+    const { get, executable } = this.deps.system;
+    return join(this.deps.dir, version, get.kind === 'copy' ? get.app : '', ...executable);
+  }
+
   async #installed(): Promise<string | undefined> {
-    for (const app of this.deps.installed) {
+    for (const app of this.deps.system.installed) {
       try {
-        await access(join(app, ...EXECUTABLE), constants.X_OK);
+        await access(join(app, ...this.deps.system.executable), constants.X_OK);
         return app;
       } catch {
         // Not there: try the next place.
@@ -292,19 +347,20 @@ export class ChromeInstall {
 
   /** Chrome 136 and later refuse automation only in the default profile; a policy can refuse it in all. */
   async #blockedReason(): Promise<string | null> {
-    const policies = await this.#mac.policies().catch(() => []);
+    const policies = await this.deps.system.policies().catch(() => []);
     const blocked = policies.some((policy) => policy.RemoteDebuggingAllowed === false);
     return blocked ? 'Your organization’s Chrome policy blocks agents in your own Chrome.' : null;
   }
 
   /** Downloaded copies' versions, oldest first. */
   async #copies(): Promise<string[]> {
+    if (this.deps.system.get.kind !== 'copy') return [];
     const entries = await readdir(this.deps.dir).catch(() => []);
     const versions = entries.filter((entry) => /^\d+(\.\d+)+$/.test(entry));
     const present = await Promise.all(
       versions.map(async (version) => {
         try {
-          await access(join(this.deps.dir, version, APP, ...EXECUTABLE), constants.X_OK);
+          await access(this.#downloaded(version), constants.X_OK);
           return version;
         } catch {
           return undefined;
@@ -324,7 +380,7 @@ export class ChromeInstall {
     }
   }
 
-  /** Each downloaded copy is 750 MB: older ones go once no browser runs them. */
+  /** Each downloaded copy takes hundreds of MB: older ones go once no browser runs them. */
   async #removeAllBut(keep: readonly string[]): Promise<void> {
     for (const entry of await readdir(this.deps.dir).catch(() => [])) {
       if (!keep.includes(entry) && !entry.startsWith('.download-')) {
@@ -355,6 +411,14 @@ export class ChromeDownloadError extends Error {
   }
 }
 
+/** Chrome was downloaded but can't run here. The message says what the user can do. */
+export class ChromeUnusable extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = 'ChromeUnusable';
+  }
+}
+
 export function compareVersions(a: string, b: string): number {
   const left = a.split('.').map(Number);
   const right = b.split('.').map(Number);
@@ -365,72 +429,16 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const PolicyFile = z.record(z.string(), z.unknown());
+/** Why, as a code: an installer's exit code, or the system's. Its message could name the user. */
+function causeCode(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof Error && 'code' in cause ? String(cause.code) : undefined;
+}
 
-/** The real Mac: hdiutil, ditto, codesign and plutil. */
-export const macTools: MacTools = {
-  async copyFromImage(image, app, into) {
-    const mount = join(into, 'mount');
-    await mkdir(mount);
-    await run('hdiutil', [
-      'attach',
-      '-nobrowse',
-      '-readonly',
-      '-noautoopen',
-      '-mountpoint',
-      mount,
-      image,
-    ]);
-    try {
-      // Without extended attributes: Finder info on the copy fails codesign's strict check.
-      await run('ditto', ['--norsrc', '--noextattr', '--noqtn', join(mount, app), join(into, app)]);
-    } finally {
-      await run('hdiutil', ['detach', '-force', mount]).catch((error: unknown) =>
-        log.warn('browser.detach_failed', { error: String(error) }),
-      );
-    }
-  },
-  async verify(app) {
-    await run('codesign', ['--verify', '--deep', '--strict', app]);
-    // codesign describes the signature on stderr.
-    const { stderr } = await run('codesign', ['-dv', app]);
-    const team = /^TeamIdentifier=(.+)$/m.exec(stderr)?.[1];
-    const id = /^Identifier=(.+)$/m.exec(stderr)?.[1];
-    if (team !== GOOGLE_TEAM || id !== BUNDLE_ID)
-      throw new Error('The download is not Google Chrome');
-  },
-  async version(app) {
-    const plist = join(app, 'Contents', 'Info.plist');
-    const { stdout } = await run('plutil', [
-      '-extract',
-      'CFBundleShortVersionString',
-      'raw',
-      plist,
-    ]);
-    return stdout.trim();
-  },
-  async diskBytes(path) {
-    const { stdout } = await run('du', ['-sk', path]);
-    return Number(stdout.split('\t')[0]) * 1024;
-  },
-  async policies() {
-    const user = process.env.USER ?? '';
-    const files = [
-      '/Library/Managed Preferences/com.google.Chrome.plist',
-      join('/Library/Managed Preferences', user, 'com.google.Chrome.plist'),
-    ];
-    const found: Record<string, unknown>[] = [];
-    for (const file of files) {
-      try {
-        const { stdout } = await run('plutil', ['-convert', 'json', '-o', '-', file]);
-        found.push(PolicyFile.parse(JSON.parse(stdout)));
-      } catch {
-        // No policy file there.
-      }
-    }
-    return found;
-  },
-};
+async function diskBytes(path: string): Promise<number> {
+  const { stdout } = await promisify(execFile)('du', ['-sk', path]);
+  return Number(stdout.split('\t')[0]) * 1024;
+}
 
 async function exists(path: string): Promise<boolean> {
   return access(path).then(

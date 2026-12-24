@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CHROME_DISK_BYTES, downloadProgress, megabytes } from '~/composables/useChromeSetup';
+import { chromeInstalling, downloadProgress, megabytes } from '~/composables/useChromeSetup';
 
 /**
  * The card under the first browser task's message (TP-301): the Chrome download as it runs,
@@ -19,6 +19,7 @@ const view = computed(() => {
   if (value.state === 'downloading') return 'downloading';
   return value.state === 'failed' ? 'failed' : 'cancelled';
 });
+const installing = computed(() => !!setup.value && chromeInstalling(setup.value));
 
 onMounted(() => {
   if (!setup.value) chrome.refresh();
@@ -33,15 +34,15 @@ onMounted(() => {
     <template v-if="view === 'downloading'">
       <div class="flex items-center gap-2">
         <UIcon name="i-tabler-download" class="size-4 text-(--icon)" />
-        <span class="flex-1 font-medium text-(--strong)">Downloading Chrome</span>
-        <span class="text-(--text-3) tabular-nums">{{ downloadProgress(setup) }}</span>
+        <span class="flex-1 font-medium text-(--strong)">{{ installing ? 'Installing Chrome' : 'Downloading Chrome' }}</span>
+        <span v-if="!installing" class="text-(--text-3) tabular-nums">{{ downloadProgress(setup) }}</span>
       </div>
-      <UProgress :model-value="percent" size="xs" aria-label="Chrome download" />
+      <UProgress :model-value="installing ? null : percent" size="xs" aria-label="Chrome download" />
       <div class="flex items-center gap-2">
         <span class="flex-1 text-(--text-3)">
-          Needed once, for browser tasks. From Google, about {{ megabytes(CHROME_DISK_BYTES) }} MB on disk.
+          Needed once, for browser tasks. From Google{{ setup.installs ? `, and installed on ${thisComputer}` : `, about ${megabytes(setup.expected.disk)} MB on disk` }}.
         </span>
-        <UButton label="Cancel" color="neutral" variant="ghost" size="xs" @click="chrome.cancel()" />
+        <UButton v-if="!installing" label="Cancel" color="neutral" variant="ghost" size="xs" @click="chrome.cancel()" />
       </div>
     </template>
 
@@ -60,12 +61,12 @@ onMounted(() => {
     <template v-else-if="view === 'failed'">
       <div class="flex items-center gap-2">
         <UIcon name="i-tabler-alert-circle" class="size-4 text-(--danger)" />
-        <span class="flex-1 font-medium text-(--strong)">Chrome download stopped</span>
+        <span class="flex-1 font-medium text-(--strong)">{{ installing ? 'Chrome wasn’t installed' : 'Chrome download stopped' }}</span>
         <UBadge label="Failed" variant="soft" color="error" />
       </div>
-      <p class="text-(--text-2) tabular-nums">{{ downloadProgress(setup) }}</p>
+      <p v-if="!installing" class="text-(--text-2) tabular-nums">{{ downloadProgress(setup) }}</p>
       <div class="flex items-center gap-2">
-        <span class="flex-1 text-(--text-3)">Check your connection, then try again.</span>
+        <span class="flex-1 text-(--text-3)">{{ installing ? 'Try again, or install it yourself from google.com/chrome.' : 'Check your connection, then try again.' }}</span>
         <UButton label="Retry" color="neutral" variant="soft" size="xs" @click="chrome.download()" />
       </div>
     </template>
@@ -78,7 +79,7 @@ onMounted(() => {
       </div>
       <p class="text-(--text-3)">
         <template v-if="setup.source === 'installed'">Using your Google Chrome, version {{ setup.version }}, with tippi’s own profile.</template>
-        <template v-else>Version {{ setup.version }} · {{ megabytes(setup.diskBytes ?? CHROME_DISK_BYTES) }} MB on disk</template>
+        <template v-else>Version {{ setup.version }} · {{ megabytes(setup.diskBytes ?? setup.expected.disk) }} MB on disk</template>
       </p>
     </template>
   </section>

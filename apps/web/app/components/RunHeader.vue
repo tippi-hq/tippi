@@ -2,6 +2,7 @@
 import type { Message, RunPart } from '@tippi/protocol';
 import { formatTime, formatWhen, runStatus } from '~/composables/schedules';
 
+const platform = platformWords();
 /** The line over a run's post: which run it is and how it went, with a note when it was not plain. */
 const props = defineProps<{ part: RunPart; message: Message }>();
 
@@ -47,14 +48,14 @@ async function runNow() {
   </div>
 
   <p v-if="part.skipped" class="text-[12.5px] text-(--text-3)">
-    <template v-if="part.skipped === 'missed'">Your Mac was asleep, and this job is set to skip missed runs.</template>
+    <template v-if="part.skipped === 'missed'">Your {{ platform.computer }} was asleep, and this job is set to skip missed runs.</template>
     <template v-else>The previous run is still going, so this one was skipped.</template>
     {{ nextRun }}
   </p>
   <p v-else-if="part.late" class="flex items-start gap-2 text-[12.5px] text-(--text-3)">
     <UIcon name="i-tabler-zzz" class="mt-0.75 size-3.5 shrink-0" />
     <span>
-      Your Mac was asleep at {{ formatTime(part.dueAt, calendar) }} and could not be woken, so this ran when it woke. Only the
+      Your {{ platform.computer }} was asleep at {{ formatTime(part.dueAt, calendar) }} and could not be woken, so this ran when it woke. Only the
       latest missed run is made up.
     </span>
   </p>

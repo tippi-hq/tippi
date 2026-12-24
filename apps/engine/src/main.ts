@@ -54,14 +54,18 @@ async function main(): Promise<void> {
       : undefined;
   const fromShell = config.parentPid || appKeychain ? listenToShell(appKeychain) : undefined;
   const engine = await Engine.open(config, {
-    keychain: appKeychain && movingFrom(macosKeychain(), appKeychain),
+    // Only the Mac had an older place for the key.
+    keychain:
+      appKeychain && process.platform === 'darwin'
+        ? movingFrom(macosKeychain(), appKeychain)
+        : appKeychain,
   });
   fromShell?.(engine);
   const port = config.port || (await freePort(config.host));
   const app = await createServer(engine, port);
-  // Notifications and the menu bar's chats go to the Mac app, which started the engine and reads
+  // Notifications and the menu bar's chats go to the app, which started the engine and reads
   // its stdout. Subscribe before start, so tasks resumed at boot count too, and hold the lines
-  // until the ready line is out. Power lines (when to wake the Mac for a scheduled run) go the
+  // until the ready line is out. Power lines (when to wake the computer for a scheduled run) go the
   // same way.
   let held: string[] | undefined = [];
   const toShell = (
@@ -108,7 +112,13 @@ async function main(): Promise<void> {
   };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
-  // Lines go to stdout for the engine's whole life. If the Mac app died, the pipe is closed:
+  // Windows has no signal the app could send: it closes our input to stop us. Elsewhere that isn't
+  // a sign to stop: older Mac apps started the engine with no input at all.
+  if (process.platform === 'win32' && config.parentPid) {
+    if (process.stdin.readableEnded) onSignal('parent-exit');
+    else process.stdin.once('end', () => onSignal('parent-exit'));
+  }
+  // Lines go to stdout for the engine's whole life. If the app died, the pipe is closed:
   // stop as if it had quit, rather than crash on the write error.
   process.stdout.on('error', (error) => {
     log.error('engine.stdout_failed', error);
@@ -125,7 +135,7 @@ async function main(): Promise<void> {
 }
 
 /**
- * The Mac app writes JSON lines on stdin: keychain answers, which may come while the engine is
+ * The app writes JSON lines on stdin: keychain answers, which may come while the engine is
  * still opening, then Sparkle's progress and the menu bar's Install. Returns where to send the
  * rest once the engine is open.
  */

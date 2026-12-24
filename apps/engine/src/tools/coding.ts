@@ -4,6 +4,7 @@ import { SubscriptionSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
+import { COMPUTER } from '../platform.js';
 import { sessionPath } from '../projects/paths.js';
 import type { Sandbox } from '../sandbox/sandbox.js';
 import { snapshotBefore } from '../snapshots/before.js';
@@ -33,8 +34,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
   return defineTool({
     name: 'coding_agent',
     group: 'coding',
-    description:
-      'Give a self-contained coding job to a coding agent (Claude Code, Codex or Antigravity, with the user’s own subscription). It works on this Mac, sandboxed to this project’s folder, and reports back. Describe the goal, the folder (relative to the project), and what done means.',
+    description: `Give a self-contained coding job to a coding agent (Claude Code, Codex or Antigravity, with the user’s own subscription). It works on this ${COMPUTER}, sandboxed to this project’s folder, and reports back. Describe the goal, the folder (relative to the project), and what done means.`,
     input: z.object({
       job: z.string().min(1).max(20_000),
       agent: SubscriptionSourceKind.optional(),
@@ -75,7 +75,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
           {
             type: 'text',
             text: [
-              `You are working for tippi on the user’s Mac, in the project folder ${root}.`,
+              `You are working for tippi on the user’s ${COMPUTER}, in the project folder ${root}.`,
               'A sandbox lets you change files only inside it. Install project packages locally (npm install, uv venv), not globally.',
               '',
               job,

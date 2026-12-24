@@ -2,6 +2,7 @@
 import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui';
 import type { SearchHit } from '@tippi/protocol';
 
+const platform = platformWords();
 const route = useRoute();
 const { agents } = useAgents();
 const { listed } = useSessions();
@@ -144,9 +145,9 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
   <UDashboardGroup unit="px" class="flex-col bg-(--app) text-[13px]">
     <!-- The top row never moves: the logo and toggle, then the page's own bar, such as its open
          chats. Collapsing the sidebar widens only the panel under it. -->
-    <div class="flex shrink-0 lg:h-10">
+    <div class="flex min-h-(--window-row) shrink-0 lg:h-10">
       <SidebarHeader v-model:collapsed="sidebarCollapsed" class="w-60 shrink-0 max-lg:hidden" />
-      <div id="top-bar" class="min-w-0 flex-1 lg:pe-2" />
+      <div id="top-bar" class="min-w-0 flex-1 pe-(--window-end) max-lg:ps-(--window-start) lg:pe-[max(8px,var(--window-end,0px))]" />
     </div>
     <div class="flex min-h-0 flex-1">
       <UDashboardSidebar
@@ -174,13 +175,13 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
         <template v-else>
           <div class="mt-1 flex flex-col gap-px">
             <SidebarLink icon="i-tabler-edit" label="New chat" to="/">
-              <UKbd value="⌘N" />
+              <UKbd :value="platform.shortcut('N')" />
             </SidebarLink>
             <SidebarLink icon="i-tabler-plug-connected" label="Connectors" to="/connectors">
               <span v-if="connectorCount" class="text-[11px] text-(--text-3)">{{ connectorCount }}</span>
             </SidebarLink>
             <SidebarLink icon="i-tabler-search" label="Search" @click="searchOpen = true">
-              <UKbd value="⌘K" />
+              <UKbd :value="platform.shortcut('K')" />
             </SidebarLink>
           </div>
 
@@ -208,7 +209,7 @@ onScopeDispose(() => window.removeEventListener('tippi-open', openFromNotificati
               />
             </span>
             <span class="flex min-w-0 flex-col leading-[15px]">
-              <span class="truncate text-[12px] font-medium text-(--text)">This Mac</span>
+              <span class="truncate text-[12px] font-medium text-(--text)">This {{ platform.computer }}</span>
               <span class="truncate text-[11px] text-(--text-3)">
                 {{ connected ? 'Local · not synced' : 'Reconnecting…' }}
               </span>

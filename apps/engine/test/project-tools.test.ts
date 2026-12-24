@@ -119,15 +119,19 @@ describe('undo through the agent’s tools (WS-11)', () => {
     rmSync(join(root, 'shared/mine'));
   });
 
-  it('stops what commands left running, when asked', async () => {
-    const ran = (await call('run_command', {
-      command: 'sleep 30 >/dev/null 2>&1 & echo $!',
-    })) as { output: string };
-    const background = Number(ran.output.trim());
-    expect(() => process.kill(background, 0)).not.toThrow();
-    await call('stop_background_processes', {});
-    expect(() => process.kill(background, 0)).toThrow();
-  });
+  // On Windows nothing is left running: a command's own end takes it along.
+  it.skipIf(process.platform === 'win32')(
+    'stops what commands left running, when asked',
+    async () => {
+      const ran = (await call('run_command', {
+        command: 'sleep 30 >/dev/null 2>&1 & echo $!',
+      })) as { output: string };
+      const background = Number(ran.output.trim());
+      expect(() => process.kill(background, 0)).not.toThrow();
+      await call('stop_background_processes', {});
+      expect(() => process.kill(background, 0)).toThrow();
+    },
+  );
 
   it('reads and writes a folder the project added, by its full path, and undoes the write', async () => {
     const site = await realpath(mkdtempSync(join(tmpdir(), 'tippi-site-')));

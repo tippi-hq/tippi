@@ -173,6 +173,8 @@ export const Approval = z.object({
     handover: Handover.optional(),
     /** A locked PDF the user unlocks by typing its password on the card (TP-308). */
     unlock: z.object({ path: z.string() }).optional(),
+    /** A program the call needs, which is installed on the user's computer once they say so. */
+    install: z.literal('chrome').optional(),
   }),
   /** `expired`: the agent stopped waiting before the user decided, so nothing was done. */
   status: z.enum(['pending', 'approved', 'declined', 'done', 'expired']),

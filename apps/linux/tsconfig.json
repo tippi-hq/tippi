@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023"],
+    "types": [
+      "@girs/gjs",
+      "@girs/gjs/dom",
+      "@girs/gtk-4.0",
+      "@girs/secret-1",
+      "@girs/soup-3.0",
+      "@girs/webkit-6.0"
+    ],
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

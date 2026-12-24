@@ -423,6 +423,8 @@ export class Snapshots {
     await mkdir(join(git.store, 'info'), { recursive: true });
     await git.run(['init', '--bare', '--quiet'], { GIT_WORK_TREE: '' });
     await git.run(['config', 'gc.auto', '0']);
+    // Without it, Windows can't keep files whose whole path passes 260 characters.
+    await git.run(['config', 'core.longpaths', 'true']);
     await writeFile(join(git.store, 'info', 'exclude'), `${EXCLUDE.join('\n')}\n`);
     // Byte for byte: no line-ending, encoding or filter changes from the project's own
     // .gitattributes, which would come back different on restore.

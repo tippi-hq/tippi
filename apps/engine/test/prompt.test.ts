@@ -13,6 +13,7 @@ import {
   PDF_LEFT_OUT,
 } from '../src/chat/prompt.js';
 import type { Db } from '../src/db/database.js';
+import { COMPUTER } from '../src/platform.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { freshDatabase } from './databases.js';
 import { LOCKED_PDF, pdfOf } from './pdfs.js';
@@ -282,7 +283,7 @@ describe('scheduled jobs in the conversation', () => {
     };
     const messages = await conversation(withJob, 'tenant', userMessage([]));
     expect(messages[1]?.content).toBe(
-      `[Scheduled job 01M9X9PCBF0A3H1PKKWCM3GJA9 "Stretch reminder", now deleted, cron 30 8 * * 1,4 on the Mac's clock, if missed: skip]`,
+      `[Scheduled job 01M9X9PCBF0A3H1PKKWCM3GJA9 "Stretch reminder", now deleted, cron 30 8 * * 1,4 on the ${COMPUTER}'s clock, if missed: skip]`,
     );
   });
 });
@@ -297,8 +298,8 @@ describe("the agent's sense of time", () => {
   it("gives the Mac's local time and zone, and never asks the user for theirs", () => {
     process.env.TZ = 'America/New_York';
     expect(localNow(Date.UTC(2026, 11, 17, 6, 46)).split('\n')).toEqual([
-      "It is now Thursday, 17 December 2026 at 01:46 on the user's Mac (America/New_York, UTC-05:00).",
-      "Times the user gives are on this Mac's clock unless they name a place. Never ask for their time zone.",
+      `It is now Thursday, 17 December 2026 at 01:46 on the user's ${COMPUTER} (America/New_York, UTC-05:00).`,
+      `Times the user gives are on this ${COMPUTER}'s clock unless they name a place. Never ask for their time zone.`,
     ]);
   });
 });

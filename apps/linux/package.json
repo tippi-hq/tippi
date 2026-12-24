@@ -1,0 +1,25 @@
+{
+  "name": "@tippi/linux",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --target=firefox91 --external:gi://* --external:system --minify-syntax --legal-comments=none --outfile=dist/tippi.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:app": "test/run.sh"
+  },
+  "dependencies": {
+    "@tippi/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@girs/gjs": "5.6.0",
+    "@girs/gtk-4.0": "5.6.0",
+    "@girs/secret-1": "5.6.0",
+    "@girs/soup-3.0": "5.6.0",
+    "@girs/webkit-6.0": "5.6.0",
+    "esbuild": "0.28.2"
+  }
+}

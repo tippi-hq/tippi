@@ -227,7 +227,7 @@ onMounted(() =>
           <div class="tp-stagger mx-auto flex w-full max-w-180 flex-col gap-5 px-8 pt-5 pb-14 max-md:px-3.5">
             <p class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 text-[12.5px] text-(--text-3)">
               <UIcon name="i-tabler-shield-check" class="size-3.5" />
-              <span v-if="setup.hasKey">Apps connect through Composio with your own key, straight from {{ thisMac }}.</span>
+              <span v-if="setup.hasKey">Apps connect through Composio with your own key, straight from {{ thisComputer }}.</span>
               <span v-else>Add your own Composio key to connect apps. The tippi relay isn’t available yet.</span>
               <button
                 type="button"

@@ -2,6 +2,7 @@ import type { KeyObject } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   Build,
+  type FeedFile,
   ForcedReason,
   type PendingUpdate,
   type ShellLine,
@@ -18,6 +19,7 @@ import { parseJson } from '../db/json.js';
 import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
 import type { StepGate } from '../tasks/step-gate.js';
+import type { AppPackages } from './app-package.js';
 import { type EngineFolders, fetchManifest } from './feed.js';
 
 const SETTING = 'updates';
@@ -27,7 +29,17 @@ const Saved = z.object({
   seenBuild: Build,
   checkedAt: z.number().int().nullable(),
   /** Written as a forced update installs, so the banner after the restart can say why. */
-  installing: z.object({ build: Build, forced: ForcedReason.nullable() }).nullable(),
+  installing: z
+    .object({
+      build: Build,
+      forced: ForcedReason.nullable(),
+      /** The app it brings, where the engine fetched that itself, and how often it was tried. */
+      app: Build.optional(),
+      tries: z.number().int().optional(),
+    })
+    .nullable(),
+  /** An app that would not install, so it isn't tried over and over. */
+  failedApp: Build.optional(),
 });
 type Saved = z.infer<typeof Saved>;
 
@@ -42,6 +54,8 @@ const DRAIN_MS = 30_000;
 const RETRY_SAFE_POINT_MS = 60_000;
 /** If the app has not restarted the engine by then, carry on and let the user try again. */
 const RESTART_TIMEOUT_MS = 120_000;
+/** One app install may be cut short, by a quit or a power cut. Twice, and it is the app. */
+const APP_TRIES = 2;
 
 export interface UpdaterDeps {
   db: Db;
@@ -50,7 +64,12 @@ export interface UpdaterDeps {
   tenantId: string;
   release: { version: string; build: number; shellBuild: number | undefined };
   feedUrl: string | undefined;
+  /** The app was started by its updater, so an install that didn't happen has failed. */
+  updaterDone: boolean;
+  /** Whose releases to follow (SYSTEM). */
+  system: string | undefined;
   folders: EngineFolders;
+  packages: AppPackages;
   key: KeyObject;
   fetch: typeof fetch;
   gate: StepGate;
@@ -58,8 +77,9 @@ export interface UpdaterDeps {
 
 /**
  * Keeps tippi up to date. The engine, web UI and roles update on their own: the new build is
- * downloaded and verified, then the Mac app swaps engines at a safe point. When a build needs a
- * newer app, Sparkle (driven through the app) replaces the whole app and restarts it.
+ * downloaded and verified, then the app swaps engines at a safe point. When a build needs a newer
+ * app, the whole app is replaced and restarts: by Sparkle on a Mac, driven through the app. On
+ * Windows and Linux the engine downloads and verifies the new app, and the app puts it in place.
  */
 export class Updater {
   #state: UpdateState = { kind: 'idle' };
@@ -72,12 +92,14 @@ export class Updater {
   #installAsked = false;
   /** The update that needs a new app, while Sparkle looks for, fetches and unpacks it. */
   #pendingApp: PendingUpdate | undefined;
+  /** The new app, where the engine fetched it itself. */
+  #app: { file: string; build: number } | undefined;
   #menu = '';
   readonly #stopped = new AbortController();
 
   constructor(private readonly deps: UpdaterDeps) {}
 
-  /** Whether this engine can update: it runs in the Mac app, from a release, with a feed. */
+  /** Whether this engine can update: it runs in tippi's app, from a release, with a feed. */
   get enabled(): boolean {
     const { feedUrl, release } = this.deps;
     return (
@@ -88,7 +110,7 @@ export class Updater {
     );
   }
 
-  /** Start updating through the Mac app, which gets `send`'s lines on stdout. */
+  /** Start updating through the app, which gets `send`'s lines on stdout. */
   async start(send: (line: UpdateLine) => void): Promise<void> {
     this.#send = send;
     const { folders, release } = this.deps;
@@ -100,15 +122,28 @@ export class Updater {
       log.warn('updates.rolled_back', { build, running: release.build });
       this.#state = { kind: 'rolled-back', build };
     }
+    const { installing } = await this.#settings();
+    const tried = this.deps.updaterDone || (installing?.tries ?? 1) >= APP_TRIES;
+    if (installing?.app && installing.app > (release.shellBuild ?? 0) && tried) {
+      // The app restarted, and is still the old one.
+      await this.#giveUpOnApp(installing.app, installing.build);
+    }
     await folders.prune(release.build);
     await this.#publish();
     if (!this.enabled) return;
-    void this.check();
+    this.#checkByItself();
     this.#timer = setInterval(() => {
       const checkedAt = this.#saved?.checkedAt ?? 0;
-      if (this.deps.clock.now() - checkedAt >= CHECK_EVERY_MS) void this.check();
+      if (this.deps.clock.now() - checkedAt >= CHECK_EVERY_MS) this.#checkByItself();
     }, TICK_MS);
     this.#timer.unref();
+  }
+
+  #checkByItself(): void {
+    this.check().catch((error: unknown) => {
+      log.error('updates.check_crashed', error);
+      this.#state = { kind: 'check-failed' };
+    });
   }
 
   stop(): void {
@@ -143,6 +178,8 @@ export class Updater {
     await this.#save({ install });
     await this.#publish();
     if (install === 'auto' && this.#state.kind === 'ready') await this.install();
+    // One that was left for when the user quits now waits for the user.
+    if (install === 'ask' && this.#app) this.#tell({ event: 'update', action: 'keep-app' });
   }
 
   /** The user has seen the Updated banner. */
@@ -156,14 +193,14 @@ export class Updater {
    * then is a build the app could not start downloaded again, so a bad build never loops.
    */
   async check(byUser = false): Promise<void> {
-    const { feedUrl, key, fetch, release, folders } = this.deps;
+    const { feedUrl, key, fetch, release, folders, packages, system } = this.deps;
     const busy = ['checking', 'downloading', 'waiting', 'installing'].includes(this.#state.kind);
     if (!this.enabled || feedUrl === undefined || busy) return;
     if (byUser && this.#state.kind === 'rolled-back') await folders.remove(this.#state.build);
     await this.#set({ kind: 'checking' });
     let manifest: UpdateManifest;
     try {
-      manifest = await fetchManifest(feedUrl, key, fetch);
+      manifest = await fetchManifest(feedUrl, key, fetch, system);
     } catch (error) {
       log.warn('updates.check_failed', {
         reason: error instanceof Error ? error.message : 'unknown',
@@ -183,6 +220,11 @@ export class Updater {
     }
     const update = pending(manifest, release);
     log.info('updates.found', { build: update.build, restart: update.restart });
+    this.#app = undefined;
+    if (update.restart && manifest.app) {
+      await this.#fetchApp(feedUrl, update, manifest.app, manifest.shell.build, byUser);
+      return;
+    }
     if (update.restart) {
       // Sparkle finds the app in its own feed and reports back on stdin.
       this.#appReady = false;
@@ -191,6 +233,7 @@ export class Updater {
       this.#tell({ event: 'update', action: 'check-app' });
       return;
     }
+    await packages.clear();
     if (!staged.some((each) => each.build === update.build)) {
       await this.#set({ kind: 'downloading', update, progress: 0 });
       try {
@@ -210,11 +253,53 @@ export class Updater {
     if (await this.#installsItself(update)) await this.install();
   }
 
+  /** Get the whole app ready, where that is the engine's work. */
+  async #fetchApp(
+    feedUrl: string,
+    update: PendingUpdate,
+    app: FeedFile,
+    build: number,
+    byUser: boolean,
+  ): Promise<void> {
+    if (byUser) await this.#save({ failedApp: undefined, installing: null });
+    else if ((await this.#settings()).failedApp === build) {
+      await this.#set({ kind: 'rolled-back', build: update.build });
+      return;
+    }
+    await this.#set({ kind: 'downloading', update, progress: 0 });
+    try {
+      const { packages, fetch } = this.deps;
+      const file = await packages.fetch(feedUrl, app, fetch, (progress) => {
+        void this.#set({ kind: 'downloading', update, progress });
+      });
+      this.#app = { file, build };
+    } catch (error) {
+      log.warn('updates.download_failed', {
+        build: update.build,
+        reason: error instanceof Error ? error.message : 'unknown',
+      });
+      await this.#set({ kind: 'download-failed', update });
+      return;
+    }
+    await this.#set({ kind: 'ready', update });
+    if (update.forced) await this.install();
+    else if (await this.#installsItself(update)) {
+      this.#tell({ event: 'update', action: 'install-app-on-quit', file: this.#app.file });
+    }
+  }
+
+  async #giveUpOnApp(app: number, build: number): Promise<void> {
+    log.warn('updates.app_failed', { build, app });
+    this.#app = undefined;
+    await this.#save({ failedApp: app, installing: null });
+    await this.#set({ kind: 'rolled-back', build });
+  }
+
   /** The user's go-ahead: install the ready update at the next safe point. Returns at once. */
   async install(): Promise<void> {
     if (this.#state.kind !== 'ready') return;
     const { update } = this.#state;
-    if (update.restart && !this.#appReady) {
+    if (update.restart && !this.#appReady && !this.#app) {
       this.#installAsked = true;
       await this.#set({ kind: 'downloading', update, progress: null });
       this.#tell({ event: 'update', action: 'download-app' });
@@ -223,12 +308,16 @@ export class Updater {
     this.#startInstall(update);
   }
 
-  /** A line from the Mac app on stdin. */
+  /** A line from the app on stdin. */
   async fromShell(line: Exclude<ShellLine, { event: 'keychain' }>): Promise<void> {
     if (line.event === 'install-update') return this.install();
+    const { state } = line;
+    if (this.#app && state.kind === 'failed') {
+      if (this.#state.kind !== 'ready' && this.#state.kind !== 'installing') return;
+      return this.#giveUpOnApp(this.#app.build, this.#state.update.build);
+    }
     const update = this.#pendingApp;
     if (!update) return;
-    const { state } = line;
     switch (state.kind) {
       case 'found':
         await this.#set({ kind: 'ready', update });
@@ -290,10 +379,19 @@ export class Updater {
       if (this.#state.kind !== 'waiting') return;
     }
     if (this.#state.kind !== 'waiting') return;
-    await this.#save({ installing: { build: update.build, forced: update.forced } });
+    const app = this.#app;
+    const last = (await this.#settings()).installing;
+    const tries = app && last?.app === app.build ? (last.tries ?? 1) + 1 : 1;
+    await this.#save({
+      installing: { build: update.build, forced: update.forced, app: app?.build, tries },
+    });
     await this.#set({ kind: 'installing', update });
     log.info('updates.installing', { build: update.build, restart: update.restart });
-    this.#tell({ event: 'update', action: update.restart ? 'install-app' : 'restart-engine' });
+    this.#tell({
+      event: 'update',
+      action: update.restart ? 'install-app' : 'restart-engine',
+      file: app?.file,
+    });
     // The app stops this engine now. If it doesn't, let work go on and the user try again.
     setTimeout(() => {
       if (this.#stopped.signal.aborted || this.#state.kind !== 'installing') return;

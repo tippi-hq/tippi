@@ -1,21 +1,11 @@
 <script setup lang="ts">
 import { TEXT_ZOOM } from '~/composables/usePreferences';
 
-interface PageZoomHandler {
-  postMessage(zoom: number): void;
-}
-
 /** The design's phone text is this much larger than its 13px on a computer. Not to be pinched, like any app. */
 const PHONE_SCALE = 15 / 14;
 
-/** The Mac app's native zoom (PageZoomBridge in the Swift shell). */
-function pageZoom(): PageZoomHandler | undefined {
-  const page = window as { webkit?: { messageHandlers?: { pageZoom?: PageZoomHandler } } };
-  return page.webkit?.messageHandlers?.pageZoom;
-}
-
-// Text size scales the whole window, since every size in the design is set in pixels. The Mac
-// app zooms natively; CSS zoom is the fallback in a browser, where popovers land off their anchor.
+// Text size scales the whole window, since every size in the design is set in pixels. The app
+// zooms natively; CSS zoom is the fallback in a browser, where popovers land off their anchor.
 // On a phone the page is laid out for a narrower screen instead, and drawn larger.
 const { textSize } = usePreferences();
 if (onPhone) {
@@ -35,7 +25,7 @@ const pageKey = ({ path }: { path: string }) => (isChatScreen(path) ? path : `${
 watchEffect(() => {
   if (onPhone) return;
   const zoom = TEXT_ZOOM[textSize.value];
-  const handler = pageZoom();
+  const handler = shellHandler<number>('pageZoom');
   if (handler) handler.postMessage(zoom);
   else document.documentElement.style.zoom = String(zoom);
 });
@@ -51,6 +41,8 @@ document.addEventListener('focusin', (event) => {
   field.setAttribute('autocorrect', 'off');
   field.setAttribute('autocapitalize', 'off');
 });
+
+useWindowFrame(() => TEXT_ZOOM[textSize.value]);
 </script>
 
 <template>

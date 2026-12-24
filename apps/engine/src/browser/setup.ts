@@ -1,6 +1,5 @@
 import { mkdir, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { type BrowsersLine, FINAL_TASK_STATES, type Task } from '@tippi/protocol';
 import { ApprovalError, type Approvals } from '../chat/approvals.js';
 import type { ChatStore } from '../chat/chat-store.js';
@@ -13,17 +12,27 @@ import { addedFolders } from '../projects/added-folders.js';
 import type { ProjectFiles } from '../projects/files.js';
 import type { EngineTool, ToolContext } from '../tools/tool.js';
 import { Browsers } from './browsers.js';
-import { ChromeInstall } from './chrome.js';
+import { ChromeInstall, type ChromeSystem } from './chrome.js';
+import { linuxChrome } from './chrome-linux.js';
+import { macChrome } from './chrome-mac.js';
+import { windowsChrome } from './chrome-windows.js';
 import { launchChrome } from './launch.js';
 import { browserTools, within } from './tools.js';
 import { copyForUpload } from './transfers.js';
 
 const UPDATE_CHECK_MS = 24 * 60 * 60_000;
 
+const SYSTEM: ChromeSystem =
+  process.platform === 'darwin'
+    ? macChrome
+    : process.platform === 'win32'
+      ? windowsChrome
+      : linuxChrome;
+
 export interface BrowserSetupDeps {
   /** tippi's own folder, where Chrome copies and profiles live. */
   home: string;
-  /** The browser runs on this Mac, whose one tenant is the install's. */
+  /** The browser runs on this computer, whose one tenant is the install's. */
   tenantId: string;
   db: Db;
   clock: Clock;
@@ -39,31 +48,39 @@ export interface BrowserSetup {
   tools: EngineTool[];
   /** Find Chrome, end handovers a restart cut short, and check daily for a newer download. */
   start(): Promise<void>;
-  /** Tell the Mac app's menu bar which projects' browsers run, now and on every change. */
+  /** Tell the app's menu which projects' browsers run, now and on every change. */
   toShell(deliver: (line: BrowsersLine) => void): void;
   close(): Promise<void>;
 }
 
-/** The agents' browser on this Mac (TP-301), wired to approvals, tasks and the chat. */
+/** The agents' browser on this computer (TP-301), wired to approvals, tasks and the chat. */
 export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
   const { tenantId, events, approvals } = deps;
   let updateCheck: NodeJS.Timeout | undefined;
   const chrome = new ChromeInstall({
     dir: join(deps.home, 'browser', 'chrome'),
-    installed: [
-      '/Applications/Google Chrome.app',
-      join(homedir(), 'Applications', 'Google Chrome.app'),
-    ],
+    system: SYSTEM,
     clock: deps.clock,
-    onChange: (setup) => events.emit({ tenantId, event: { type: 'browser.setup', setup } }),
+    onChange: (setup) => {
+      events.emit({ tenantId, event: { type: 'browser.setup', setup } });
+      if (setup.state === 'ready') void answerInstalls();
+    },
   });
-  /** A handover the page moved past: approved for that call only. */
-  const handoverDone = (approvalId: string) => {
+  /** A question that answered itself, such as a handover the page moved past: for that call only. */
+  const settle = (approvalId: string) => {
     approvals.decide(tenantId, approvalId, { decision: 'approve', once: true }).catch((error) => {
       // Answered meanwhile, by the user or because the task ended: nothing is left to end.
       if (error instanceof ApprovalError) return;
-      log.error('browser.handover_end_failed', error, { approvalId });
+      log.error('browser.question_end_failed', error, { approvalId });
     });
+  };
+  /** Chrome is there, whoever got it: no chat has to ask for it any more. */
+  const answerInstalls = async () => {
+    try {
+      for (const { id } of await approvals.pendingOf(tenantId, 'install')) settle(id);
+    } catch (error) {
+      log.error('browser.installs_unanswered', error);
+    }
   };
   const browsers = new Browsers({
     chrome,
@@ -72,7 +89,7 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
     downloads: (projectId) => downloadsIn(deps.files.root(projectId)),
     clock: deps.clock,
     onState: (browser) => events.emit({ tenantId, event: { type: 'browser', browser } }),
-    onHandoverDone: handoverDone,
+    onHandoverDone: settle,
   });
 
   const announced = new Set<string>();
@@ -88,7 +105,10 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
         agentId: context.agentId,
         taskId: null,
         replyTo: null,
-        content: 'I need a browser for this. Downloading Chrome first, it is a one-time step.',
+        content:
+          SYSTEM.get.kind === 'install'
+            ? 'I need a browser for this. Installing Google Chrome on this PC first, it is a one-time step.'
+            : 'I need a browser for this. Downloading Chrome first, it is a one-time step.',
         attachments: [],
         status: 'complete',
         parts: [{ type: 'chrome-download' }],
@@ -101,10 +121,10 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
   /** A project path, or an absolute path in a folder the project added: a copy of it. */
   const uploadable = async (where: { projectId: string; taskId: string }, path: string) => {
     const { projectId, taskId } = where;
-    const roots = path.startsWith('/')
+    const roots = isAbsolute(path)
       ? (await addedFolders(deps.db, projectId)).map((folder) => folder.path)
       : [deps.files.root(projectId)];
-    const full = path.startsWith('/') ? path : deps.files.resolve(projectId, path);
+    const full = isAbsolute(path) ? path : deps.files.resolve(projectId, path);
     for (const root of roots) {
       const real = await within(root, full);
       if (real) return copyForUpload(real, join(uploads, taskId));
@@ -135,15 +155,21 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
     tools: browserTools({
       browsers,
       chrome,
-      available: process.platform === 'darwin',
       announceDownload,
+      ...(SYSTEM.get.kind === 'install' && {
+        toInstall: async () => {
+          const { state, blocked } = await chrome.refresh();
+          // Blocked by a policy, it isn't offered; on its way already, it was asked for.
+          return state === 'ready' || state === 'downloading' || blocked ? undefined : 'chrome';
+        },
+      }),
       uploadable,
     }),
     start: async () => {
       // The browser didn't outlive the engine: a handover it had is over, an upload it had gone.
-      for (const approval of await approvals.pendingHandovers(tenantId)) handoverDone(approval.id);
+      for (const { id } of await approvals.pendingOf(tenantId, 'handover')) settle(id);
       await rm(uploads, { recursive: true, force: true });
-      if (process.platform !== 'darwin') return;
+      await chrome.removeLeftovers();
       const check = () =>
         chrome
           .checkForUpdate()

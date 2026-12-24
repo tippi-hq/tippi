@@ -88,7 +88,7 @@ const placeholder = computed(() => {
   if (archived.value) return 'This chat is archived';
   if (agent.value?.status === 'paused') return `${agent.value.name} is paused`;
   if (switchedOff.value && agent.value && project.value) return `${agent.value.name} is switched off in ${project.value.name}`;
-  if (onPhone && offline.value) return 'Message sends when your Mac is back';
+  if (onPhone && offline.value) return 'Message sends when your computer is back';
   return undefined;
 });
 const agentLabel = computed(() => {
@@ -444,7 +444,7 @@ onUnmounted(() => {
               @cancel="act(() => outbox.drop(message.id))"
             />
             <p v-if="isMissing" class="text-center text-[12.5px] text-(--text-3)">
-              This chat isn’t on your phone yet. It opens when your Mac is back.
+              This chat isn’t on your phone yet. It opens when your computer is back.
             </p>
           </div>
         </div>

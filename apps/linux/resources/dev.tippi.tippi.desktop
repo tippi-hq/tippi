@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=tippi
+Comment=Hire AI agents that work on your computer
+Exec=tippi
+Icon=dev.tippi.tippi
+Categories=Utility;
+StartupWMClass=dev.tippi.tippi

@@ -1,0 +1,104 @@
+# The system libraries the AppImage may carry, by Ubuntu source package, each with the licence its
+# library is under (its package may hold tools under others). scripts/notices.mjs fails the build on
+# one that isn't here: read its licence before adding it. LGPL and MPL are allowed here only, see
+# AGENTS.md > Dependencies. Never one that is only GPL: resources/no-gpl.c stands in for those.
+apparmor LGPL-2.1+
+brotli MIT
+bzip2 bzip2-1.0.6
+cairo LGPL-2.1 or MPL-1.1
+dbus AFL-2.1 or GPL-2+
+e2fsprogs MIT (libcom_err)
+elfutils LGPL-3+ or GPL-2+
+enchant-2 LGPL-2.1+
+flac BSD-3-Clause
+fribidi LGPL-2.1+
+gcc-12 GPL-3+ with the GCC runtime exception
+gcc-14 GPL-3+ with the GCC runtime exception
+gdk-pixbuf LGPL-2.1+
+gjs MIT
+glib-networking LGPL-2.1+
+glib2.0 LGPL-2.1+
+gmp LGPL-3+ or GPL-2+
+gnutls28 LGPL-2.1+
+gobject-introspection LGPL-2+
+graphene MIT
+graphite2 LGPL-2.1+ or MPL-1.1+
+gst-plugins-bad1.0 LGPL-2.1+
+gst-plugins-base1.0 LGPL-2.1+
+gst-plugins-good1.0 LGPL-2.1+
+gstreamer1.0 LGPL-2.1+
+gtk4 LGPL-2.1+
+harfbuzz MIT
+hyphen LGPL-2.1+ or MPL-1.1+
+icu Unicode-DFS-2016
+keyutils LGPL-2+
+krb5 MIT
+lame LGPL-2+
+lcms2 MIT
+lerc Apache-2.0
+libasyncns LGPL-2.1+
+libbsd BSD-3-Clause
+libcap2 BSD-3-Clause
+libdatrie LGPL-2.1+
+libdeflate MIT
+libepoxy MIT
+libevdev MIT
+libffi MIT
+libgcrypt20 LGPL-2.1+
+libgpg-error LGPL-2.1+
+libgudev LGPL-2.1+
+libidn2 LGPL-3+ or GPL-2+
+libjpeg-turbo IJG and BSD-3-Clause
+libmanette LGPL-2.1+
+libmd BSD-3-Clause
+libogg BSD-3-Clause
+libpng1.6 libpng-2.0
+libpsl MIT
+libseccomp LGPL-2.1
+libsecret LGPL-2.1+
+libselinux Public domain
+libsndfile LGPL-2.1+
+libsoup3 LGPL-2+
+libtasn1-6 LGPL-2.1+
+libthai LGPL-2.1+
+libunistring LGPL-3+ or GPL-2+
+libunwind MIT
+libvorbis BSD-3-Clause
+libvpx BSD-3-Clause
+libwebp BSD-3-Clause
+libxau MIT
+libxcb MIT
+libxcursor MIT
+libxdamage MIT
+libxdmcp MIT
+libxext MIT
+libxfixes MIT
+libxi MIT
+libxinerama MIT
+libxkbcommon MIT
+libxml2 MIT
+libxrandr MIT
+libxrender MIT
+libxslt MIT
+libzstd BSD-3-Clause
+lz4 BSD-2-Clause
+mozjs115 MPL-2.0
+mozjs91 MPL-2.0
+mpg123 LGPL-2.1
+nettle LGPL-3+ or GPL-2+
+nghttp2 MIT
+opus BSD-3-Clause
+orc BSD-3-Clause
+p11-kit BSD-3-Clause
+pango1.0 LGPL-2+
+pcre2 BSD-3-Clause
+pcre3 BSD-3-Clause
+pixman MIT
+sqlite3 Public domain
+tiff libtiff
+util-linux LGPL-2.1+
+wayland MIT
+webkit2gtk LGPL-2.1+ and BSD-2-Clause
+woff2 MIT
+xdg-dbus-proxy LGPL-2.1+
+xz-utils Public domain

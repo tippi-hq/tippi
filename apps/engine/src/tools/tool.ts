@@ -79,6 +79,11 @@ export interface EngineTool<Input = unknown> {
     handover?(input: Input, context: ToolContext): Promise<Handover>;
     /** The call asks the user to type a locked PDF's password on its card. */
     unlock?(input: Input): { path: string };
+    /**
+     * The program this call would install first, if it is missing: then it asks, whatever the mode,
+     * once per task. A tool with this asks about nothing else.
+     */
+    install?(): Promise<'chrome' | undefined>;
     /** More scope keys whose refusal in the chat refuses this call too. */
     refusedBy?(input: Input): string[];
     /** Every call asks, whatever the mode, and the answer holds for that call only. */
@@ -110,7 +115,7 @@ export function isGated(tool: EngineTool): boolean {
 function takesFlag(tool: EngineTool): boolean {
   const own = Fields.safeParse(tool.inputSchema?.properties);
   const ownFlag = own.success && Object.hasOwn(own.data, ASK_FIRST);
-  return isGated(tool) && !tool.askFirst?.once && !ownFlag;
+  return isGated(tool) && !tool.askFirst?.once && !tool.askFirst?.install && !ownFlag;
 }
 
 /**

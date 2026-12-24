@@ -1,4 +1,5 @@
 import { phoneLink } from '@tippi/sdk';
+import { platformWords } from './shell.js';
 
 const app = phoneLink();
 
@@ -6,7 +7,7 @@ const app = phoneLink();
 export const onPhone = app !== undefined;
 
 /** What a page calls the computer it runs on: a phone shows the same page from elsewhere. */
-export const thisMac = onPhone ? 'your Mac' : 'this Mac';
+export const thisComputer = `${onPhone ? 'your' : 'this'} ${platformWords(onPhone ? 'phone' : undefined).computer}`;
 
 /** Whether a path is one of the chat screens. They read themselves again, and say when they can't. */
 export const isChatScreen = (path: string) => /^\/($|chats?($|\/))/.test(path);

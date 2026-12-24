@@ -22,8 +22,8 @@ const context: ToolContext = {
 function setup(
   options: {
     chrome?: 'present' | 'missing' | 'cancelled';
-    available?: boolean;
     downloading?: Promise<void>;
+    asks?: boolean;
   } = {},
 ) {
   let present = options.chrome !== 'missing' && options.chrome !== 'cancelled';
@@ -51,7 +51,7 @@ function setup(
         return '160.0.0.0';
       },
     },
-    available: options.available ?? true,
+    ...(options.asks && { toInstall: async () => (present ? undefined : ('chrome' as const)) }),
     announceDownload: async (each) => void announced.push(each.taskId),
     uploadable: async (_where, path) => `/project/${path}`,
   });
@@ -137,16 +137,24 @@ describe('browser tools', () => {
     expect(launched).toEqual([]);
   });
 
+  it('installs Chrome only through the call that asks the user, where it is installed', async () => {
+    const { tool, run, announced } = start({ chrome: 'missing', asks: true });
+    await expect(run('browser_snapshot', {})).rejects.toThrow('browser_open asks the user');
+    expect(announced).toEqual([]);
+    expect(await tool('browser_open').askFirst?.install?.()).toBe('chrome');
+    // The gate asked, and the user clicked.
+    await run('browser_open', { url: 'https://shop.example/' });
+    expect(announced).toEqual(['task-1']);
+    expect(await tool('browser_open').askFirst?.install?.()).toBeUndefined();
+    // Where a copy is downloaded for tippi alone, nothing asks.
+    expect(start().tool('browser_open').askFirst).toBeUndefined();
+  });
+
   it('tells the agent when the user cancelled the Chrome download', async () => {
     const { run } = start({ chrome: 'cancelled' });
     await expect(run('browser_open', { url: 'https://shop.example/' })).rejects.toThrow(
       'cancelled the Chrome download',
     );
-  });
-
-  it('says the browser works only in the Mac app elsewhere', async () => {
-    const { run } = start({ available: false });
-    await expect(run('browser_open', { url: 'https://shop.example/' })).rejects.toThrow('Mac app');
   });
 
   it('works only inside a project', async () => {

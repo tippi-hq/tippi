@@ -10,7 +10,7 @@ import type {
   RequestPermissionResponse,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import { killGroup } from '../sandbox/process-groups.js';
+import { killGroup, OWN_GROUP } from '../sandbox/process-groups.js';
 import type { Launch } from '../sandbox/sandbox.js';
 
 /** The agent process failed or refused; the message ends with the last line of its stderr. */
@@ -58,7 +58,7 @@ export class AcpAgent {
       cwd,
       env: launch.env,
       stdio: ['pipe', 'pipe', 'pipe'],
-      detached: true,
+      ...OWN_GROUP,
     });
     this.#child = child;
     launch.started?.(child, () => this.busy);

@@ -276,7 +276,7 @@ Each journey lists its acceptance criteria.
 ### Browser
 *(Added 2026-12-22, from decisions of 2026-12-20, TP-301.)*
 - **BRW-1** Agents use websites through their own Chrome, in the background, without taking the user's focus. A live view in the chat shows what the agent does, and the user can pop it out into a window or stop it.
-- **BRW-2** tippi uses the installed Google Chrome with a separate profile per project. It downloads Chrome only if there is none or a policy blocks it, and says so first, with Cancel and Retry.
+- **BRW-2** tippi uses the installed Google Chrome with a separate profile per project. It downloads Chrome only if there is none or a policy blocks it, and says so first, with Cancel and Retry. On Windows it waits for the user's click, then runs Google's installer for that user, and not where a policy would block that Chrome too.
 - **BRW-3** Logins last across chats and restarts. They never leave the computer or server they were made on, and exports leave them out.
 - **BRW-4** Sign-ins, passkeys, one-time codes and human checks are handed to the user. The agent takes the tab back when the page moves on, or when the user hands it back. A handover has no timeout and raises an Approval needed notification. The user can take over from a paired phone too, except for passkeys. *(Changed 2026-12-24, TP-334.)*
 - **BRW-5** Downloads go to the project folder. Uploads come only from the project's folders.
@@ -384,7 +384,7 @@ Each journey lists its acceptance criteria.
   - The same settings as the computer. Actions tied to the computer say so.
 - **APP-3 (Web):** the same UI in the browser for cloud and self-hosted users. How a browser reaches the user's own server is open (section 11).
 - **APP-4 (Windows):** Windows 10 (1809 or later) and Windows 11. A thin native shell around the same web UI, with what APP-1 and APP-1a give on the Mac: tray icon, open at login, notifications, waking for jobs where the PC allows it, and updates. *(Added 2026-12-22.)*
-  - Commands always run sandboxed. Older Windows versions need one admin approval at setup. If it is refused, commands stay off and tippi says why.
+  - Commands always run sandboxed. They need one admin approval at setup. If it is refused, commands stay off and tippi says why.
 - **APP-5 (Linux):** the same, as one AppImage for every Linux system, from launch. *(Added 2026-12-22.)*
   - On first run, one admin prompt sets up the sandbox and waking for jobs. If it is refused, commands stay off and tippi says why.
   - On a desktop with no tray, the same list sits in the main window.
@@ -461,7 +461,7 @@ Each journey lists its acceptance criteria.
 | **M4: Teamwork** | Multi-agent, approvals in the chat. Proactivity, the trust ladder and budgets are deferred | J7 passes |
 | **M5: Relay and phones** | The relay, with pairing, direct links, file transfer, push and the Composio proxy, then the iPhone and Android apps | J9 passes on both phones |
 | **M6: Your own server** | Install and pairing, server projects, moving a project there | J10 passes |
-| **M7: Windows and Linux** | One shell bridge in the web UI, the Windows sandboxes, both apps built side by side and released together | J1–J5 and J8 pass on Windows 10, Windows 11 and the main Linux families |
+| **M7: Windows and Linux** | One shell bridge in the web UI, the Windows sandbox, both apps built side by side and released together | J1–J5 and J8 pass on Windows 10, Windows 11 and the main Linux families |
 | **Launch** | 30+ roles, docs, website | The four lead roles are polished. The others pass their evals |
 | **Later** | tippi's hosted cloud, with accounts | |
 
@@ -475,5 +475,5 @@ M5 to M7 aren't in a fixed order, except that phones and servers both need the r
 2. **Relay limits:** free-tier limits on the Composio proxy, and who pays for heavy local users.
 3. **Local telemetry:** opt-in anonymous usage stats, or none.
 4. **Task records:** on hold. This conflicts with the principles doc, which says every task ends with a record.
-5. **Windows 10 sandbox:** if it runs late, whether to hold the Windows and Linux release for it.
+5. **Windows sandbox:** if it runs late on Windows 10, whether to hold the Windows and Linux release for it.
 6. **Browser access to the user's own server:** it opens no ports, so APP-3 needs a way in, or waits for our hosted cloud.

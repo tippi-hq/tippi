@@ -6,6 +6,7 @@ import {
   writeReply,
 } from '../chat/chat-task.js';
 import { conversation, instructionsFor, projectBrief } from '../chat/prompt.js';
+import { COMPUTER } from '../platform.js';
 import type { TaskHandlers } from '../tasks/runner.js';
 import type { StageContext } from '../tasks/stage-context.js';
 import type { StageOutcome } from '../tasks/stage-machine.js';
@@ -57,7 +58,7 @@ async function runPrompt(
     agentId: null,
     taskId: null,
     replyTo: null,
-    content: `Scheduled run of the job "${job.name}" (job ${job.id}), due ${localDateTime(due, deps.jobs.zoneOf(job))} on ${job.timeZone ? `the ${job.timeZone} clock` : "the Mac's clock"}. Do this now:\n${job.instruction}`,
+    content: `Scheduled run of the job "${job.name}" (job ${job.id}), due ${localDateTime(due, deps.jobs.zoneOf(job))} on ${job.timeZone ? `the ${job.timeZone} clock` : `the ${COMPUTER}'s clock`}. Do this now:\n${job.instruction}`,
     parts: [],
     steps: [],
     attachments: [],

@@ -5,6 +5,7 @@ import type { ChatStore } from '../chat/chat-store.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
 import { type Tx, transaction } from '../db/transaction.js';
+import { COMPUTER } from '../platform.js';
 import type { ProjectStore } from '../projects/project-store.js';
 import { actionKey } from '../tasks/release-gate.js';
 import type { TaskStore } from '../tasks/task-store.js';
@@ -33,7 +34,7 @@ const When = z
         .string()
         .regex(LOCAL_DATE_TIME)
         .describe(
-          'Date and time as the job’s clock shows it, with no offset, e.g. 2026-12-18T09:00. That clock is this Mac’s unless timeZone names another.',
+          `Date and time as the job’s clock shows it, with no offset, e.g. 2026-12-18T09:00. That clock is this ${COMPUTER}’s unless timeZone names another.`,
         ),
     }),
     z.object({
@@ -51,7 +52,7 @@ const TimeZoneInput = z
   .string()
   .nullable()
   .describe(
-    'An IANA zone, only when the user names a place or zone ("3pm New York time"). Otherwise null: the job follows this Mac’s zone wherever the user is. Never ask the user for their time zone.',
+    `An IANA zone, only when the user names a place or zone ("3pm New York time"). Otherwise null: the job follows this ${COMPUTER}’s zone wherever the user is. Never ask the user for their time zone.`,
   );
 
 const JobId = z.string().describe('From list_jobs, or the job named in the chat');
@@ -77,7 +78,7 @@ function summary(job: ScheduledJob, zone: string) {
     agentId: job.agentId,
     instruction: job.instruction,
     rule: job.rule.kind === 'once' ? { at: local(job.rule.at) } : job.rule,
-    timeZone: job.timeZone ?? `this Mac’s zone (${zone})`,
+    timeZone: job.timeZone ?? `this ${COMPUTER}’s zone (${zone})`,
     ifMissed: job.ifMissed,
     status: job.status,
     nextRuns: job.nextRuns.map(local),
@@ -166,7 +167,9 @@ export function scheduleTools(deps: ScheduleToolDeps): EngineTool[] {
         ifMissed: z
           .enum(['run', 'skip'])
           .default('run')
-          .describe('If the Mac was asleep at run time: run late (default) or skip that run'),
+          .describe(
+            `If the ${COMPUTER} was asleep at run time: run late (default) or skip that run`,
+          ),
         agentId: z
           .string()
           .optional()

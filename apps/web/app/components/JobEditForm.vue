@@ -40,7 +40,7 @@ const preview = computed(() => {
   const { rule, timeZone, nextRuns } = read.value;
   const words = describeSchedule(rule, timeZone, calendar);
   const next = nextRuns[0];
-  return `${timeZone ? words : `${words}, ${thisMac}’s time`}.${next === undefined ? '' : ` Next: ${formatDay(next, calendar)}.`}`;
+  return `${timeZone ? words : `${words}, ${thisComputer}’s time`}.${next === undefined ? '' : ` Next: ${formatDay(next, calendar)}.`}`;
 });
 
 async function interpret(): Promise<InterpretedSchedule | undefined> {

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { access, constants } from 'node:fs/promises';
-import { userInfo } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -12,11 +12,13 @@ import type { Db } from '../db/database.js';
 import type { EngineEvents } from '../events.js';
 import { addedFolders } from '../projects/added-folders.js';
 import { bubblewrapCommand } from './bubblewrap.js';
+import { windowsCertificates } from './certificates.js';
 import { gitConfigFiles } from './git-config.js';
 import { CERTIFICATE_ENV, developerToolCache, NETWORK_ENV, userPath } from './process-env.js';
 import { type BackendCheck, Sandbox } from './sandbox.js';
 import { SANDBOX_EXEC, seatbeltCommand } from './seatbelt.js';
 import { sshConfigFiles } from './ssh-config.js';
+import { detectWindows } from './windows.js';
 
 const run = promisify(execFile);
 
@@ -31,6 +33,7 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
   const certificates = CERTIFICATE_ENV.flatMap((name) => network[name] ?? []);
   let included: Promise<string[]> | undefined;
   let sshIncluded: Promise<string[]> | undefined;
+  let settings: Promise<Record<string, string>> | undefined;
   return new Sandbox({
     folders: {
       home: config.userHome,
@@ -48,11 +51,16 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
       sshFiles: () => (sshIncluded ??= sshConfigFiles(config.userHome)),
     },
     events,
-    backend: detectBackend,
+    backend: () => detectBackend(config.userHome),
     path: () => userPath(),
     sshAgentSocket: process.env.SSH_AUTH_SOCK,
     lang: process.env.LANG,
-    network,
+    // Once per start: what the PC trusts rarely changes.
+    network: () =>
+      (settings ??=
+        process.platform === 'win32'
+          ? windowsCertificates(join(config.home, 'tools'), network)
+          : Promise.resolve(network)),
     tenantOf: async (projectId) =>
       (
         await db.kysely
@@ -66,8 +74,8 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
   });
 }
 
-/** Seatbelt on a Mac; bubblewrap on Linux, if it is installed and allowed to run. */
-export async function detectBackend(): Promise<BackendCheck> {
+/** Seatbelt on a Mac; bubblewrap on Linux, and our own on Windows, if set up and allowed to run. */
+export async function detectBackend(home = homedir()): Promise<BackendCheck> {
   if (process.platform === 'darwin') {
     try {
       await access(SANDBOX_EXEC, constants.X_OK);
@@ -97,7 +105,8 @@ export async function detectBackend(): Promise<BackendCheck> {
       },
     };
   }
-  return { problem: 'Commands can run sandboxed only on macOS and Linux.' };
+  if (process.platform === 'win32') return detectWindows(home);
+  return { problem: 'Commands can run sandboxed only on macOS, Windows and Linux.' };
 }
 
 /** The user's runtime folder on Linux, if there is one. */

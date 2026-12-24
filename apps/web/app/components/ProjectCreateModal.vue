@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Connector } from '@tippi/protocol';
 
+const platform = platformWords();
 /** A new project in four steps: name, agents, connectors, folders. Everything starts switched on. */
 const emit = defineEmits<{ close: [] }>();
 const tippi = useTippi();
@@ -161,7 +162,7 @@ onMounted(() =>
             <UButton label="Add folder" icon="i-tabler-plus" color="neutral" variant="soft" :disabled="!folder.trim()" @click="addFolder(folder.trim())" />
           </div>
           <p class="text-[12px] text-(--text-3)">
-            The project runs in its own sandbox. It can write to these folders and nowhere else on your Mac. The same folder
+            The project runs in its own sandbox. It can write to these folders and nowhere else on your {{ platform.computer }}. The same folder
             can be added to several projects.
           </p>
         </template>

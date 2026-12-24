@@ -239,7 +239,8 @@ describe.each(DATABASE_KINDS)('chat titles (%s)', (kind) => {
     expect(await titleOf(session.id)).toBe(titleFrom(FIRST_MESSAGE));
   });
 
-  describe('with a subscription CLI', () => {
+  // These start a stand-in CLI that is a script, which tippi never runs on Windows.
+  describe.skipIf(process.platform === 'win32')('with a subscription CLI', () => {
     let originalPath: string | undefined;
     let bin: string;
 

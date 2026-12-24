@@ -7,8 +7,10 @@ import { inject } from 'vitest';
 import { type Db, migrations, openDatabase } from '../src/db/database.js';
 import { newId } from '../src/ids.js';
 
-export const DATABASE_KINDS = ['sqlite', 'postgres'] as const;
-export type DatabaseKind = (typeof DATABASE_KINDS)[number];
+export type DatabaseKind = 'sqlite' | 'postgres';
+/** Every kind the engine uses here: on Windows it only runs as the app, which has SQLite. */
+export const DATABASE_KINDS: DatabaseKind[] =
+  process.platform === 'win32' ? ['sqlite'] : ['sqlite', 'postgres'];
 
 /**
  * Postgres databases a test in this file has closed, ready to be emptied for the next.

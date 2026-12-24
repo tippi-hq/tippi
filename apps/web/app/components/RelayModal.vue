@@ -26,7 +26,7 @@ async function save() {
   <UModal
     v-model:open="open"
     title="Change relay"
-    description="The relay passes encrypted messages between this Mac and your phones. It can’t read them."
+    :description="`The relay passes encrypted messages between ${thisComputer} and your phones. It can’t read them.`"
   >
     <template #body>
       <form id="change-relay" class="flex flex-col gap-3" @submit.prevent="save">

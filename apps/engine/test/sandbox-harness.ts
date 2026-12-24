@@ -51,7 +51,7 @@ export function testSandbox(
     path: async () => ({ path: process.env.PATH ?? '', complete: true }),
     sshAgentSocket: undefined,
     lang: undefined,
-    network: {},
+    network: async () => ({}),
     tenantOf: async () => undefined,
     addedFolders: async (projectId) => (await added(projectId)).map((folder) => folder.path),
   });

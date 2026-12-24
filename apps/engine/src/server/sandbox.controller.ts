@@ -3,6 +3,7 @@ import { Id, RunCommand, type WorkspaceSettings } from '@tippi/protocol';
 import type { Engine } from '../engine.js';
 import { showFolder } from '../projects/show-folder.js';
 import type { RunResult } from '../sandbox/sandbox.js';
+import { shellCommand } from '../sandbox/shell-command.js';
 import { snapshotBefore } from '../snapshots/before.js';
 import { ENGINE } from './engine.token.js';
 import { parseInput } from './validation.js';
@@ -39,7 +40,7 @@ export class SandboxController {
     const place = { projectId, sessionId: null };
     await snapshotBefore(this.engine.snapshots, place, `terminal: ${command}`);
     return this.engine.sandbox.run(projectId, {
-      argv: ['/bin/bash', '-c', command],
+      argv: shellCommand(command),
       cwd: await this.engine.files.folder(projectId, ''),
       signal: AbortSignal.timeout(10 * 60 * 1000),
       display: command,

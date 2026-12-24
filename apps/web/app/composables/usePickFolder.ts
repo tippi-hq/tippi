@@ -1,28 +1,25 @@
-/** The Mac app's handler that asks for a folder with the Mac's own panel (PickFolderBridge in the Swift shell). */
-export interface PickFolderHandler {
-  postMessage(body: null): Promise<unknown>;
-}
+import { type ShellHandler, shellHandler } from './shell.js';
 
-function handler(): PickFolderHandler | undefined {
-  const page = window as { webkit?: { messageHandlers?: { pickFolder?: PickFolderHandler } } };
-  return page.webkit?.messageHandlers?.pickFolder;
-}
+/** An absolute path: `/home/you`, or `C:\\Users\\you` on Windows. */
+const ABSOLUTE = /^(\/|[A-Za-z]:\\)/;
 
-/** The folder the user chose in the Mac's panel, by its full path, or undefined if they cancelled. */
-export async function pickFolderWith(mac: PickFolderHandler): Promise<string | undefined> {
-  const reply = await mac.postMessage(null);
+const handler = () => shellHandler<null>('pickFolder');
+
+/** The folder the user chose in the system's panel, by its full path, or undefined if they cancelled. */
+export async function pickFolderWith(shell: ShellHandler<null>): Promise<string | undefined> {
+  const reply = await shell.postMessage(null);
   if (reply === null || reply === undefined) return undefined;
-  if (typeof reply !== 'string' || !reply.startsWith('/')) {
-    throw new Error('The Mac app sent an unexpected answer.');
+  if (typeof reply !== 'string' || !ABSOLUTE.test(reply)) {
+    throw new Error('The app sent an unexpected answer.');
   }
   return reply;
 }
 
 /**
- * Picks a folder with the Mac's own panel. Only the Mac app can: a browser never tells a page a
+ * Picks a folder with the system's own panel. Only the app can: a browser never tells a page a
  * folder's path, so there this is undefined and the page asks for the path instead.
  */
 export function usePickFolder(): (() => Promise<string | undefined>) | undefined {
-  const mac = handler();
-  return mac && (() => pickFolderWith(mac));
+  const shell = handler();
+  return shell && (() => pickFolderWith(shell));
 }

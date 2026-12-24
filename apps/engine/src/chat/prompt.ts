@@ -4,6 +4,7 @@ import type { FilePart, ImagePart, ModelMessage, TextPart } from 'ai';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
 import { pdfFacts } from '../pdf/pdf.js';
+import { COMPUTER } from '../platform.js';
 import { addedFolders } from '../projects/added-folders.js';
 import type { ProjectFiles } from '../projects/files.js';
 import { artifactsPath, sessionPath } from '../projects/paths.js';
@@ -50,8 +51,8 @@ export function localNow(now: number): string {
   );
   const zone = macZone();
   return [
-    `It is now ${when} on the user's Mac (${zone}, UTC${offset < 0 ? '-' : '+'}${hours}:${minutes}).`,
-    "Times the user gives are on this Mac's clock unless they name a place. Never ask for their time zone.",
+    `It is now ${when} on the user's ${COMPUTER} (${zone}, UTC${offset < 0 ? '-' : '+'}${hours}:${minutes}).`,
+    `Times the user gives are on this ${COMPUTER}'s clock unless they name a place. Never ask for their time zone.`,
   ].join('\n');
 }
 
@@ -111,7 +112,7 @@ export function instructionsFor(
     }
     if (project.folders.length > 0) {
       lines.push(
-        `Besides the project folder, you may read and write these folders on the user's Mac, by their absolute paths: ${project.folders.join(', ')}. Commands start in this conversation's folder.`,
+        `Besides the project folder, you may read and write these folders on the user's ${COMPUTER}, by their absolute paths: ${project.folders.join(', ')}. Commands start in this conversation's folder.`,
       );
     }
     lines.push('');
@@ -384,7 +385,7 @@ function ruleText(job: NamedJob): string {
     job.rule.kind === 'once'
       ? `once at ${localDateTime(job.rule.at, job.timeZone ?? macZone())}`
       : `cron ${job.rule.cron}`;
-  return `${when} on ${job.timeZone ? `the ${job.timeZone} clock` : "the Mac's clock"}`;
+  return `${when} on ${job.timeZone ? `the ${job.timeZone} clock` : `the ${COMPUTER}'s clock`}`;
 }
 
 /** What of the media in a conversation a model takes: all of it, images but no PDFs, or none. */

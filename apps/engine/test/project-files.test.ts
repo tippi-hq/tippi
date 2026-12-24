@@ -26,8 +26,19 @@ describe.each(DATABASE_KINDS)('project files (%s)', (kind) => {
     for (const path of ['../x', '/etc/passwd', 'a/../../x', '.tippi/versions/x', './a']) {
       expect(() => files.resolve('W1', path)).toThrow(ProjectPathError);
     }
-    expect(files.resolve('W1', 'shared/notes.md')).toMatch(/W1\/shared\/notes\.md$/);
+    expect(files.resolve('W1', 'shared/notes.md')).toBe(
+      join(files.root('W1'), 'shared', 'notes.md'),
+    );
   });
+
+  it.runIf(process.platform === 'win32')(
+    'refuses names Windows would read as another file’s',
+    () => {
+      for (const path of ['C:x', 'notes.md:hidden', 'repo/.git./config', 'repo/.git /config']) {
+        expect(() => files.resolve('W1', path)).toThrow(ProjectPathError);
+      }
+    },
+  );
 
   it('locates a file on disk, but never a folder, a symlink or a missing file', async () => {
     await files.write('W2', 'artifacts/clip.mp4', Buffer.from('video'));

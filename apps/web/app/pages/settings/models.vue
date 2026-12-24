@@ -38,9 +38,9 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'n
 const subscriptions = computed(() =>
   SubscriptionSourceKind.options.map((kind) => {
     const source = added(kind);
-    let status = `Not found on ${thisMac}`;
+    let status = `Not found on ${thisComputer}`;
     if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
-    else if (found(kind)) status = `Found on ${thisMac}`;
+    else if (found(kind)) status = `Found on ${thisComputer}`;
     const download = kind === 'codex' && source ? codexDownload(codex.value) : undefined;
     return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, canAdd: !source && !!found(kind), download };
   }),
@@ -186,7 +186,7 @@ onMounted(async () => {
       </SettingsRow>
     </SettingsSection>
 
-    <SettingsSection title="API keys" :description="`Encrypted on ${thisMac}. Never sent to our servers.`">
+    <SettingsSection title="API keys" :description="`Encrypted on ${thisComputer}. Never sent to our servers.`">
       <template #action>
         <UButton label="Add API key" icon="i-tabler-plus" color="neutral" variant="soft" @click="keyOpen = true" />
       </template>

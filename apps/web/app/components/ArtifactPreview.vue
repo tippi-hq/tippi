@@ -4,7 +4,7 @@ import type { ArtifactVersion } from '@tippi/protocol';
 /** One version of an artifact, read-only (TP-310). Each viewer loads when a file first needs it. */
 const props = defineProps<{ projectId: string; version: ArtifactVersion; name: string }>();
 const tippi = useTippi();
-const mac = useFileActions();
+const files = useFileActions();
 
 /** Larger files are opened in an app instead: reading them here would stall the page. */
 const LIMITS: Partial<Record<PreviewKind, number>> = {
@@ -76,14 +76,14 @@ watch(
         <p class="text-(--text)">{{ version.file.split('/').at(-1) }} · {{ size }}</p>
         <p v-if="problem" role="alert" class="text-(--danger)">{{ problem }}</p>
         <p v-else-if="tooBig">This file is too big to preview here.</p>
-        <p v-else-if="kind === 'quick-look'">{{ mac.available ? 'This type of file opens in Quick Look.' : 'Open this file in its app to see it.' }}</p>
+        <p v-else-if="kind === 'quick-look'">{{ files.quickLook ? 'This type of file opens in Quick Look.' : 'Open this file in its app to see it.' }}</p>
         <p v-else>No preview for this type of file.</p>
         <UButton
-          v-if="mac.available && kind !== 'none'"
+          v-if="files.quickLook && kind !== 'none'"
           label="Preview in Quick Look"
           color="neutral"
           variant="soft"
-          @click="mac.run('quickLook', projectId, version.file)"
+          @click="files.run('quickLook', projectId, version.file)"
         />
       </div>
       <template v-else-if="data">

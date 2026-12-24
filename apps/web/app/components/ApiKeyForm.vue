@@ -45,7 +45,7 @@ async function save() {
       <UInput v-model="form.baseUrl" aria-label="Base URL" placeholder="https://…/v1" size="md" class="min-w-0 flex-1" />
     </div>
     <p class="text-[12px] leading-[18px] text-(--text-3)">
-      Anthropic, OpenAI, Google, OpenRouter or any OpenAI-compatible endpoint. Keys stay encrypted on {{ thisMac }}.
+      Anthropic, OpenAI, Google, OpenRouter or any OpenAI-compatible endpoint. Keys stay encrypted on {{ thisComputer }}.
     </p>
   </UForm>
 </template>

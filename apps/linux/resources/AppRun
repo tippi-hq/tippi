@@ -1,0 +1,15 @@
+#!/bin/sh
+# Starts tippi from inside the AppImage, with the GTK, WebKit and GJS it carries. Their libraries
+# find each other by their own paths ($ORIGIN), so nothing the app starts gets the wrong ones.
+here=$(dirname "$(readlink -f "$0")")
+lib="$here/usr/lib"
+export GI_TYPELIB_PATH="$lib/girepository-1.0"
+export GIO_MODULE_DIR="$lib/gio-modules"
+export GSETTINGS_SCHEMA_DIR="$here/usr/share/schemas"
+export GST_PLUGIN_SYSTEM_PATH_1_0="$lib/gstreamer-1.0"
+export GST_REGISTRY="${XDG_CACHE_HOME:-$HOME/.cache}/tippi/gstreamer.bin"
+# The app takes these away again from every program it starts.
+export TIPPI_OWN_ENV="GI_TYPELIB_PATH GIO_MODULE_DIR GSETTINGS_SCHEMA_DIR GST_PLUGIN_SYSTEM_PATH_1_0 GST_REGISTRY"
+# WebKit starts its helpers from a path relative to this folder (see scripts/appimage.sh).
+cd "$here/usr" || exit 1
+exec "$here/usr/bin/gjs" -m "$here/app/tippi.js" "$@"

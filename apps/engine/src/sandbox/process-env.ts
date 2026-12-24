@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { log } from '../log.js';
-import { killGroup } from './process-groups.js';
+import { findGit } from '../snapshots/find-git.js';
+import { killGroup, OWN_GROUP } from './process-groups.js';
 
 export interface ProcessEnvInput {
   home: string;
@@ -48,6 +49,7 @@ export const CERTIFICATE_ENV = NETWORK_ENV.filter((name) => /CA|CERT/.test(name)
 export function processEnv(input: ProcessEnvInput): Record<string, string> {
   const { cache } = input;
   return {
+    ...(process.platform === 'win32' ? windowsEnv(input) : {}),
     ...input.network,
     PATH: input.path,
     HOME: input.home,
@@ -70,10 +72,58 @@ export function processEnv(input: ProcessEnvInput): Record<string, string> {
     DENO_DIR: join(cache, 'deno'),
     GIT_TEMPLATE_DIR: input.gitTemplate,
     // A repository the user keeps around the projects isn't the project's, and is denied.
-    GIT_CEILING_DIRECTORIES: input.projectsRoot.join(':'),
+    GIT_CEILING_DIRECTORIES: input.projectsRoot.join(delimiter),
     // clang's default is in the user's cache folder, which the sandbox denies (swift, C builds).
     CLANG_MODULE_CACHE_PATH: join(cache, 'clang'),
     ...(input.sshAgentSocket ? { SSH_AUTH_SOCK: input.sshAgentSocket } : {}),
+  };
+}
+
+/** What Windows programs need besides: where Windows and its folders are, and the user's own. */
+const WINDOWS_ENV = [
+  'ALLUSERSPROFILE',
+  'CommonProgramFiles',
+  'CommonProgramFiles(x86)',
+  'ComSpec',
+  'NUMBER_OF_PROCESSORS',
+  'OS',
+  'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'SystemDrive',
+  'SystemRoot',
+  'windir',
+];
+
+function windowsEnv({ home, user, temp, cache }: ProcessEnvInput): Record<string, string> {
+  // Windows' own secure connections don't work with the sandbox's rights; OpenSSL's do. And files
+  // belong to the user, not to the account commands run as, which git would refuse.
+  const git = { 'http.sslBackend': 'openssl', 'safe.directory': '*' };
+  return {
+    ...Object.fromEntries(
+      WINDOWS_ENV.flatMap((name) => {
+        const value = process.env[name];
+        return value ? [[name, value]] : [];
+      }),
+    ),
+    USERNAME: user,
+    USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    // Programs keep caches here, not only settings.
+    LOCALAPPDATA: cache,
+    TEMP: temp,
+    TMP: temp,
+    DOTNET_CLI_HOME: cache,
+    CURL_SSL_BACKEND: 'openssl',
+    GIT_CONFIG_COUNT: String(Object.keys(git).length),
+    ...Object.fromEntries(
+      Object.entries(git).flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${index}`, key],
+        [`GIT_CONFIG_VALUE_${index}`, value],
+      ]),
+    ),
   };
 }
 
@@ -95,7 +145,15 @@ const MARKER = '__TIPPI_PATH__';
 export async function userPath(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ path: string; complete: boolean }> {
-  const shell = env.SHELL ?? '/bin/zsh';
+  // Windows has no login shells: the app has the same PATH as the user's terminals.
+  if (process.platform === 'win32') {
+    const path = env.PATH ?? '';
+    // Git's own tools go first: its curl works in the sandbox, and Windows' doesn't.
+    const git = await findGit(path);
+    const tools = git && join(dirname(git), '..', 'mingw64', 'bin');
+    return { path: tools ? [tools, path].join(delimiter) : path, complete: true };
+  }
+  const shell = env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
   const login = await commandOutput(shell, ['-ilc', `printf '\\n${MARKER}%s\\n' "$PATH"`], 15_000);
   const line = login?.split('\n').find((each) => each.startsWith(MARKER));
   if (!line) log.warn('sandbox.login_path_missing', { shell });
@@ -142,7 +200,7 @@ export function commandOutput(
     // Nothing on stdin, and a group of its own: a login shell's startup files can start
     // programs that wait for input (ssh-add asking for a passphrase), and an interactive shell
     // ignores SIGTERM. On timeout the whole group is killed, and nothing left holds us up.
-    const child = spawn(command, args, { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(command, args, { ...OWN_GROUP, stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       stdout += chunk;

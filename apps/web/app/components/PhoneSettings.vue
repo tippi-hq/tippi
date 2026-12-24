@@ -22,7 +22,7 @@ const ON_COMPUTER = [
 <template>
   <SettingsPage title="Settings" back="/chats">
     <SettingsSection title="Paired">
-      <SettingsRow label="Your Mac">
+      <SettingsRow label="Your computer">
         <template #leading><UIcon name="i-tabler-device-laptop" class="size-4 text-(--icon)" /></template>
         <span class="flex items-center gap-1.5 text-[12px] text-(--text-3)">
           <span class="size-1.5 rounded-full" :class="offline ? 'bg-(--dot-off)' : 'bg-(--add)'" />
@@ -46,11 +46,11 @@ const ON_COMPUTER = [
       </NuxtLink>
     </SettingsSection>
 
-    <SettingsSection title="On your Mac only">
+    <SettingsSection title="On your computer only">
       <SettingsRow v-for="each in ON_COMPUTER" :key="each.label" :label="each.label" class="opacity-60">
         <template #leading><UIcon :name="each.icon" class="size-4 text-(--icon)" /></template>
         <span class="flex items-center gap-1.5 text-[12px] text-(--text-3)">
-          <UIcon name="i-tabler-device-laptop" class="size-3.5" />Do this on your Mac
+          <UIcon name="i-tabler-device-laptop" class="size-3.5" />Do this on your computer
         </span>
       </SettingsRow>
     </SettingsSection>

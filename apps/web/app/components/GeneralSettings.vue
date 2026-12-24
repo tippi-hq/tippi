@@ -8,6 +8,7 @@ import {
   type UpdateMode,
 } from '@tippi/protocol';
 
+const platform = platformWords();
 const toast = useToast();
 const { theme, textSize, sendWith } = usePreferences();
 const loginItem = useLoginItem();
@@ -40,14 +41,14 @@ const installMode = computed<UpdateMode>({
 
 const SEND_KEYS: { label: string; value: SendKey }[] = [
   { label: 'Enter', value: 'enter' },
-  { label: '⌘ Enter', value: 'meta-enter' },
+  { label: platform.enter, value: 'meta-enter' },
 ];
 
 async function setOpenAtLogin(on: boolean) {
   try {
     await loginItem.set(on);
   } catch (error) {
-    toast.add({ title: 'macOS didn’t allow that', description: errorMessage(error), color: 'error' });
+    toast.add({ title: `${platform.system} didn’t allow that`, description: errorMessage(error), color: 'error' });
   }
 }
 
@@ -57,9 +58,9 @@ onMounted(async () => {
 </script>
 
 <template>
-  <SettingsPage title="General" description="How tippi looks and behaves on this Mac.">
+  <SettingsPage title="General" :description="`How tippi looks and behaves on ${thisComputer}.`">
     <SettingsSection title="Appearance">
-      <SettingsRow label="Theme" :description="`Light, dark, or follow your ${onPhone ? 'phone' : 'Mac'}.`">
+      <SettingsRow label="Theme" :description="`Light, dark, or follow your ${onPhone ? 'phone' : platform.computer}.`">
         <SegmentedControl v-model="theme" :options="THEMES" label="Theme" />
       </SettingsRow>
       <SettingsRow label="Text size" description="Applies to the whole window.">
@@ -71,7 +72,7 @@ onMounted(async () => {
       <SettingsRow
         v-if="loginItem.available"
         label="Open tippi at login"
-        description="Agents and schedules start when your Mac does."
+        :description="`Agents and schedules start when your ${platform.computer} does.`"
       >
         <USwitch
           :model-value="loginItem.enabled.value"
@@ -79,11 +80,11 @@ onMounted(async () => {
           @update:model-value="setOpenAtLogin"
         />
       </SettingsRow>
-      <SettingsRow label="Keep agents running when the window is closed" description="tippi stays in the menu bar." soon>
+      <SettingsRow label="Keep agents running when the window is closed" :description="`tippi stays in the ${platform.tray}.`" soon>
         <USwitch :model-value="true" aria-label="Keep agents running" />
       </SettingsRow>
-      <SettingsRow label="Show menu bar icon" soon>
-        <USwitch :model-value="true" aria-label="Show menu bar icon" />
+      <SettingsRow :label="`Show ${platform.tray} icon`" soon>
+        <USwitch :model-value="true" :aria-label="`Show ${platform.tray} icon`" />
       </SettingsRow>
     </SettingsSection>
 

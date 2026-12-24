@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import type { Agent, Attachment, Message } from '@tippi/protocol';
+import type { Agent, Attachment, ChatAssignedPart, Message } from '@tippi/protocol';
 import type { FilePart, ImagePart, ModelMessage, TextPart } from 'ai';
 import type { Db } from '../db/database.js';
 import { parseJson } from '../db/json.js';
@@ -12,6 +12,7 @@ import type { StoredJob } from '../schedules/job-store.js';
 import { localDateTime } from '../schedules/rule.js';
 import { readJournal } from '../tasks/journal.js';
 import type { ChatStore } from './chat-store.js';
+import { earlierSteps } from './earlier-steps.js';
 import { ReplyInput, replyMessageIds } from './reply-messages.js';
 
 /** What the conversation says about a job a card or run names. */
@@ -35,6 +36,39 @@ async function jobsNamed(deps: ConversationDeps, tenantId: string, messages: Mes
   );
   const found = await Promise.all([...ids].map((id) => deps.jobs.get(tenantId, id)));
   return new Map(found.flatMap((job) => (job ? [[job.id, job] as const] : [])));
+}
+
+const assignedPart = (message: Message): ChatAssignedPart | undefined =>
+  message.parts.find((part) => part.type === 'chat-assigned');
+
+/** The names of the other agents who wrote here, and of those the chat changed hands between. */
+async function agentsHere(
+  deps: ConversationDeps,
+  tenantId: string,
+  messages: Message[],
+  readerId: string | null,
+) {
+  const ids = messages.flatMap((message) => {
+    const part = assignedPart(message);
+    if (part) return [part.from, part.to];
+    return message.agentId && message.agentId !== readerId ? [message.agentId] : [];
+  });
+  if (ids.length === 0) return new Map<string, string>();
+  const rows = await deps.db.kysely
+    .selectFrom('agents')
+    .select(['id', 'name'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', 'in', ids)
+    .execute();
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+/** What the model reads where the chat changed hands. */
+function assignedNote({ from, to, taken }: ChatAssignedPart, names: Map<string, string>): string {
+  const [before = 'another agent', after = 'another agent'] = [names.get(from), names.get(to)];
+  return taken
+    ? `[The user assigned this chat from ${before} to ${after}. From here on ${after} answers, starting with anything the user asked for that isn't done yet.]`
+    : `[The user wanted ${after} to take over this chat, but ${after} is paused or switched off in this project, so ${before} carries on.]`;
 }
 
 /**
@@ -227,61 +261,89 @@ export async function conversation(
   deps: ConversationDeps,
   tenantId: string,
   message: Message,
+  readerId: string | null,
 ): Promise<ModelMessage[]> {
   const history = await deps.chat.history(tenantId, message.sessionId, message.id);
   // Providers expect the user to speak first, so an opening greeting is left out.
   const firstFromUser = history.findIndex((each) => each.author === 'user');
   const earlier = firstFromUser === -1 ? [] : history.slice(firstFromUser);
-  return modelMessages(deps, tenantId, message.sessionId, [...earlier, message]);
+  return modelMessages(deps, tenantId, message.sessionId, [...earlier, message], readerId);
 }
 
 /**
  * Chat messages as the model reads them. A reply the agent loop wrote is rebuilt from its task's
  * journal, with its tool calls and results, so the agent can use what its tools returned in
- * earlier messages; the reply's own messages are in that. Anything else is its text.
+ * earlier messages; the reply's own messages are in that. Anything else is its text. Replies of an
+ * agent other than `readerId`, the one reading, say whose they are.
  */
 export async function modelMessages(
   deps: ConversationDeps,
   tenantId: string,
   sessionId: string,
   messages: Message[],
+  readerId: string | null,
 ): Promise<ModelMessage[]> {
   const session = await deps.chat.getSession(tenantId, sessionId);
   const jobs = await jobsNamed(deps, tenantId, messages);
+  const names = await agentsHere(deps, tenantId, messages, readerId);
   const result: ModelMessage[] = [];
   const attached = session ? await attachedFiles(deps, session.projectId, messages) : new Map();
-  /** Per task met so far, its reply as the journal has it. */
-  const replies = new Map<string, JournaledReply | undefined>();
+  /** Per task, its reply as the journal has it. */
+  const replies = new Map<string, JournaledReply>();
+  for (const { author, taskId } of messages) {
+    if (author !== 'agent' || !taskId || replies.has(taskId)) continue;
+    const reply = await journaledReply(deps, tenantId, taskId, messages);
+    if (reply) replies.set(taskId, reply);
+  }
+  const journaled = (each: Message) =>
+    each.taskId !== null && replies.get(each.taskId)?.messageIds.has(each.id) === true;
+  // One agent's CLI remembers its own steps; between agents there is only what the chat kept.
+  const steps = names.size > 0 ? earlierSteps(messages.filter((each) => !journaled(each))) : null;
+  const isOwn = ({ agentId }: Message) => !agentId || agentId === readerId;
+  const nameOf = ({ agentId }: Message) => names.get(agentId ?? '') ?? 'another agent';
+  /** Whose the reply just added is, unless the reader's own. */
+  const sayWhose = (reply: Message) => {
+    if (isOwn(reply)) return;
+    result.push({ role: 'user', content: `[The reply above is ${nameOf(reply)}'s, not yours.]` });
+  };
+  const rebuilt = new Set<string>();
   for (const each of messages) {
-    if (each.author === 'agent' && each.taskId) {
-      let reply = replies.get(each.taskId);
-      if (!replies.has(each.taskId)) {
-        reply = await journaledReply(deps, tenantId, each.taskId, messages);
-        replies.set(each.taskId, reply);
-        if (reply) {
-          // A scheduled run's header is the turn its reply answers.
-          const notes = messages
-            .filter((other) => reply?.messageIds.has(other.id))
-            .map((other) => partsNote(other, jobs))
-            .filter(Boolean);
-          if (notes.length > 0) result.push({ role: 'user', content: notes.join('\n') });
-          result.push(...reply.turns);
-          // A reply that ended without the model's answer, such as a question or an error,
-          // ends with what its last message says.
-          const ending = messages.filter((other) => reply?.messageIds.has(other.id)).at(-1);
-          if (reply.turns.at(-1)?.role === 'tool' && ending?.content) {
-            result.push({ role: 'assistant', content: ending.content });
-          }
-        }
+    const reply = each.author === 'agent' && each.taskId ? replies.get(each.taskId) : undefined;
+    if (reply && each.taskId && !rebuilt.has(each.taskId)) {
+      rebuilt.add(each.taskId);
+      // A scheduled run's header is the turn its reply answers.
+      const own = messages.filter((other) => reply.messageIds.has(other.id));
+      const notes = own.map((other) => partsNote(other, jobs)).filter(Boolean);
+      if (notes.length > 0) result.push({ role: 'user', content: notes.join('\n') });
+      result.push(...reply.turns);
+      // A reply that ended without the model's answer, such as a question or an error,
+      // ends with what its last message says.
+      const ending = own.at(-1);
+      if (reply.turns.at(-1)?.role === 'tool' && ending?.content) {
+        result.push({ role: 'assistant', content: ending.content });
       }
-      if (reply?.messageIds.has(each.id)) continue;
+      if (reply.turns.length > 0) sayWhose(each);
     }
-    const text = [partsNote(each, jobs), each.content].filter(Boolean).join('\n');
-    if (!text) continue;
-    if (each.author === 'agent') {
-      result.push({ role: 'assistant', content: text });
+    if (reply?.messageIds.has(each.id)) continue;
+    const assigned = assignedPart(each);
+    if (assigned) {
+      result.push({ role: 'user', content: assignedNote(assigned, names) });
       continue;
     }
+    const text = [partsNote(each, jobs), each.content].filter(Boolean).join('\n');
+    if (each.author === 'agent') {
+      if (text) {
+        result.push({ role: 'assistant', content: text });
+        sayWhose(each);
+      }
+      const used = steps?.get(each.id);
+      if (!used) continue;
+      // Without text to stand under, the note on its tools would be about the reply before.
+      const silent = `[A reply of ${isOwn(each) ? 'yours' : `${nameOf(each)}'s`}, without any text.]\n`;
+      result.push({ role: 'user', content: `${text ? '' : silent}${used}` });
+      continue;
+    }
+    if (!text) continue;
     const files = attached.get(each.id) ?? [];
     result.push({ role: 'user', content: [{ type: 'text', text: each.content }, ...files] });
   }

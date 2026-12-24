@@ -120,6 +120,25 @@ describe('outbox', () => {
     expect(states()).toEqual([['hi', 'unsure']]);
   });
 
+  it('keeps one for a chat that is changing hands until the new agent has it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    open.connected.value = true;
+    // The outbox that opened again has its own copy of the SDK.
+    const sdk = await import('@tippi/sdk');
+    send.mockRejectedValueOnce(new sdk.TippiApiError(423, 'Another agent takes over'));
+    await add('one');
+    await add('two');
+    await settle();
+    expect(states()).toEqual([
+      ['one', 'waiting'],
+      ['two', 'waiting'],
+    ]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle();
+    expect(send.mock.calls.map(([, message]) => message.content)).toEqual(['one', 'one', 'two']);
+    expect(states()).toEqual([]);
+  });
+
   it('says why the engine refused one, and goes on with the next', async () => {
     open.connected.value = true;
     send.mockRejectedValueOnce(new TippiApiError(409, 'This chat is archived'));

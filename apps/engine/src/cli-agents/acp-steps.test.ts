@@ -99,6 +99,27 @@ describe('ACP updates as steps', () => {
     expect(last()).toMatchObject({ kind: 'edit', state: 'done', output: '- hello\n+ hi' });
   });
 
+  it('counts the lines an edit changed, without those it only repeats', () => {
+    const { acp, last } = steps();
+    const edit = (toolCallId: string, oldText: string | null | undefined, newText: string) => {
+      acp.update({
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title: 'Edit a.txt',
+        kind: 'edit',
+        content: [{ type: 'diff', path: 'a.txt', oldText, newText }],
+      });
+      // The end of a call comes without its content.
+      acp.update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+      const step = last();
+      return step?.type === 'tool' ? step.lines : undefined;
+    };
+    expect(edit('e1', 'a\nb\n}', 'a\nc\n}\nd\n}')).toEqual({ added: 3, removed: 1 });
+    expect(edit('e2', null, 'new\nfile\n')).toEqual({ added: 2, removed: 0 });
+    // It may have written over a file.
+    expect(edit('e3', undefined, 'all of it')).toBeUndefined();
+  });
+
   it('streams a thought as one step, which ends when anything else comes', () => {
     const { acp, seen } = steps();
     for (const text of ['Weighing ', 'it']) {

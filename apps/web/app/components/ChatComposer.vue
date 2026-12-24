@@ -20,7 +20,7 @@ const chatPrompt = useTemplateRef('chatPrompt');
 const offline = useEngineOffline();
 /** A phone sends only with the button, so while a reply is written it stops that or sends, as fits. */
 const button = computed(() => {
-  const canSend = offline.value || prompt.value.trim() || files.value.length;
+  const canSend = !props.disabled && (offline.value || prompt.value.trim() || files.value.length);
   return onPhone && props.status === 'streaming' && canSend ? 'ready' : props.status;
 });
 const phone = usePhoneFiles();
@@ -114,7 +114,7 @@ watch(
         submitted-color="primary"
         submitted-variant="solid"
         square
-        :disabled="attaching && button === 'ready'"
+        :disabled="(attaching || disabled) && button === 'ready'"
         class="size-6.5 rounded-md p-0 [--icon-stroke:2.25]"
         @stop="emit('stop')"
       />

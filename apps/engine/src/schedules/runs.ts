@@ -294,7 +294,7 @@ export class Runs {
       scope: {
         tools: scope.tools,
         connectors: scope.connectors,
-        mode: await runMode(tx, job, agent.permissionMode),
+        mode: await runMode(chat, tx, job, agent.permissionMode),
       },
       budget: {},
       agentId: agent.id,
@@ -384,22 +384,23 @@ export class Runs {
 }
 
 /**
- * A run's mode: its chat's or its agent's, never laxer than its cap. A job done by an agent other
- * than its chat's runs in the stricter of the two, as delegated work does: the doer's own mode,
- * not the chat's, whoever asked for it.
+ * A run's mode: its chat's, never laxer than its cap. A job done by an agent other than the one the
+ * chat had when the job was set up runs in the stricter of the chat's mode and the doer's own, as
+ * delegated work does, whoever asked for it. So assigning the chat to another agent never loosens
+ * how its jobs run.
  */
 async function runMode(
+  chat: ChatStore,
   tx: Tx,
   job: StoredJob,
   agentMode: PermissionMode | null,
 ): Promise<PermissionMode> {
-  if (job.scopeCap?.mode === 'manual') return 'manual';
-  const chat = await tx.db
-    .selectFrom('sessions')
-    .select('agent_id')
-    .where('tenant_id', '=', job.tenantId)
-    .where('id', '=', job.sessionId)
-    .executeTakeFirst();
-  const handed = chat?.agent_id !== job.agentId;
-  return modeFor(tx.db, job.tenantId, { sessionId: handed ? null : job.sessionId, agentMode });
+  const { tenantId, sessionId, agentId } = job;
+  const chatMode = await modeFor(tx.db, tenantId, { sessionId, agentMode });
+  if (job.scopeCap?.mode === 'manual' || chatMode === 'manual') return 'manual';
+  const since = await chat.assignedSince(tenantId, sessionId, job.id, tx);
+  const setUpWith = since?.from ?? (await chat.getSession(tenantId, sessionId, tx))?.agentId;
+  return setUpWith === agentId
+    ? chatMode
+    : modeFor(tx.db, tenantId, { sessionId: null, agentMode });
 }

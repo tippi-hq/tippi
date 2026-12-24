@@ -28,6 +28,9 @@ function toggleSteps(key: string) {
   if (!unfolded.value.delete(key)) unfolded.value.add(key);
 }
 
+/** Steps with nothing said before them are summed up in one line, but one step is its own line. */
+const summedUp = (block: ReplyBlock) => block.kind === 'tools' && block.steps.length > 1;
+
 /** A click on what the agent said, unless it was on something in it, or ended selecting its text. */
 function clickText(event: MouseEvent, key: string) {
   if (event.target instanceof Element && event.target.closest('a, button')) return;
@@ -55,7 +58,7 @@ const last = computed(() => props.blocks.at(-1)?.key);
 
 <template>
   <template v-for="block in blocks" :key="block.key">
-    <div v-if="block.kind === 'text' || block.kind === 'tools'" class="flex flex-col gap-1.5">
+    <div v-if="block.kind === 'text' || block.kind === 'tools'" class="flex flex-col gap-2">
       <!-- What the agent said is the fold: its steps wait under it, but for any running now. -->
       <!-- The chevron is the fold's button for the keyboard and screen readers. -->
       <div v-if="block.kind === 'text'" class="group/fold flex items-start gap-2">
@@ -83,28 +86,28 @@ const last = computed(() => props.blocks.at(-1)?.key);
           />
         </button>
       </div>
-      <!-- Steps with nothing said before them fold under a line that sums them up. -->
       <button
-        v-else
+        v-else-if="summedUp(block)"
         type="button"
-        class="flex items-center gap-2 text-start text-[12.5px] leading-5 text-(--text-2) hover:text-(--text)"
+        class="flex items-center gap-2 text-start leading-5 text-(--text-2) hover:text-(--text)"
         :aria-expanded="unfolded.has(block.key)"
         @click="toggleSteps(block.key)"
       >
-        <span>{{ stepsSummary(block.steps) }}</span>
-        <span v-if="failedCount(block.steps)" class="text-(--danger)">· {{ failedCount(block.steps) }} failed</span>
         <UIcon
           name="i-tabler-chevron-right"
           class="size-3 text-(--text-3) transition-transform"
           :class="{ 'rotate-90': unfolded.has(block.key) }"
         />
+        <span>{{ stepsSummary(block.steps) }}</span>
+        <span v-if="failedCount(block.steps)" class="text-(--danger)">· {{ failedCount(block.steps) }} failed</span>
       </button>
       <ToolSteps
         v-if="block.steps.length"
         :tools="block.steps"
         :steps="steps"
         :streaming="streaming"
-        :unfolded="unfolded.has(block.key)"
+        :unfolded="unfolded.has(block.key) || (block.kind === 'tools' && !summedUp(block))"
+        :class="{ 'ps-5': summedUp(block) }"
       />
     </div>
     <div v-else-if="block.kind === 'thought'" class="flex flex-col gap-1 text-[12.5px] leading-5 text-(--text-3)">

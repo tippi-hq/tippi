@@ -26,6 +26,7 @@ const SESSION: Session = {
   createdAt: 1,
   updatedAt: 1,
   unread: false,
+  pendingAgentId: null,
   permissionMode: null,
   archivedAt: null,
 };
@@ -108,7 +109,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
   ]);
 
   it('inlines text, sends images and PDFs as themselves, and names everything else', async () => {
-    const [user] = await conversation({ ...deps, db }, 'tenant', message);
+    const [user] = await conversation({ ...deps, db }, 'tenant', message, null);
     expect(user?.role).toBe('user');
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts.map((part) => part.type)).toEqual([
@@ -127,7 +128,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
   });
 
   it('names a locked PDF by where it was kept and what it was sent as, and says to unlock it', async () => {
-    const [user] = await conversation({ ...deps, db }, 'tenant', message);
+    const [user] = await conversation({ ...deps, db }, 'tenant', message, null);
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts[6]).toEqual({
       type: 'text',
@@ -136,7 +137,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
   });
 
   it('leaves a PDF too big to send whole for read_pdf', async () => {
-    const [user] = await conversation({ ...deps, db }, 'tenant', message);
+    const [user] = await conversation({ ...deps, db }, 'tenant', message, null);
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(JSON.stringify(parts[7])).toContain('annual.pdf');
     expect(JSON.stringify(parts[7])).toContain('Read it with read_pdf.');
@@ -162,6 +163,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
       withEarlier,
       'tenant',
       userMessage([statement('november.pdf')]),
+      null,
     );
     const parts = (each: typeof first) => (Array.isArray(each?.content) ? each.content : []);
     // 120 pages are more than a request takes: the earlier statement is left for read_pdf.
@@ -191,6 +193,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
       { ...deps, db, files: projectFiles },
       'tenant',
       userMessage([linked]),
+      null,
     );
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts.map((part) => part.type)).toEqual(['text', 'text']);
@@ -209,7 +212,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
       db,
       files: { read: async () => big },
     };
-    const [user] = await conversation(withBig, 'tenant', userMessage([grown]));
+    const [user] = await conversation(withBig, 'tenant', userMessage([grown]), null);
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts.map((part) => part.type)).toEqual(['text', 'text']);
     expect(JSON.stringify(parts[1])).toContain('Read it with read_pdf.');
@@ -222,7 +225,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
       mediaType: 'application/pdf',
       size: 9,
     };
-    const [user] = await conversation({ ...deps, db }, 'tenant', userMessage([scan]));
+    const [user] = await conversation({ ...deps, db }, 'tenant', userMessage([scan]), null);
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts[1]).toEqual({
       type: 'text',
@@ -231,7 +234,7 @@ describe('attachments in the conversation (CHAT-3)', () => {
   });
 
   it('says why an image isn’t shown, and leaves PDFs for read_pdf, for text-only models', async () => {
-    const [user] = onlyMedia(await conversation({ ...deps, db }, 'tenant', message), 'none');
+    const [user] = onlyMedia(await conversation({ ...deps, db }, 'tenant', message, null), 'none');
     const parts = Array.isArray(user?.content) ? user.content : [];
     expect(parts.some((part) => part.type === 'image' || part.type === 'file')).toBe(false);
     expect(JSON.stringify(parts)).toContain('[Attached file: uploads/swatch.png');
@@ -240,14 +243,20 @@ describe('attachments in the conversation (CHAT-3)', () => {
   });
 
   it('keeps images, and leaves PDFs for read_pdf, for models that take only images', async () => {
-    const [user] = onlyMedia(await conversation({ ...deps, db }, 'tenant', message), 'images');
+    const [user] = onlyMedia(
+      await conversation({ ...deps, db }, 'tenant', message, null),
+      'images',
+    );
     const types = Array.isArray(user?.content) ? user.content.map((part) => part.type) : [];
     expect(types).toContain('image');
     expect(types).not.toContain('file');
   });
 
   it('hands images to CLI agents as image blocks after the transcript, and PDFs to read_pdf', async () => {
-    const blocks = transcript('Be brief.', await conversation({ ...deps, db }, 'tenant', message));
+    const blocks = transcript(
+      'Be brief.',
+      await conversation({ ...deps, db }, 'tenant', message, null),
+    );
     expect(blocks.map((block) => block.type)).toEqual(['text', 'image']);
     expect(blocks[0]?.type === 'text' && blocks[0].text).toContain(PDF_LEFT_OUT);
     expect(blocks[1]).toEqual({
@@ -281,7 +290,7 @@ describe('scheduled jobs in the conversation', () => {
       chat: { ...deps.chat, history: async () => [userMessage([]), card] },
       jobs: { get: async (_tenant, id) => (id === job.id ? job : undefined) },
     };
-    const messages = await conversation(withJob, 'tenant', userMessage([]));
+    const messages = await conversation(withJob, 'tenant', userMessage([]), null);
     expect(messages[1]?.content).toBe(
       `[Scheduled job 01M9X9PCBF0A3H1PKKWCM3GJA9 "Stretch reminder", now deleted, cron 30 8 * * 1,4 on the ${COMPUTER}'s clock, if missed: skip]`,
     );

@@ -1,5 +1,6 @@
 import {
   Attachment,
+  type ChatAssignedPart,
   type Message,
   MessagePart,
   MessageStatus,
@@ -69,13 +70,31 @@ export interface NewMessage {
   parts?: MessagePart[];
 }
 
+/**
+ * A change of the chat's agent that waits for the reply under way, or the user's word that the chat
+ * stays with the agent it has.
+ */
+export const PendingAssignment = z.object({
+  agentId: z.string(),
+  /** The user's last message that settled it, which a new agent starts on. */
+  messageId: z.string().optional(),
+  /** An ID made as the user picked the agent in the chat: messages sent before it don't change that. */
+  picked: z.string().optional(),
+});
+export type PendingAssignment = z.infer<typeof PendingAssignment>;
+
+const pendingAssignment = (column: string | null): PendingAssignment | undefined =>
+  column === null ? undefined : parseJson(PendingAssignment, column, 'sessions.pending_assignment');
+
 type MessageWithTask = MessageRow & { task_state: string | null };
 
 function sessionFromRow(row: SessionRow): Session {
+  const pending = pendingAssignment(row.pending_assignment);
   return {
     id: row.id,
     projectId: row.project_id,
     agentId: row.agent_id,
+    pendingAgentId: pending && pending.agentId !== row.agent_id ? pending.agentId : null,
     title: row.title,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -161,6 +180,7 @@ export class ChatStore {
       permission_mode: null,
       archived_at: null,
       unarchived_at: null,
+      pending_assignment: null,
     };
     await tx.db.insertInto('sessions').values(row).execute();
     const created = sessionFromRow(row);
@@ -376,7 +396,7 @@ export class ChatStore {
     tenantId: string,
     id: string,
     change: Partial<
-      Pick<Message, 'content' | 'parts' | 'steps' | 'status' | 'taskId' | 'attachments'>
+      Pick<Message, 'content' | 'parts' | 'steps' | 'status' | 'taskId' | 'agentId' | 'attachments'>
     >,
   ): Promise<void> {
     const now = this.clock.now();
@@ -397,6 +417,7 @@ export class ChatStore {
         attachments: change.attachments && JSON.stringify(change.attachments),
         status: change.status,
         task_id: change.taskId,
+        agent_id: change.agentId,
         updated_at: now,
       })
       .where('tenant_id', '=', tenantId)
@@ -533,6 +554,77 @@ export class ChatStore {
       .where('tenant_id', '=', tenantId)
       .where('id', '=', sessionId)
       .execute();
+  }
+
+  /** The change of agent waiting in the chat, if any. */
+  async pendingAssignment(
+    tx: Tx,
+    tenantId: string,
+    sessionId: string,
+  ): Promise<PendingAssignment | undefined> {
+    const row = await tx.db
+      .selectFrom('sessions')
+      .select('pending_assignment')
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', sessionId)
+      .executeTakeFirst();
+    return pendingAssignment(row?.pending_assignment ?? null);
+  }
+
+  async setPendingAssignment(
+    tx: Tx,
+    tenantId: string,
+    sessionId: string,
+    pending: PendingAssignment,
+  ): Promise<void> {
+    await this.#setAssignment(tx, tenantId, sessionId, {
+      pending_assignment: JSON.stringify(pending),
+    });
+  }
+
+  /** The chat is `agentId`'s from now on, with no change waiting. */
+  async setAgent(tx: Tx, tenantId: string, sessionId: string, agentId: string): Promise<void> {
+    await this.#setAssignment(tx, tenantId, sessionId, {
+      agent_id: agentId,
+      pending_assignment: null,
+    });
+  }
+
+  async #setAssignment(
+    tx: Tx,
+    tenantId: string,
+    sessionId: string,
+    change: Partial<Pick<SessionRow, 'agent_id' | 'pending_assignment'>>,
+  ): Promise<void> {
+    await tx.db
+      .updateTable('sessions')
+      .set(change)
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', sessionId)
+      .execute();
+    await this.#publishSessionOf(tx, tenantId, sessionId);
+  }
+
+  /** The first change of the chat's agent since `id`, a message's or a job's, was made. */
+  async assignedSince(
+    tenantId: string,
+    sessionId: string,
+    id: string,
+    tx?: Tx,
+  ): Promise<ChatAssignedPart | undefined> {
+    const later = await (tx?.db ?? this.db.kysely)
+      .selectFrom('messages')
+      .select('parts')
+      .where('tenant_id', '=', tenantId)
+      .where('session_id', '=', sessionId)
+      .where('id', '>', id)
+      .where('parts', 'like', '%"chat-assigned"%')
+      .orderBy('id')
+      .execute();
+    return later
+      .flatMap(({ parts }) => parseJson(Parts, parts, 'messages.parts'))
+      .filter((part) => part.type === 'chat-assigned')
+      .find((part) => part.taken);
   }
 
   /** The chat now belongs to another project; its tasks go with it. */

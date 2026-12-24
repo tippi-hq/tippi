@@ -3,6 +3,8 @@ import { AgentStore } from './agents/agent-store.js';
 import { loadRoles, type Role } from './agents/roles.js';
 import { type BrowserSetup, createBrowserSetup } from './browser/setup.js';
 import { Approvals, approvalDecided } from './chat/approvals.js';
+import { assignTool } from './chat/assign-tool.js';
+import { ChatAssignments } from './chat/assignments.js';
 import { AutoArchive } from './chat/auto-archive.js';
 import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
@@ -91,6 +93,7 @@ interface EngineParts {
   lifecycle: ProjectLifecycle;
   chat: ChatStore;
   chatService: ChatService;
+  assignments: ChatAssignments;
   memory: MemoryStore;
   roles: () => Promise<readonly Role[]>;
   grants: ToolGrants;
@@ -155,6 +158,8 @@ export class Engine {
   readonly lifecycle: ProjectLifecycle;
   readonly chat: ChatStore;
   readonly chatService: ChatService;
+  /** Chats changing hands between agents (CHAT-5). */
+  readonly assignments: ChatAssignments;
   readonly memory: MemoryStore;
   readonly approvals: Approvals;
   /** Role templates, read once and cached. */
@@ -221,6 +226,7 @@ export class Engine {
     this.lifecycle = parts.lifecycle;
     this.chat = parts.chat;
     this.chatService = parts.chatService;
+    this.assignments = parts.assignments;
     this.memory = parts.memory;
     this.roles = parts.roles;
     this.grants = parts.grants;
@@ -269,6 +275,7 @@ export class Engine {
       events,
       handlers: (kind) => handlers.get(kind),
       waitChecks: { approval: approvalDecided(approvals) },
+      stopped: (tx, task) => assignments.replyStopped(tx, task),
       gate,
     });
     const vault = new Vault(
@@ -307,6 +314,15 @@ export class Engine {
     const agents = new AgentStore(db, clock, chat, projects, roles, (tenantId) =>
       models.defaultChain(tenantId),
     );
+    const assignments = new ChatAssignments({
+      db,
+      queue,
+      tasks,
+      chat,
+      agents,
+      projects,
+      runner,
+    });
     const memory = new MemoryStore(
       db,
       clock,
@@ -371,6 +387,7 @@ export class Engine {
         agentNames: async (tenantId) =>
           new Map((await agents.list(tenantId)).map((agent) => [agent.id, agent.name])),
       }),
+      assignTool({ db, clock, models, sandbox, codex, tasks, chat, agents, projects, assignments }),
       ...permissionTools(db),
       ...scheduleTools({ db, clock, jobs, scheduler, chat, agents, projects, tasks }),
       codingTool({
@@ -464,6 +481,7 @@ export class Engine {
       }),
       chat,
       chatService,
+      assignments,
       memory,
       approvals,
       roles,
@@ -583,6 +601,7 @@ export class Engine {
     if (job.taskId) return this.runner.handle(job, context);
     if (job.kind === FIRE_JOB) return this.runs.fire(job, context);
     if (job.kind === RETRY_JOB) return this.runs.retry(job, context);
+    if (ChatAssignments.owns(job)) return this.assignments.run(job);
     if (AutoArchive.owns(job)) return this.autoArchive.run(job.tenantId, context);
     if (job.kind === CLEANUP_JOB) {
       return runCleanup(this.snapshots, this.queue, this.tenantId, () => this.clock.now(), context);

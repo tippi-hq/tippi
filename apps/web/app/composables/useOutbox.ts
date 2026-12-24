@@ -116,6 +116,11 @@ export function useOutbox() {
       await moveToNewChat(message);
       return false;
     }
+    // The chat is changing hands: it goes to the agent that takes over, once it has (CHAT-5).
+    if (error instanceof TippiApiError && error.status === 423) {
+      await change(message, { state: 'waiting' });
+      return true;
+    }
     const problem = errorMessage(error);
     if (!wasLost(error)) {
       await change(message, { state: 'refused', problem });

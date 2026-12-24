@@ -39,7 +39,10 @@ function statusFor(error: unknown): number | undefined {
   if (error instanceof ApprovalError) {
     return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;
   }
-  if (error instanceof ChatError) return error.code === 'not-found' ? 404 : 409;
+  if (error instanceof ChatError) {
+    // 423: the same message goes through once the new agent has the chat.
+    return { 'not-found': 404, conflict: 409, 'changing-hands': 423 }[error.code];
+  }
   if (error instanceof HireError) return 400;
   if (error instanceof MissingSourceError) return 404;
   if (error instanceof SourceAuthError || error instanceof CliMissingError) return 400;

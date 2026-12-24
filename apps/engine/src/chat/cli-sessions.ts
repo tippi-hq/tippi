@@ -12,7 +12,7 @@ import { ChatInput, replyMessageIds } from './reply-messages.js';
 /**
  * The CLI session the chat's last reply left, and the messages it hasn't seen since, so a CLI
  * agent carries on with its own history, tool results included (TP-260). None when the last reply
- * came from another model, answered this same message (a retry), resumed the session and never
+ * came from another model or agent, answered this same message (a retry), resumed the session and never
  * finished, or when another reply is still being written, which may be using that session.
  */
 export async function priorCliSession(
@@ -23,7 +23,7 @@ export async function priorCliSession(
   if (!task.sessionId) return undefined;
   const others = await deps.db.kysely
     .selectFrom('tasks')
-    .select(['id', 'state', 'stage', 'input'])
+    .select(['id', 'agent_id', 'state', 'stage', 'input'])
     .where('tenant_id', '=', task.tenantId)
     .where('session_id', '=', task.sessionId)
     .where('kind', '=', task.kind)
@@ -48,10 +48,12 @@ export async function priorCliSession(
       if (recordedStep(journal, 'work', 'turn:0', z.unknown()) !== undefined) return undefined;
       continue;
     }
-    if (!reply.session) return undefined;
+    // Another agent's session has its instructions, and what it did, as this one's own.
+    if (!reply.session || other.agent_id !== task.agentId) return undefined;
     const written = new Set(replyMessageIds(journal, input.replyId));
     const history = await deps.chat.history(task.tenantId, message.sessionId, message.id);
-    const since = history.filter((each) => each.id > input.messageId && !written.has(each.id));
+    const seen = input.assignedIn ?? input.messageId;
+    const since = history.filter((each) => each.id > seen && !written.has(each.id));
     return { session: reply.session, since: [...since, message] };
   }
   return undefined;

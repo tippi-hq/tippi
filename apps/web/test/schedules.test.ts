@@ -5,6 +5,7 @@ import {
   describeSchedule,
   formatDuration,
   formatNextRuns,
+  formatSent,
   jobStatus,
   jobsListed,
   runStatus,
@@ -15,6 +16,13 @@ const now = Date.UTC(2026, 11, 17, 10, 0);
 const british: Calendar = { now, locale: 'en-GB', timeZone: 'Europe/London' };
 const american: Calendar = { now, locale: 'en-US', timeZone: 'Europe/London' };
 const cron = (pattern: string) => ({ kind: 'cron' as const, cron: pattern });
+
+describe('when a message was written', () => {
+  it('gives the time alone for today, and the day before that', () => {
+    const sent = (day: number) => formatSent(Date.UTC(2026, 11, day, 8, 30), british);
+    expect([sent(17), sent(16), sent(14)]).toEqual(['8:30', 'yesterday, 8:30', 'Mon 14 Dec, 8:30']);
+  });
+});
 
 describe('a schedule in words', () => {
   it('names the days and the time the way the locale writes times', () => {

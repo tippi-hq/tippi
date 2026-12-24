@@ -23,6 +23,8 @@ export interface HarnessOptions {
   clock?: Clock;
   /** Handles jobs without a task (scheduled-job firings), on a system-lane worker. */
   system?: JobHandler;
+  /** Runs as a task ends or stops, in its transaction. */
+  stopped?: TaskRunnerDeps['stopped'];
 }
 
 /** A real engine core on a real database: queue, task store, runner and an llm-lane worker. */
@@ -44,6 +46,7 @@ export async function createHarness(
     events,
     handlers,
     waitChecks,
+    stopped: options.stopped,
     gate: new StepGate(),
   });
   const workers = [

@@ -132,6 +132,8 @@ export interface SessionRow {
   archived_at: number | null;
   /** When the chat was last unarchived: auto-archive counts its days from then too. */
   unarchived_at: number | null;
+  /** The change of agent waiting for the reply under way, as `PendingAssignment` JSON. */
+  pending_assignment: string | null;
 }
 
 export interface MessageRow {

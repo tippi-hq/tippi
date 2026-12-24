@@ -18,8 +18,14 @@ const parkedKey = (index: number) => `parked:${index}`;
 
 /** Every task that writes a reply names the message it fills: a chat reply or a scheduled run. */
 export const ReplyInput = z.object({ replyId: z.string() });
-/** A chat task's input: the message it answers, and the reply it writes. */
-export const ChatInput = ReplyInput.extend({ messageId: z.string() });
+/**
+ * A chat task's input: the message it answers, and the reply it writes. `assignedIn` is the marker
+ * where that message had the chat assigned to this agent, which then reads all that came before it.
+ */
+export const ChatInput = ReplyInput.extend({
+  messageId: z.string(),
+  assignedIn: z.string().optional(),
+});
 
 /** The messages a chat task's reply is written in: its first, then one more after each approval. */
 export function replyMessageIds(journal: readonly JournalEntry[], replyId: string): string[] {

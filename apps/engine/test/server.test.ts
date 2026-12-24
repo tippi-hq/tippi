@@ -192,6 +192,32 @@ describe('engine API v1', () => {
     expect((await inject('DELETE', url)).statusCode).toBe(404);
   });
 
+  it('assigns a chat to another agent, and refuses one that can’t take it', async () => {
+    const hire = async () =>
+      (await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })).json();
+    const [{ session }, { agent }] = [await hire(), await hire()];
+    const url = `/v1/sessions/${session.id}/agent`;
+    const assigned = await inject('PUT', url, auth, { agentId: agent.id });
+    expect(assigned.json()).toMatchObject({ agentId: agent.id, pendingAgentId: null });
+    const messages = (await inject('GET', `/v1/sessions/${session.id}/messages`)).json();
+    expect(messages.at(-1).parts).toEqual([
+      { type: 'chat-assigned', from: session.agentId, to: agent.id, picked: true, taken: true },
+    ]);
+    expect((await inject('PUT', url, auth, { agentId: newId() })).statusCode).toBe(409);
+    expect((await inject('PUT', url, auth, {})).statusCode).toBe(400);
+    // Until the new agent has the chat, a message is to be sent again, not given up on.
+    const pending = { agentId: session.agentId, picked: newId() };
+    await transaction(engine.db, (tx) =>
+      engine.chat.setPendingAssignment(tx, engine.tenantId, session.id, pending),
+    );
+    const sent = await inject('POST', `/v1/sessions/${session.id}/messages`, auth, {
+      content: 'Hi',
+    });
+    expect(sent.statusCode).toBe(423);
+    const nowhere = `/v1/sessions/${newId()}/agent`;
+    expect((await inject('PUT', nowhere, auth, { agentId: agent.id })).statusCode).toBe(404);
+  });
+
   it('stops a chat, and refuses one that does not exist', async () => {
     const { session } = (
       await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })

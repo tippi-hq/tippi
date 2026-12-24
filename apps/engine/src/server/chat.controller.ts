@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import {
   type Approval,
+  AssignChat,
   DecideApproval,
   Id,
   type Message,
@@ -106,6 +107,14 @@ export class ChatController {
       mode,
     );
     if (!found) throw new NotFoundException();
+  }
+
+  /** Assign the chat to another agent, which takes over once the reply under way is complete. */
+  @Put('sessions/:id/agent')
+  async assign(@Param('id') id: string, @Body() body: unknown): Promise<Session> {
+    const { agentId } = parseInput(AssignChat, body);
+    await this.#refuseArchivedProject(parseInput(Id, id));
+    return this.engine.assignments.assign(this.engine.tenantId, parseInput(Id, id), agentId);
   }
 
   @Post('sessions/:id/stop')

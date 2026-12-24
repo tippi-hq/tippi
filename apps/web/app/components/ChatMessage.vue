@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Artifact, JobsPart, Message } from '@tippi/protocol';
 import { replyBlocks, waitingBetweenSteps } from '~/composables/replyBlocks';
+import { formatSent } from '~/composables/schedules';
 
 /**
  * One message in a chat: the user's as a bubble, the agent's as its text and steps in the order
@@ -12,11 +13,17 @@ const props = defineProps<{
   projectId?: string;
   /** The chat's, to find the file of the version a card shows. */
   artifacts: Artifact[];
-  archived?: boolean;
+  /** The chat takes no new work now: it is archived, or about to change hands. */
+  noRetry?: boolean;
+  /** The agent that wrote it. */
+  authorName?: string;
+  /** It comes right after the line that says its agent took over. */
+  afterHandover?: boolean;
 }>();
 defineEmits<{ retry: []; 'show-artifact': [artifact: ShownArtifact] }>();
 
 const { jobs } = useScheduledJobs();
+const calendar = useCalendar();
 const fromUser = computed(() => props.message.author === 'user');
 const streaming = computed(() => props.message.status === 'streaming');
 const blocks = computed(() => replyBlocks(props.message.content, props.message.steps));
@@ -27,6 +34,7 @@ const projectParts = computed(() => props.message.parts.filter(isProjectPart));
 /** What the agent made is a card that opens it in the side panel; anything else opens as a file. */
 const made = computed(() => props.message.attachments.filter((file) => isArtifactPath(file.path)));
 const attached = computed(() => props.message.attachments.filter((file) => !isArtifactPath(file.path)));
+const assigned = computed(() => props.message.parts.find((part) => part.type === 'chat-assigned'));
 const chromeDownload = computed(() => props.message.parts.some((part) => part.type === 'chrome-download'));
 const jobCards = computed(() =>
   props.message.parts.flatMap((part) => {
@@ -35,9 +43,9 @@ const jobCards = computed(() =>
     return job ? [{ part, job }] : [];
   }),
 );
-// A run is run again with Run now, never by retrying its post. An archived chat takes no retries.
+// A run is run again with Run now, never by retrying its post.
 const retryable = computed(
-  () => !fromUser.value && props.message.taskId && !streaming.value && !run.value && !props.archived,
+  () => !fromUser.value && props.message.taskId && !streaming.value && !run.value && !props.noRetry,
 );
 </script>
 
@@ -50,7 +58,20 @@ const retryable = computed(
     <MessageAttachments v-if="projectId" :project-id="projectId" :attachments="message.attachments" class="mt-2" />
   </div>
 
-  <div v-else class="group flex flex-col gap-3 text-[13px] leading-5 text-(--text)">
+  <ChatAssignedMarker v-else-if="assigned" :part="assigned" />
+
+  <div
+    v-else
+    class="group relative flex flex-col gap-3 text-[13px] leading-5 text-(--text)"
+    :class="{ '-mt-5.25': afterHandover }"
+  >
+    <!-- In the gap above the reply, so nothing moves. A touch screen can't point at it: it stays. -->
+    <p
+      v-if="authorName && !afterHandover"
+      class="pointer-events-none absolute start-0 bottom-full max-w-full truncate text-[12px] leading-4.5 text-(--text-3) opacity-0 transition-opacity select-none group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+    >
+      {{ authorName }} · {{ formatSent(message.createdAt, calendar) }}
+    </p>
     <RunHeader v-if="run" :part="run" :message="message" />
     <ReplyBlocks :blocks="blocks" :steps="message.steps" :streaming="streaming" />
     <UChatShimmer v-if="waiting" text="Thinking…" class="text-[12.5px]" />
@@ -85,12 +106,13 @@ const retryable = computed(
     <p v-if="message.status === 'failed'" class="text-[12.5px] text-(--danger)">
       This reply failed. Retry it, or check the agent’s models.
     </p>
+    <!-- In the gap below, as who wrote it is in the one above, unless the reply failed. -->
     <div
       v-if="retryable"
-      class="-mt-1.5 -ms-2 flex"
-      :class="{ 'opacity-0 group-hover:opacity-100 focus-within:opacity-100': message.status !== 'failed' }"
+      class="-ms-2 flex"
+      :class="message.status === 'failed' ? '-mt-1.5' : 'absolute start-0 top-full opacity-0 group-hover:opacity-100 focus-within:opacity-100'"
     >
-      <UButton label="Retry" icon="i-tabler-rotate" color="neutral" variant="ghost" size="xs" @click="$emit('retry')" />
+      <UButton label="Retry" icon="i-tabler-rotate" color="neutral" variant="ghost" size="xs" class="h-5" @click="$emit('retry')" />
     </div>
   </div>
 </template>

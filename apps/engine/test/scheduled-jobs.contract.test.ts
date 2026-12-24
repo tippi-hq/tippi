@@ -233,6 +233,36 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       }),
     );
 
+  type Hired = Awaited<ReturnType<typeof hire>>;
+
+  /** `from`'s chat, assigned to `to`. */
+  const assignChat = (from: Hired, to: Hired) =>
+    transaction(harness.db, async (tx) => {
+      const sessionId = from.session.id;
+      await chat.setAgent(tx, TENANT, sessionId, to.agent.id);
+      await chat.insertMessage(tx, {
+        tenantId: TENANT,
+        sessionId,
+        author: 'agent',
+        agentId: to.agent.id,
+        taskId: null,
+        replyTo: null,
+        content: '',
+        attachments: [],
+        status: 'complete',
+        parts: [
+          {
+            type: 'chat-assigned',
+            from: from.agent.id,
+            to: to.agent.id,
+            picked: true,
+            taken: true,
+          },
+        ],
+        quiet: true,
+      });
+    });
+
   const runPosts = async (sessionId: string) =>
     (await chat.listMessages(TENANT, sessionId)).filter((message) =>
       message.parts.some((part) => part.type === 'run'),
@@ -982,6 +1012,58 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     await advance(HOUR);
     await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
     const [task] = await runTasks();
+    expect(JSON.parse(task?.scope ?? '{}').mode).toBe('manual');
+  });
+
+  it.each([
+    { mode: 'manual', own: 'auto' },
+    { mode: 'auto', own: 'manual' },
+  ] as const)(
+    'keeps the runs of a job in a chat on $mode so once the chat is assigned away',
+    async ({ mode, own }) => {
+      const max = await hire();
+      const ada = await agents.hire(TENANT, { roleId: 'software-engineer' });
+      await agents.update(TENANT, max.agent.id, { permissionMode: own });
+      await chat.setPermissionMode(TENANT, max.session.id, mode);
+      await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+      await assignChat(max, ada);
+      await advance(HOUR);
+      await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
+      const [task] = await runTasks();
+      expect(task?.agent_id).toBe(max.agent.id);
+      expect(JSON.parse(task?.scope ?? '{}').mode).toBe(mode);
+    },
+  );
+
+  it('keeps a teammate’s job in the teammate’s stricter mode once it has the chat', async () => {
+    const max = await hire();
+    const ada = await agents.hire(TENANT, { roleId: 'software-engineer' });
+    await agents.update(TENANT, ada.agent.id, { permissionMode: 'manual' });
+    await chat.setPermissionMode(TENANT, max.session.id, 'auto');
+    await createJob(ada, { kind: 'once', at: clock.now() + HOUR }, { sessionId: max.session.id });
+    await assignChat(max, ada);
+    await advance(HOUR);
+    await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
+    const [task] = await runTasks();
+    expect(JSON.parse(task?.scope ?? '{}').mode).toBe('manual');
+  });
+
+  it('runs a job moved to the agent the chat was assigned to in the chat’s mode', async () => {
+    const max = await hire();
+    const ada = await agents.hire(TENANT, { roleId: 'software-engineer' });
+    await agents.update(TENANT, ada.agent.id, { permissionMode: 'auto' });
+    await chat.setPermissionMode(TENANT, max.session.id, 'manual');
+    const job = await createJob(max, { kind: 'once', at: clock.now() + HOUR });
+    await assignChat(max, ada);
+    await harness.db.kysely
+      .updateTable('scheduled_jobs')
+      .set({ agent_id: ada.agent.id })
+      .where('id', '=', job.id)
+      .execute();
+    await advance(HOUR);
+    await expect.poll(async () => (await runTasks()).length, { timeout: 5000 }).toBe(1);
+    const [task] = await runTasks();
+    expect(task?.agent_id).toBe(ada.agent.id);
     expect(JSON.parse(task?.scope ?? '{}').mode).toBe('manual');
   });
 

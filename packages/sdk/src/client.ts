@@ -6,6 +6,7 @@ import {
   AppPreferences,
   Approval,
   Artifact,
+  type AssignChat,
   Attachment,
   AvailableModel,
   BrowserState,
@@ -159,6 +160,9 @@ export class TippiClient {
     /** The chat's own permission mode, or null for its agent's; applies from the next message. */
     setPermissionMode: (id: string, input: SetPermissionMode) =>
       this.#request(NoContent, 'PUT', `/v1/sessions/${id}/permission-mode`, input),
+    /** Assign the chat to another agent, which takes over once the reply under way is complete. */
+    assign: (id: string, input: AssignChat) =>
+      this.#request(Session, 'PUT', `/v1/sessions/${id}/agent`, input),
     messages: (id: string) => this.#request(z.array(Message), 'GET', `/v1/sessions/${id}/messages`),
     send: (id: string, input: SendMessage) =>
       this.#request(Sent, 'POST', `/v1/sessions/${id}/messages`, input),

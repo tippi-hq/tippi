@@ -127,7 +127,7 @@ export function teamTools(deps: TeamDeps): EngineTool[] {
       name: 'assign_to_agent',
       group: SELF_GROUP,
       description:
-        'Hand a job to a teammate whose role covers it, e.g. a header image to a design agent. Describe the result you need.',
+        'Hand a job to a teammate whose role covers it, e.g. a header image to a design agent. Describe the result you need: it comes back here, and the chat stays yours. When the user wants the teammate to take over, use assign_chat.',
       input: z.object({
         agentId: z.string().describe('From list_team'),
         job: z.string().trim().min(3).max(4000),

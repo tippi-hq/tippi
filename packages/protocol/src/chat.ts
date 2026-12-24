@@ -8,7 +8,10 @@ import { JobPart, JobsPart, RunPart } from './schedules.js';
 export const Session = z.object({
   id: Id,
   projectId: Id,
+  /** The agent that answers here now. */
   agentId: Id,
+  /** The agent that takes over once the reply under way is complete; null when none is waiting to. */
+  pendingAgentId: Id.nullable().default(null),
   title: z.string(),
   createdAt: Timestamp,
   /** The chat's last activity: a message posted or a reply finished. */
@@ -24,6 +27,21 @@ export type Session = z.infer<typeof Session>;
 
 export const SetPermissionMode = z.object({ mode: PermissionMode.nullable() });
 export type SetPermissionMode = z.infer<typeof SetPermissionMode>;
+
+/** Assign the chat to another agent. Naming the one it has calls off a change still waiting. */
+export const AssignChat = z.object({ agentId: Id });
+export type AssignChat = z.infer<typeof AssignChat>;
+
+/** Where the chat changed hands. `taken` is false when `to` had been paused or switched off by then. */
+export const ChatAssignedPart = z.object({
+  type: z.literal('chat-assigned'),
+  from: Id,
+  to: Id,
+  /** The user picked `to` in the chat; otherwise they asked for it in a message. */
+  picked: z.boolean(),
+  taken: z.boolean(),
+});
+export type ChatAssignedPart = z.infer<typeof ChatAssignedPart>;
 
 const StepBase = {
   /** Unique in its message. */
@@ -46,6 +64,8 @@ export const ToolStep = z.object({
   state: z.enum(['running', 'done', 'failed']),
   input: z.string().optional(),
   output: z.string().optional(),
+  /** How many lines an edit put in and took out, when the agent said what was there before. */
+  lines: z.object({ added: z.number().int(), removed: z.number().int() }).optional(),
 });
 export type ToolStep = z.infer<typeof ToolStep>;
 
@@ -74,7 +94,7 @@ export const TextStep = z.object({ type: z.literal('text'), ...StepBase, text: z
 export const ReplyStep = z.discriminatedUnion('type', [ToolStep, ThoughtStep, PlanStep, TextStep]);
 export type ReplyStep = z.infer<typeof ReplyStep>;
 
-/** What a message shows besides its text and steps: cards for jobs, runs and projects. */
+/** What a message shows besides its text and steps: cards for jobs, runs and projects, and markers. */
 export const MessagePart = z.discriminatedUnion('type', [
   JobPart,
   JobsPart,
@@ -83,6 +103,7 @@ export const MessagePart = z.discriminatedUnion('type', [
   ProjectsPart,
   InstructionsPart,
   ChatMovedPart,
+  ChatAssignedPart,
   ChromeDownloadPart,
 ]);
 export type MessagePart = z.infer<typeof MessagePart>;

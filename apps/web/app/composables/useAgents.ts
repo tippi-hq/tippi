@@ -8,7 +8,18 @@ export function useAgents() {
     agents.value = await useTippi().agents.list();
     loaded.value = true;
   };
-  return { agents, loaded, refresh };
+  /** Agents let go since: what they wrote still says who did. */
+  const gone = useState<Record<string, Agent>>('agents-gone', () => ({}));
+  const find = (id: string | null) =>
+    id === null ? undefined : (agents.value.find((agent) => agent.id === id) ?? gone.value[id]);
+  const nameOf = (id: string | null) => find(id)?.name;
+  /** Read the agents the list of hired ones doesn't have. */
+  const loadGone = async (ids: string[]) => {
+    const missing = [...new Set(ids)].filter((id) => !find(id));
+    const found = await Promise.all(missing.map((id) => useTippi().agents.get(id)));
+    for (const agent of found) gone.value[agent.id] = agent;
+  };
+  return { agents, loaded, refresh, find, nameOf, loadGone };
 }
 
 /** What an agent is doing now, from its chats. Waiting on the user outranks working. */

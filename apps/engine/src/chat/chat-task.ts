@@ -51,12 +51,15 @@ const ARTIFACTS_CHECKED = 'artifacts-checked';
 const REPLY_MESSAGE = 'reply-message';
 
 /** Archived chats take no new work; what was already running finishes. */
-const ARCHIVED = 'This chat is archived';
+export const ARCHIVED = 'This chat is archived';
+/** What is sent meanwhile would go to the agent the user is leaving. */
+const CHANGING_HANDS =
+  'Another agent takes over this chat once the reply under way is done. Wait for it, or cancel the change.';
 
 export class ChatError extends Error {
   constructor(
     message: string,
-    readonly code: 'not-found' | 'conflict',
+    readonly code: 'not-found' | 'conflict' | 'changing-hands',
   ) {
     super(message);
     this.name = 'ChatError';
@@ -95,6 +98,7 @@ export class ChatService {
       const before = input.sendId && (await chat.findSent(tx, tenantId, sessionId, input.sendId));
       if (before) return { ...before, projectId: session.projectId };
       if (session.archivedAt !== null) throw new ChatError(ARCHIVED, 'conflict');
+      if (session.pendingAgentId) throw new ChatError(CHANGING_HANDS, 'changing-hands');
       const agent = await agents.get(tenantId, session.agentId, tx);
       if (agent?.status !== 'active') {
         throw new ChatError('This agent is paused or no longer hired', 'conflict');
@@ -114,14 +118,13 @@ export class ChatService {
         status: 'complete',
         sendId: input.sendId,
       });
-      const reply = await this.#startReply(
-        tx,
+      const reply = await startReply(this.deps, tx, {
         tenantId,
         agent,
-        session.projectId,
+        projectId: session.projectId,
         message,
-        newId(),
-      );
+        replyId: newId(),
+      });
       return { message, reply, projectId: session.projectId };
     });
     // Alongside the reply, not before it: naming never holds the conversation up.
@@ -147,6 +150,14 @@ export class ChatService {
     if (!(await this.deps.chat.getSession(tenantId, sessionId))) {
       throw new ChatError('Session not found', 'not-found');
     }
+    await transaction(this.deps.db, async (tx) => {
+      const session = await this.deps.chat.lockSession(tx, tenantId, sessionId);
+      const pending = await this.deps.chat.pendingAssignment(tx, tenantId, sessionId);
+      if (!session?.pendingAgentId || !pending) return;
+      // An agent about to take over still does, but starts on nothing.
+      const { messageId: _, ...change } = pending;
+      await this.deps.chat.setPendingAssignment(tx, tenantId, sessionId, change);
+    });
     await this.stopTasks(tenantId, sessionId);
   }
 
@@ -169,11 +180,13 @@ export class ChatService {
     return [...all];
   }
 
-  /** Write this reply again, from a fresh task (CHAT-2). */
+  /** Write this reply again, from a fresh task, by the agent the chat is assigned to now (CHAT-2, CHAT-5). */
   async retry(tenantId: string, replyId: string): Promise<Message> {
     const reply = await this.#reply(tenantId, replyId);
     const session = await this.deps.chat.getSession(tenantId, reply.sessionId);
     if (session?.archivedAt != null) throw new ChatError(ARCHIVED, 'conflict');
+    if (session?.pendingAgentId) throw new ChatError(CHANGING_HANDS, 'changing-hands');
+    const before = reply.taskId && (await this.deps.tasks.get(tenantId, reply.taskId));
     if (reply.taskId) await this.deps.runner.kill(tenantId, reply.taskId);
     // A reply split at approvals has other parts: the new attempt replaces them all.
     const otherParts = (await this.deps.chat.listMessages(tenantId, reply.sessionId)).filter(
@@ -191,20 +204,28 @@ export class ChatService {
       }
       const message =
         reply.replyTo && (await this.deps.chat.getMessage(tenantId, reply.replyTo, tx));
-      const agent = reply.agentId && (await this.deps.agents.get(tenantId, reply.agentId, tx));
       const session = await this.deps.chat.getSession(tenantId, reply.sessionId, tx);
-      if (!message || !agent || agent.status !== 'active' || !session) {
+      // A scheduled run stays with its agent, whoever the chat is assigned to.
+      const ofRun = message ? message.parts.some((part) => part.type === 'run') : false;
+      const agent =
+        session &&
+        (await this.deps.agents.get(tenantId, (ofRun && reply.agentId) || session.agentId, tx));
+      if (!message || agent?.status !== 'active' || !session) {
         throw new ChatError('This reply can no longer be retried', 'conflict');
       }
       await this.#checkProject(tx, tenantId, session.projectId, agent);
-      const restarted = await this.#startReply(
-        tx,
+      const restarted = await startReply(this.deps, tx, {
         tenantId,
         agent,
-        session.projectId,
+        projectId: session.projectId,
         message,
-        reply.id,
-      );
+        replyId: reply.id,
+        // The marker says who answers from there on: for another agent, it isn't this one.
+        assignedIn:
+          before && before.kind === CHAT_TASK && before.agentId === agent.id
+            ? ChatInput.parse(before.input).assignedIn
+            : undefined,
+      });
       // Held last, after its messages as a reply finishing holds them, so a delete can't
       // deadlock with it: a chat deleted meanwhile undoes the retry.
       const held = await this.deps.chat.lockSession(tx, tenantId, reply.sessionId);
@@ -214,6 +235,10 @@ export class ChatService {
       // Moved to another project meanwhile: the reply would have started in the old one.
       if (held.projectId !== session.projectId) {
         throw new ChatError('This chat just moved. Retry the reply again.', 'conflict');
+      }
+      // Assigned meanwhile, or about to be: the reply would have started with the old agent.
+      if (held.agentId !== session.agentId || held.pendingAgentId) {
+        throw new ChatError(CHANGING_HANDS, 'changing-hands');
       }
       return restarted;
     });
@@ -238,70 +263,76 @@ export class ChatService {
       );
     }
   }
+}
 
-  /** Create the task, then the reply it fills (new, or reset for a retry). */
-  async #startReply(
-    tx: Tx,
-    tenantId: string,
-    agent: Agent,
-    projectId: string,
-    message: Message,
-    replyId: string,
-  ): Promise<Message> {
-    const task = await this.deps.tasks.create(tx, {
-      tenantId,
-      kind: CHAT_TASK,
-      input: { messageId: message.id, replyId },
-      goal: `Reply to: ${message.content.slice(0, 200)}`,
-      doneWhen: 'A reply is posted in the chat',
-      trigger: { kind: 'user' },
-      owner: 'user',
-      scope: {
-        tools: agent.access.tools,
-        connectors: agent.access.connectors,
-        mode: await modeFor(tx.db, tenantId, {
-          sessionId: message.sessionId,
-          agentMode: agent.permissionMode,
-        }),
-      },
-      budget: {},
-      agentId: agent.id,
-      projectId,
-      sessionId: message.sessionId,
-    });
-    const existing = await this.deps.chat.getMessage(tenantId, replyId, tx);
-    if (existing) {
-      await this.deps.chat.updateMessage(tx, tenantId, replyId, {
-        content: '',
-        parts: [],
-        steps: [],
-        status: 'streaming',
-        taskId: task.id,
-      });
-      return {
-        ...existing,
-        content: '',
-        parts: [],
-        steps: [],
-        status: 'streaming',
-        taskId: task.id,
-      };
-    }
-    return this.deps.chat.insertMessage(tx, {
-      id: replyId,
-      tenantId,
-      sessionId: message.sessionId,
-      author: 'agent',
-      agentId: agent.id,
-      taskId: task.id,
-      replyTo: message.id,
+/** Create the task, then the reply it fills (new, or reset for a retry). */
+export async function startReply(
+  deps: Pick<ChatDeps, 'tasks' | 'chat'>,
+  tx: Tx,
+  {
+    tenantId,
+    agent,
+    projectId,
+    message,
+    replyId,
+    assignedIn,
+  }: {
+    tenantId: string;
+    agent: Agent;
+    projectId: string;
+    message: Message;
+    replyId: string;
+    assignedIn?: string;
+  },
+): Promise<Message> {
+  const task = await deps.tasks.create(tx, {
+    tenantId,
+    kind: CHAT_TASK,
+    input: { messageId: message.id, replyId, ...(assignedIn && { assignedIn }) },
+    goal: `Reply to: ${message.content.slice(0, 200)}`,
+    doneWhen: 'A reply is posted in the chat',
+    trigger: { kind: 'user' },
+    owner: 'user',
+    scope: {
+      tools: agent.access.tools,
+      connectors: agent.access.connectors,
+      mode: await modeFor(tx.db, tenantId, {
+        sessionId: message.sessionId,
+        agentMode: agent.permissionMode,
+      }),
+    },
+    budget: {},
+    agentId: agent.id,
+    projectId,
+    sessionId: message.sessionId,
+  });
+  const existing = await deps.chat.getMessage(tenantId, replyId, tx);
+  if (existing) {
+    const restarted = {
       content: '',
-      attachments: [],
-      status: 'streaming',
-      // Empty until it ends; ending is what makes the chat unread.
-      quiet: true,
-    });
+      parts: [],
+      steps: [],
+      status: 'streaming' as const,
+      taskId: task.id,
+      agentId: agent.id,
+    };
+    await deps.chat.updateMessage(tx, tenantId, replyId, restarted);
+    return { ...existing, ...restarted };
   }
+  return deps.chat.insertMessage(tx, {
+    id: replyId,
+    tenantId,
+    sessionId: message.sessionId,
+    author: 'agent',
+    agentId: agent.id,
+    taskId: task.id,
+    replyTo: message.id,
+    content: '',
+    attachments: [],
+    status: 'streaming',
+    // Empty until it ends; ending is what makes the chat unread.
+    quiet: true,
+  });
 }
 
 const advance = (note: string) => async (): Promise<StageOutcome> => ({ kind: 'advance', note });
@@ -323,9 +354,10 @@ async function replyPrompt(
   agent: Agent,
 ): Promise<ReplyPromptResult | undefined> {
   const { task } = context;
-  const { messageId } = ChatInput.parse(task.input);
+  const { messageId, assignedIn } = ChatInput.parse(task.input);
   const message = await deps.chat.getMessage(task.tenantId, messageId);
   if (!message) return undefined;
+  const marker = assignedIn && (await deps.chat.getMessage(task.tenantId, assignedIn));
   return {
     message,
     instructions: instructionsFor(
@@ -334,13 +366,19 @@ async function replyPrompt(
       deps.clock.now(),
       message.sessionId,
     ),
-    messages: await conversation(deps, task.tenantId, message),
+    messages: await conversation(deps, task.tenantId, marker || message, task.agentId),
     cliResume: async () => {
       const prior = await priorCliSession(deps, task, message);
       return (
         prior && {
           session: prior.session,
-          messages: await modelMessages(deps, task.tenantId, message.sessionId, prior.since),
+          messages: await modelMessages(
+            deps,
+            task.tenantId,
+            message.sessionId,
+            prior.since,
+            task.agentId,
+          ),
         }
       );
     },

@@ -31,6 +31,7 @@ import * as onePreferencesRow from './migrations/0027-one-preferences-row.js';
 import * as phones from './migrations/0028-phones.js';
 import * as messageSendId from './migrations/0029-message-send-id.js';
 import * as phoneNews from './migrations/0030-phone-news.js';
+import * as assignChats from './migrations/0031-assign-chats.js';
 import type { Database } from './schema.js';
 import { nodeSqliteDialect } from './sqlite.js';
 
@@ -77,6 +78,7 @@ export const migrations: Record<string, Migration> = {
   '0028-phones': phones,
   '0029-message-send-id': messageSendId,
   '0030-phone-news': phoneNews,
+  '0031-assign-chats': assignChats,
 };
 
 const INT8_OID = 20;

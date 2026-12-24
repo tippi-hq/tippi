@@ -98,6 +98,8 @@ export class AcpSteps {
     };
     const input = inputOf(update) ?? known?.step.input;
     if (input) step.input = head(this.#relative(input));
+    const lines = linesChanged(update.content) ?? known?.step.lines;
+    if (lines) step.lines = lines;
     // Output comes whole in content or rawOutput, or a piece at a time from a running command.
     let output = outputOf(update.content) ?? rawOutputOf(update.rawOutput);
     if (output === undefined) {
@@ -148,6 +150,36 @@ function outputOf(content: ToolCallContent[] | null | undefined): string | undef
 function diffOf(before: string, after: string): string {
   const removed = before ? before.split('\n').map((line) => `- ${line}`) : [];
   return [...removed, ...after.split('\n').map((line) => `+ ${line}`)].join('\n');
+}
+
+/**
+ * How many lines an edit put in and took out, leaving out those it repeats only to say where it
+ * goes. Unknown when the agent doesn't say what was there before.
+ */
+function linesChanged(content: ToolCallContent[] | null | undefined): Tool['lines'] {
+  const diffs = (content ?? []).filter((item) => item.type === 'diff');
+  if (diffs.length === 0 || diffs.some((diff) => diff.oldText === undefined)) return undefined;
+  const lines = { added: 0, removed: 0 };
+  for (const { oldText, newText } of diffs) {
+    const before = linesOf(oldText ?? '');
+    const after = linesOf(newText);
+    lines.added += countMissing(after, before);
+    lines.removed += countMissing(before, after);
+  }
+  return lines;
+}
+
+const linesOf = (text: string) => (text ? text.replace(/\n$/, '').split('\n') : []);
+
+/** How many of `lines` have no line of their own in `others`. */
+function countMissing(lines: string[], others: string[]): number {
+  const left = new Map<string, number>();
+  for (const line of others) left.set(line, (left.get(line) ?? 0) + 1);
+  return lines.filter((line) => {
+    const count = left.get(line) ?? 0;
+    left.set(line, count - 1);
+    return count <= 0;
+  }).length;
 }
 
 function rawOutputOf(raw: unknown): string | undefined {

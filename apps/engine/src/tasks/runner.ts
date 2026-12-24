@@ -48,6 +48,8 @@ export interface TaskRunnerDeps {
   events: EngineEvents;
   handlers: HandlerRegistry;
   waitChecks?: Partial<Record<WaitReason['kind'], WaitCheck>>;
+  /** Runs in the transaction in which a task ends, or stops to ask its owner or wait for a child. */
+  stopped?(tx: Tx, task: StoredTask): Promise<unknown>;
   gate: StepGate;
 }
 
@@ -201,6 +203,7 @@ export class TaskRunner {
         });
         const settled = (await ended(tx, failed)) ?? failed;
         await this.#wakeParent(tx, settled);
+        await this.deps.stopped?.(tx, settled);
         this.#publish(tx, settled);
         return;
       }
@@ -212,6 +215,7 @@ export class TaskRunner {
           error: true,
         },
       });
+      await this.deps.stopped?.(tx, updated);
       this.#publish(tx, updated);
     });
   };
@@ -235,7 +239,9 @@ export class TaskRunner {
       const task = await this.deps.tasks.lock(tx, tenantId, taskId);
       if (!task || isFinal(task)) return;
       await this.#journal(tx, task, task.stage, 'task.resumed', {});
-      const updated = await this.deps.tasks.update(tx, task, { pausedAt: null });
+      // The question it stopped to ask has its answer: it no longer waits on its owner.
+      const waitingFor = task.waitingFor?.kind === 'user' ? null : task.waitingFor;
+      const updated = await this.deps.tasks.update(tx, task, { pausedAt: null, waitingFor });
       await this.deps.tasks.enqueueRun(tx, updated, this.deps.clock.now());
       this.#publish(tx, updated);
     });
@@ -355,6 +361,10 @@ export class TaskRunner {
           bounces: next.bounces,
         });
         if (reason.kind === 'until') await tasks.enqueueRun(tx, updated, reason.at);
+        // A parent can come to wait for a child after that child stopped to ask.
+        if (reason.kind === 'user' || reason.kind === 'child') {
+          await this.deps.stopped?.(tx, updated);
+        }
       }
     } else {
       updated = await tasks.update(tx, task, {
@@ -366,6 +376,7 @@ export class TaskRunner {
       });
       updated = (await this.deps.handlers(updated.kind)?.ended?.(tx, updated)) ?? updated;
       await this.#wakeParent(tx, updated);
+      await this.deps.stopped?.(tx, updated);
     }
     this.#publish(tx, updated);
   }
@@ -391,6 +402,7 @@ export class TaskRunner {
       if (!isFinal(child)) ended.push(...(await this.#finish(tx, tenantId, child.id, 'discarded')));
     }
     await this.#wakeParent(tx, updated);
+    await this.deps.stopped?.(tx, updated);
     this.#publish(tx, updated);
     return ended;
   }

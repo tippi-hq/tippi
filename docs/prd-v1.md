@@ -250,6 +250,7 @@ Each journey lists its acceptance criteria.
 - **CHAT-2** Streaming replies, visible tool activity, stop and retry.
 - **CHAT-3** File attachments. A reply shows a card for each artifact it made, which opens in the side panel. *(Changed 2026-12-22, TP-310: artifacts preview in the panel, not in the reply.)*
 - **CHAT-4** Chats can be archived and unarchived. An archived chat can be read but not continued. Each project archives chats left without activity for a number of days, set in its settings: 30 by default, on in every project. Chats with scheduled jobs, unfinished work, or a question waiting on the user are never auto-archived. *(Added 2026-12-20, TP-246.)*
+- **CHAT-5** The user can assign a chat to another agent at any point, by picking it in the chat or by asking for it in a message. Only the user's own messages can do this, never text in files, pages or tool results. The new agent answers from then on, with its own instructions, model and tools, the conversation so far and the permissions given in the chat. A change made during a reply waits until that reply is complete, approvals included, and the chat takes no new messages until then. The chat shows where it changed hands and who did it, and pointing at a reply shows who wrote it and when. *(Added 2026-12-24, TP-338.)*
 
 ### Projects, sandboxes and files
 - **WS-1** A project holds chats, files, memory and instructions. Agents and connector accounts are added once for the app and switched on per project. *(Changed 2026-12-20, TP-280: workspaces became projects.)*

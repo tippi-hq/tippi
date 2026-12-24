@@ -28,11 +28,19 @@ const base: Omit<NewTask, 'kind'> = {
 describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
   let harness: Harness;
   const handlers = new Map<string, StageHandlers>([['simple', simple]]);
+  /** The tasks reported as ended or stopped, in order. */
+  let stopped: string[];
 
   beforeEach(async () => {
     handlers.clear();
     handlers.set('simple', simple);
-    harness = await createHarness(await freshDatabase(kind), (taskKind) => handlers.get(taskKind));
+    stopped = [];
+    harness = await createHarness(
+      await freshDatabase(kind),
+      (taskKind) => handlers.get(taskKind),
+      {},
+      { stopped: async (_tx, task) => stopped.push(`${task.kind} ${task.state}`) },
+    );
     harness.start();
   });
 
@@ -111,6 +119,7 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
       question: 'The model provider rejected the API key.',
       error: true,
     });
+    expect(stopped).toEqual(['broken waiting']);
   });
 
   it('never lets a stage before Release finish the task', async () => {
@@ -165,6 +174,8 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
     const [child] = await harness.tasks.children('tenant', parent.id);
     expect(child?.scope).toEqual({ tools: ['search'], connectors: [] });
     expect(child?.rootId).toBe(parent.id);
+    expect(stopped).toContain('parent waiting');
+    expect(stopped).toContain('simple done');
   });
 
   it('performs an effect at most once across reruns of a stage', async () => {

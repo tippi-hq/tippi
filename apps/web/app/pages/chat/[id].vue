@@ -23,6 +23,7 @@ const connected = useEngineConnected();
 const offline = useEngineOffline();
 const outbox = useOutbox();
 const { sessions, refresh: refreshSessions } = useSessions();
+const { agents, loaded: agentsLoaded, nameOf, loadGone } = useAgents();
 const { open: openTab, close: closeTab } = useChatTabs();
 const appNotifications = useAppNotifications();
 const notificationPrompt = useNotificationPrompt();
@@ -65,6 +66,12 @@ const timeline = computed(() =>
     ...approvals.value.map((approval) => ({ kind: 'approval' as const, id: approval.id, at: approval.createdAt, approval })),
   ].sort((a, b) => a.at - b.at),
 );
+/** Whether a reply comes right after the line that says its agent took over. */
+function isAfterHandover(index: number, reply: Message) {
+  const before = timeline.value[index - 1];
+  if (before?.kind !== 'message') return false;
+  return before.message.parts.some((part) => part.type === 'chat-assigned' && part.taken && part.to === reply.agentId);
+}
 /** What this phone still has to send here. One may have arrived although its answer was lost. */
 const waiting = computed(() => {
   const arrived = new Set(messages.value.map((message) => message.sendId));
@@ -84,8 +91,19 @@ const mode = computed<PermissionMode>({
 const archived = computed(() => Boolean(session.value?.archivedAt));
 /** Archived itself or in an archived project: it can be read, not continued. */
 const readOnly = computed(() => archived.value || projectArchived.value);
+/** The agents that can take this chat over. */
+const assignable = computed(() =>
+  agents.value.filter((each) => each.status === 'active' && project.value?.agentIds.includes(each.id)),
+);
+/** The agent about to take over. Until it does, nothing is sent: it would go to the agent leaving. */
+const nextAgent = computed(() => {
+  const next = session.value?.pendingAgentId;
+  return next ? (nameOf(next) ?? 'Another agent') : undefined;
+});
+const waitingOnUser = computed(() => approvals.value.some((approval) => approval.status === 'pending'));
 const placeholder = computed(() => {
   if (archived.value) return 'This chat is archived';
+  if (nextAgent.value) return `You can write to ${nextAgent.value} once it takes over`;
   if (agent.value?.status === 'paused') return `${agent.value.name} is paused`;
   if (switchedOff.value && agent.value && project.value) return `${agent.value.name} is switched off in ${project.value.name}`;
   if (onPhone && offline.value) return 'Message sends when your computer is back';
@@ -180,10 +198,25 @@ async function readChat(isLatest: () => boolean): Promise<void> {
   if (onPhone) act(() => scheduledJobs.loadFor(messages.value, true));
   else await scheduledJobs.loadFor(messages.value, true);
   if (!session.value) await refreshSessions();
+  await loadAgent(session.value?.agentId);
+}
+
+/** The agent the chat is assigned to now: it changes when the chat does, or changes hands. */
+async function loadAgent(agentId: string | undefined) {
   // On a phone, what it saved may be older than what the computer says now.
-  if (session.value && (onPhone || agent.value?.id !== session.value.agentId)) {
-    agent.value = await tippi.agents.get(session.value.agentId);
+  if (!agentId || (!onPhone && agent.value?.id === agentId)) return;
+  try {
+    const found = await tippi.agents.get(agentId);
+    if (agentId === session.value?.agentId) agent.value = found;
+  } catch (error) {
+    // The connection coming back reads it again.
+    if (!(onPhone && wasLost(error))) throw error;
   }
+}
+
+function assign(agentId: string) {
+  // Shown by its session event: the answer may come after a newer one.
+  return act(() => tippi.sessions.assign(sessionId.value, { agentId }));
 }
 
 function upsertIn<T extends { id: string }>(list: T[], item: T) {
@@ -348,6 +381,17 @@ watch(
   },
   { immediate: true },
 );
+watch(() => session.value?.agentId, (agentId) => act(() => loadAgent(agentId)), { immediate: true });
+/** Who wrote here and is no longer hired. */
+const unnamed = computed(() => {
+  if (!agentsLoaded.value || offline.value) return [];
+  const ids = messages.value.flatMap((message) => [
+    message.agentId ?? [],
+    ...message.parts.flatMap((part) => (part.type === 'chat-assigned' ? [part.from, part.to] : [])),
+  ]);
+  return ids.flat().filter((id) => !nameOf(id));
+});
+watch(unnamed, (ids) => act(() => loadGone(ids)));
 watch(() => route.query.focus, scrollToFocus);
 watch(() => route.query.artifact, showFromLink);
 // New chats start in the project the user was last in.
@@ -411,14 +455,16 @@ onUnmounted(() => {
         <OfflineNote v-if="onPhone && offline" class="mx-3 mt-2.5 shrink-0" />
         <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto select-text">
           <div class="tp-stagger mx-auto flex w-full max-w-190 flex-col gap-4.5 px-8 max-md:px-3.5 pt-6 pb-5 wrap-break-word">
-            <template v-for="entry in timeline" :key="entry.id">
+            <template v-for="(entry, index) in timeline" :key="entry.id">
               <ChatMessage
                 v-if="entry.kind === 'message'"
                 :id="entry.id"
                 :message="entry.message"
                 :project-id="session?.projectId"
                 :artifacts="artifacts"
-                :archived="readOnly"
+                :no-retry="readOnly || !!nextAgent"
+                :author-name="nameOf(entry.message.agentId)"
+                :after-handover="isAfterHandover(index, entry.message)"
                 @retry="retry(entry.message)"
                 @show-artifact="openCard"
               />
@@ -458,26 +504,37 @@ onUnmounted(() => {
             <span class="flex-1">{{ project.name }} is archived. You can read this chat but not continue it.</span>
             <UButton label="Unarchive" color="neutral" variant="soft" size="xs" @click="unarchive(project)" />
           </div>
+          <div
+            v-if="!readOnly && nextAgent"
+            role="status"
+            class="mx-auto mb-2 flex max-w-174 items-center gap-2 rounded-[10px] border border-(--border) bg-(--raised) px-3 py-1.5 text-[12.5px] text-(--text-2)"
+          >
+            <UIcon name="i-tabler-arrows-exchange" class="size-3.5 shrink-0 text-(--icon)" />
+            <span class="min-w-0 flex-1">
+              {{ nextAgent }} takes over when {{ agent?.name ?? 'this agent' }}’s reply is done.{{ waitingOnUser ? ' It is waiting for your answer above.' : '' }}
+            </span>
+            <UButton label="Cancel" color="neutral" variant="ghost" size="xs" @click="session && assign(session.agentId)" />
+          </div>
           <ChatComposer
-            v-else
+            v-if="!(projectArchived && project)"
             v-model="prompt"
             v-model:files="files"
             :draft="sessionId"
             :status="status"
-            :disabled="readOnly || agent?.status !== 'active' || switchedOff"
+            :disabled="readOnly || !!nextAgent || agent?.status !== 'active' || switchedOff"
             :placeholder="placeholder"
             class="mx-auto max-w-174"
             @submit="send"
             @stop="stop"
           >
             <template #agent>
-              <UButton
-                v-if="agent"
+              <AssignChatMenu
+                v-if="agent && agentLabel"
+                :agent="agent"
                 :label="agentLabel"
-                :to="`/settings/agents/${agent.id}`"
-                color="neutral"
-                variant="ghost"
-                class="h-6.5 min-w-0 truncate px-2"
+                :agents="assignable"
+                :disabled="readOnly"
+                @assign="assign"
               />
               <PermissionModeSelect v-model="mode" />
             </template>

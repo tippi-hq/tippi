@@ -49,6 +49,10 @@ export function formatWhen(at: number, calendar: Calendar): string {
   return `${relativeDay(at, calendar) ?? formatDay(at, calendar)}, ${formatTime(at, calendar)}`;
 }
 
+/** When a message was written: "8:30" today, else "yesterday, 8:30" or "Mon 14 Dec, 9:00". */
+export const formatSent = (at: number, calendar: Calendar) =>
+  relativeDay(at, calendar) === 'today' ? formatTime(at, calendar) : formatWhen(at, calendar);
+
 /** "Mon 21 Dec, then 28 Dec, 4 Jan". */
 export function formatNextRuns(runs: number[], calendar: Calendar): string {
   const [first, ...rest] = runs;

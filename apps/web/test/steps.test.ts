@@ -4,7 +4,7 @@ import {
   failedCount,
   foldedSteps,
   isStepOpen,
-  showsCommand,
+  stepLine,
   stepState,
   stepsSummary,
 } from '../app/composables/steps.js';
@@ -34,35 +34,54 @@ describe('step state', () => {
   });
 });
 
-describe('step label', () => {
-  const shell = (label: string, input?: string): ToolStep => ({
-    ...step('done'),
-    tool: 'Bash',
-    kind: 'execute',
-    label,
-    input,
+describe('a step’s line', () => {
+  const line = (label: string, input: string, kind: ToolStep['kind']) =>
+    stepLine({ ...step('done'), kind, label, input }, 'done');
+
+  it('shows a command by itself, or its first line, as code', () => {
+    expect(line('git status -sb', 'git status -sb', 'execute')).toEqual({
+      text: 'Ran',
+      code: 'git status -sb',
+    });
+    const long = 'cd tippi; pnpm lint && pnpm test\necho done';
+    expect(line('cd tippi; pnpm lint…', long, 'execute').code).toBe('cd tippi; pnpm lint…');
   });
 
-  it('shows a shell call labelled with its command as a command', () => {
-    expect(showsCommand(shell('git status -sb', 'git status -sb'))).toBe(true);
+  it('tells the verb from what the call was given, plain or as JSON', () => {
+    expect(line('Run npm test', 'npm test', 'execute')).toEqual({ text: 'Ran', code: 'npm test' });
+    expect(line('Running echo "hi"', '{ "command": "echo \\"hi\\"" }', 'execute')).toEqual({
+      text: 'Ran',
+      code: 'echo "hi"',
+    });
+    expect(line('Edit src/lease.ts', 'src/lease.ts', 'edit')).toEqual({
+      text: 'Edited',
+      code: 'src/lease.ts',
+    });
+    expect(line('Reading notes.md', '{ "path": "notes.md" }', 'read')).toEqual({
+      text: 'Read',
+      code: 'notes.md',
+    });
   });
 
-  it('shows the first line of a long or multi-line command as a command', () => {
-    expect(
-      showsCommand(shell('cd tippi; pnpm lint…', 'cd tippi; pnpm lint && pnpm test\necho done')),
-    ).toBe(true);
+  it('says what a running step is doing', () => {
+    const running = {
+      ...step('running'),
+      kind: 'edit' as const,
+      label: 'Edit a.ts',
+      input: 'a.ts',
+    };
+    expect(stepLine(running, 'running').text).toBe('Editing');
   });
 
-  it('keeps a label that describes the shell call as a line of text', () => {
-    expect(showsCommand(shell('Running git status', '{\n  "command": "git status"\n}'))).toBe(
-      false,
-    );
-    expect(showsCommand(shell('Run npm test', 'npm test'))).toBe(false);
-    expect(showsCommand(shell('Stopping background processes', '{}'))).toBe(false);
-  });
-
-  it('keeps every other step as a line of text', () => {
-    expect(showsCommand(step('done'))).toBe(false);
+  it('keeps a label that only describes the call as it is', () => {
+    expect(line('Run the tests', 'npm test', 'execute')).toEqual({ text: 'Run the tests' });
+    expect(line('Stopping background processes', '{}', 'execute')).toEqual({
+      text: 'Stopping background processes',
+    });
+    expect(line('Using GMAIL_SEND_EMAIL', '{}', 'other')).toEqual({
+      text: 'Using GMAIL_SEND_EMAIL',
+    });
+    expect(stepLine(step('done'), 'done')).toEqual({ text: 'Reading hai.stanford.edu' });
   });
 });
 

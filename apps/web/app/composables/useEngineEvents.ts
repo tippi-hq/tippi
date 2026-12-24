@@ -14,6 +14,7 @@ export function useEngineEvents(listener: Listener): void {
   if (!started) {
     started = true;
     subscribeEvents({
+      fetch: phoneFetch,
       onEvent: (event) => {
         for (const each of listeners) each(event);
       },

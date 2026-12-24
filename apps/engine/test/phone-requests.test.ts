@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { WebUi } from '@tippi/protocol';
+import { type Approval, WebUi } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadConfig } from '../src/config.js';
@@ -17,6 +17,26 @@ import { type FakeLink, fakeRelay } from './fake-relay.js';
 
 const PORT = 45_679;
 const PHONE = 'a'.repeat(43);
+const pendingApproval = (): Approval => ({
+  id: '01JZ0000000000000000000006',
+  sessionId: '01JZ0000000000000000000001',
+  taskId: '01JZ0000000000000000000004',
+  agentId: '01JZ0000000000000000000002',
+  action: {
+    tool: 'send_note',
+    actionType: 'note.send',
+    label: 'Send a note',
+    input: {},
+    covers: [],
+    refusedBy: [],
+    once: false,
+    always: 'chat',
+  },
+  status: 'pending',
+  alwaysIn: null,
+  createdAt: 1,
+  decidedAt: null,
+});
 const Message = z.object({
   type: z.string(),
   id: z.string().optional(),
@@ -32,6 +52,8 @@ describe('the engine’s API for a paired phone', () => {
   let app: NestFastifyApplication;
   let link: FakeLink;
   const relay = fakeRelay();
+  /** The keys that phones were woken with. */
+  const woken: string[] = [];
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'tippi-phone-'));
@@ -43,7 +65,13 @@ describe('the engine’s API for a paired phone', () => {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
       relay: relay.client,
+      wakePhone: async (key) => {
+        woken.push(key);
+        return 'sent';
+      },
+      isAtComputer: async () => false,
     });
+    await engine.start();
     app = await createServer(engine, PORT);
     await app.init();
     await pair(PHONE);
@@ -77,7 +105,7 @@ describe('the engine’s API for a paired phone', () => {
       id,
       method,
       path,
-      headers: { 'content-type': 'application/json', ...headers },
+      headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...headers },
       body: body && deflateRawSync(JSON.stringify(body)).toString('base64'),
     });
     return id;
@@ -164,6 +192,38 @@ describe('the engine’s API for a paired phone', () => {
     };
     expect((await fetched('GET', '/v1/phones', undefined, headers)).status).toBe(403);
     expect((await fetched('GET', '/v1/health', undefined, headers)).status).toBe(200);
+  });
+
+  it('wakes a phone that asked for it, tells it the news, and keeps its key to itself', async () => {
+    const phone = '/v1/notifications/phone';
+    const types = { approval: true, error: true, finished: false, scheduled: true };
+    expect((await fetched('PUT', `${phone}/settings`, { types })).status).toBe(204);
+    const settings = async () => JSON.parse((await fetched('GET', `${phone}/settings`)).text);
+    expect(await settings()).toEqual({ types, canWake: false });
+    const key = 'k'.repeat(43);
+    expect((await fetched('PUT', `${phone}/key`, { key: 'short' })).status).toBe(400);
+    expect((await fetched('PUT', `${phone}/key`, { key })).status).toBe(204);
+    expect((await fetched('GET', `${phone}/key`)).status).toBe(404);
+    expect(await settings()).toEqual({ types, canWake: true });
+
+    const approval = pendingApproval();
+    engine.events.emit({ tenantId: engine.tenantId, event: { type: 'approval', approval } });
+    await vi.waitFor(() => expect(woken).toEqual([key]), 3000);
+    const news = JSON.parse((await fetched('GET', `${phone}/news`)).text);
+    const id = expect.stringMatching(`^approval:${approval.id}:`);
+    expect(news).toMatchObject({ notices: [{ id, body: 'Send a note' }], withdrawn: [] });
+    const told = { shown: [news.notices[0].id], withdrawn: [] };
+    expect((await fetched('POST', `${phone}/news/told`, told)).status).toBe(204);
+    expect(JSON.parse((await fetched('GET', `${phone}/news`)).text).notices).toEqual([]);
+
+    expect((await fetched('DELETE', `${phone}/key`)).status).toBe(204);
+    expect(await engine.phoneStore.wakeable()).toEqual([]);
+    // Nobody else has news or a key.
+    const authorization = `Bearer ${engine.config.token}`;
+    const headers = { host: `127.0.0.1:${PORT}`, authorization };
+    const server = app.getHttpAdapter().getInstance();
+    const local = await server.inject({ method: 'GET', url: `${phone}/news`, headers });
+    expect(local.statusCode).toBe(404);
   });
 
   it('sends events as they happen', async () => {

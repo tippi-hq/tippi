@@ -21,6 +21,7 @@ const Env = z.object({
   TIPPI_BUILD: z.coerce.number().int().nonnegative().default(0),
   TIPPI_SHELL_BUILD: z.coerce.number().int().nonnegative().optional(),
   TIPPI_UPDATES_URL: z.url().optional(),
+  TIPPI_PUSH_URL: z.url().default('https://relay.tippi.dev'),
   // Set by a Mac app that keeps the vault's master key in its own keychain items.
   TIPPI_KEYCHAIN: z.literal('app').optional(),
 });
@@ -49,6 +50,8 @@ export interface EngineConfig {
   release: { version: string; build: number; shellBuild: number | undefined };
   /** The update feed's base URL. Without it, and without the app, nothing updates. */
   updatesUrl: string | undefined;
+  /** tippi's own relay, the only one that can wake phones (RLY-2). */
+  pushUrl: string;
   /** Where the vault's master key lives: the Mac app's keychain, or the system's directly. */
   keychain: 'app' | 'system';
 }
@@ -74,6 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
     rolesDir: vars.TIPPI_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
     parentPid: vars.TIPPI_PARENT_PID,
     composioUrl: vars.TIPPI_COMPOSIO_URL,
+    pushUrl: vars.TIPPI_PUSH_URL,
     release: {
       version: vars.TIPPI_VERSION,
       build: vars.TIPPI_BUILD,

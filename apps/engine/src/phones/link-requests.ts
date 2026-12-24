@@ -18,6 +18,8 @@ const MAX_NOTES = 32;
 
 /** An HTTP request in all but its wrapping. */
 export interface PhoneRequest {
+  /** The device ID of the phone that asks, as the encrypted link proved it. */
+  phone: string;
   method: string;
   path: string;
   headers: Record<string, string>;
@@ -43,7 +45,7 @@ type Part = Pick<Extract<DeviceMessage, { type: 'part' }>, 'body' | 'more'>;
 interface Open {
   readonly peer: string;
   readonly id: string;
-  readonly request: Omit<PhoneRequest, 'body'>;
+  readonly request: Omit<PhoneRequest, 'body' | 'phone'>;
   readonly parts: Buffer[];
   size: number;
   /** The whole request has arrived, and is being answered. */
@@ -99,6 +101,11 @@ export class LinkRequests {
       for (const each of open.values()) this.#end(each);
       this.#phones.delete(id);
     }
+  }
+
+  /** Whether a phone gets live events, which it does while its app is open. */
+  isLive(peer: string): boolean {
+    return [...(this.#phones.get(peer)?.open.values() ?? [])].some((each) => each.isLive);
   }
 
   #phone(peer: string): PhoneState {
@@ -160,7 +167,8 @@ export class LinkRequests {
     const { signal } = open.ended;
     let count = 0;
     try {
-      const request = { ...open.request, body: Buffer.concat(open.parts.splice(0)) };
+      const content = Buffer.concat(open.parts.splice(0));
+      const request = { ...open.request, phone: open.peer, body: content };
       const { status, headers, body, isLive } = await this.options.answer(request, signal);
       const length = status === 204 ? 0 : lengthIn(headers);
       if (isLive) this.#onlyLive(open);

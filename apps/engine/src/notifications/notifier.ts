@@ -45,13 +45,17 @@ export interface NotifierDeps {
   approvals: Pick<Approvals, 'ofTask'>;
 }
 
-/**
- * Turns engine events into notifications for the user's channels. v1 has one channel, the Mac
- * app, which gets each notice through `deliver`; the user's settings decide what goes out.
- */
-export class Notifier {
+/** Where notices go: the Mac app, or the user's phones. */
+interface Channel {
+  /** Whether anyone there wants to know about it. */
+  wants(type: NotificationType): Promise<boolean>;
+  deliver(notice: DesktopNotice): void | Promise<void>;
   /** Question notices posted since start, so a task published again does not ask twice. */
-  readonly #questions = new Set<string>();
+  readonly questions: Set<string>;
+}
+
+/** Turns engine events into notifications for the user's channels (APP-1a). */
+export class Notifier {
   /** One event at a time, so a withdraw never overtakes the notify it cancels. */
   #pending: Promise<void> = Promise.resolve();
 
@@ -82,12 +86,25 @@ export class Notifier {
       .execute();
   }
 
-  /** Deliver this tenant's notices until the returned function is called. */
+  /** Deliver this tenant's notices to the Mac app until the returned function is called. */
   start(tenantId: string, deliver: (notice: DesktopNotice) => void): () => void {
+    const wants = async (type: NotificationType) => {
+      const { desktop, types } = await this.settings(tenantId);
+      return desktop && types[type];
+    };
+    return this.#send(tenantId, { wants, deliver, questions: new Set() });
+  }
+
+  /** Deliver all of them to what serves the phones, which have switches of their own. */
+  startPhones(tenantId: string, deliver: (notice: DesktopNotice) => Promise<void>): () => void {
+    return this.#send(tenantId, { wants: async () => true, deliver, questions: new Set() });
+  }
+
+  #send(tenantId: string, channel: Channel): () => void {
     return this.deps.events.subscribe((event) => {
       if (event.tenantId !== tenantId) return;
       this.#pending = this.#pending
-        .then(() => this.#handle(event, deliver))
+        .then(() => this.#handle(event, channel))
         .catch((error: unknown) => log.error('notifications.failed', error));
     });
   }
@@ -97,27 +114,28 @@ export class Notifier {
     return this.#pending;
   }
 
-  async #handle({ tenantId, event }: EngineEvent, deliver: (notice: DesktopNotice) => void) {
+  async #handle({ tenantId, event }: EngineEvent, channel: Channel): Promise<void> {
     for (const step of stepsFor(event)) {
       if (step.kind === 'withdraw') {
         // Always sent: a question posted before a restart is not in the set, and withdrawing
         // what was never posted does nothing.
-        this.#questions.delete(step.id);
-        deliver({ event: 'withdraw', id: step.id });
+        channel.questions.delete(step.id);
+        await channel.deliver({ event: 'withdraw', id: step.id });
         continue;
       }
       // A waiting task is published again on pause and retry: its question is already out.
-      if (this.#questions.has(step.draft.id)) continue;
-      const settings = await this.settings(tenantId);
-      if (!settings.desktop || !settings.types[step.draft.type]) continue;
-      deliver(await this.#notice(tenantId, step.draft, settings.sound));
-      if (step.draft.id.startsWith('question:')) this.#questions.add(step.draft.id);
+      if (channel.questions.has(step.draft.id)) continue;
+      if (!(await channel.wants(step.draft.type))) continue;
+      const { sound } = await this.settings(tenantId);
+      await channel.deliver(await this.#notice(tenantId, step.draft, sound));
+      if (step.draft.id.startsWith('question:')) channel.questions.add(step.draft.id);
     }
     // A task that ends while asking for approval leaves the approval pending: nothing to approve.
     if (event.type === 'task' && isFinal(event.task)) {
       for (const approval of await this.deps.approvals.ofTask(tenantId, event.task.id)) {
-        if (approval.status === 'pending')
-          deliver({ event: 'withdraw', id: `approval:${approval.id}` });
+        if (approval.status === 'pending') {
+          await channel.deliver({ event: 'withdraw', id: `approval:${approval.id}` });
+        }
       }
     }
   }

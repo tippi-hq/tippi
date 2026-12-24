@@ -1778,6 +1778,17 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       expect(posted()).toHaveLength(1);
     });
 
+    it('tells the phones whatever the switches for this Mac say', async () => {
+      const forPhones: DesktopNotice[] = [];
+      notifier.startPhones(TENANT, async (notice) => void forPhones.push(notice));
+      await notifier.setSettings(TENANT, { ...DEFAULT_NOTIFICATION_SETTINGS, desktop: false });
+      const { reply } = await ask();
+      await handled(reply, 'waiting');
+      expect(posted()).toEqual([]);
+      const told = forPhones.flatMap((each) => (each.event === 'notify' ? [each.type] : []));
+      expect(told).toEqual(['approval']);
+    });
+
     it('withdraws a pending approval when its task is stopped', async () => {
       const { session, reply } = await ask();
       await settled(reply, 'waiting');

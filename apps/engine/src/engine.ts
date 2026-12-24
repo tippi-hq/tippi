@@ -25,9 +25,12 @@ import { Notifier } from './notifications/notifier.js';
 import { PdfPasswords, pdfTools } from './pdf/tools.js';
 import { permissionTools } from './permissions/tools.js';
 import { machineName } from './phones/machine-name.js';
+import { PhoneNews } from './phones/phone-news.js';
 import { PhoneStore } from './phones/phone-store.js';
 import { Phones } from './phones/phones.js';
+import { isAtComputer } from './phones/presence.js';
 import { type RelayClient, relayClient } from './phones/relay-client.js';
+import { type WakePhone, wakeThrough } from './phones/wake.js';
 import { addedFolders, SYSTEM_FOLDERS } from './projects/added-folders.js';
 import { Artifacts } from './projects/artifacts.js';
 import { ProjectFiles } from './projects/files.js';
@@ -109,6 +112,8 @@ interface EngineParts {
   pdfPasswords: PdfPasswords;
   autoArchive: AutoArchive;
   phones: Phones;
+  phoneStore: PhoneStore;
+  phoneNews: PhoneNews;
 }
 
 /** How often to look for the Mac moving time zones. */
@@ -124,6 +129,10 @@ export interface EngineOptions {
   codex?: CodexInstall;
   /** Tests pass a fake; the app connects to the relay in its settings. */
   relay?: RelayClient;
+  /** Tests pass a fake; the app asks tippi's relay. */
+  wakePhone?: WakePhone;
+  /** Tests say who is there; the app asks macOS. */
+  isAtComputer?: () => Promise<boolean>;
 }
 
 /** The composition root: wires the plain-TypeScript core. Nest only exposes it over HTTP. */
@@ -184,6 +193,9 @@ export class Engine {
   readonly autoArchive: AutoArchive;
   /** Paired phones, and the relay that links them (RLY-1, RLY-5). */
   readonly phones: Phones;
+  readonly phoneStore: PhoneStore;
+  /** What the phones have yet to be told (APP-2). */
+  readonly phoneNews: PhoneNews;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -226,6 +238,8 @@ export class Engine {
     this.pdfPasswords = parts.pdfPasswords;
     this.autoArchive = parts.autoArchive;
     this.phones = parts.phones;
+    this.phoneStore = parts.phoneStore;
+    this.phoneNews = parts.phoneNews;
     this.#port = parts.port;
   }
 
@@ -391,6 +405,24 @@ export class Engine {
     handlers.set(CHAT_TASK, chatHandlers(chatDeps));
     handlers.set(REQUEST_TASK, requestHandlers(chatDeps));
     handlers.set(SCHEDULED_RUN, runHandlers({ ...chatDeps, runs }));
+    const phoneStore = new PhoneStore(db, vault, clock, install.tenantId);
+    const phones: Phones = new Phones({
+      store: phoneStore,
+      client: options.relay ?? relayClient,
+      events,
+      tenantId: install.tenantId,
+      machineName,
+      onLeft: (id) => phoneNews.forget(id),
+    });
+    const phoneNews = new PhoneNews({
+      store: phoneStore,
+      clock,
+      wake: options.wakePhone ?? wakeThrough(config.pushUrl),
+      isAtComputer: options.isAtComputer ?? isAtComputer,
+      isWatching: (id) => phones.isWatching(id),
+      isUnread: async (sessionId) =>
+        (await chat.getSession(install.tenantId, sessionId))?.unread ?? false,
+    });
     return new Engine({
       config,
       install,
@@ -454,13 +486,9 @@ export class Engine {
       browser,
       pdfPasswords,
       autoArchive: new AutoArchive({ db, clock, queue, chat }),
-      phones: new Phones({
-        store: new PhoneStore(db, vault, clock, install.tenantId),
-        client: options.relay ?? relayClient,
-        events,
-        tenantId: install.tenantId,
-        machineName,
-      }),
+      phones,
+      phoneStore,
+      phoneNews,
     });
   }
 
@@ -496,6 +524,7 @@ export class Engine {
     await scheduleCleanup(this.db, this.queue, this.tenantId, this.clock.now());
     await this.autoArchive.soon(this.tenantId);
     await this.browser.start();
+    this.notifier.startPhones(this.tenantId, (notice) => this.phoneNews.take(notice));
     this.phones.start();
     // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
     process.env.TZ = this.#zone.value;
@@ -518,6 +547,7 @@ export class Engine {
     await this.chatService.close();
     this.updater.stop();
     this.phones.stop();
+    this.phoneNews.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();
     await this.browser.close();

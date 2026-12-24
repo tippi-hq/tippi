@@ -26,6 +26,19 @@ const FromApp = z.discriminatedUnion('type', [
 ]);
 type FromApp = z.infer<typeof FromApp>;
 
+const Permission = z.enum(['granted', 'denied', 'undetermined']);
+export type NotificationPermission = z.infer<typeof Permission>;
+const AboutNotifications = z.enum(['permission', 'request', 'settings']);
+type AboutNotifications = z.infer<typeof AboutNotifications>;
+const AnswerAboutNotifications = z.object({
+  type: z.literal('notifications'),
+  id: Id,
+  permission: Permission,
+});
+/** An app from before notifications says nothing. */
+const ANSWERS_WITHIN_MS = 2000;
+const asking = new Map<string, (permission: NotificationPermission) => void>();
+
 /** Statuses that never have content, which `Response` insists on. */
 const WITHOUT_BODY = [204, 205, 304];
 
@@ -43,8 +56,12 @@ export function phoneLink(): PhoneLink | undefined {
 export function fetchThrough(link: PhoneLink): typeof fetch {
   const waiting = new Map<string, Waiting>();
   link.onmessage = ({ data }) => {
-    const message = FromApp.safeParse(parse(data));
-    if (message.success) waiting.get(message.data.id)?.receive(message.data);
+    const value = parse(data);
+    const message = FromApp.safeParse(value);
+    if (message.success) return waiting.get(message.data.id)?.receive(message.data);
+    const about = AnswerAboutNotifications.safeParse(value);
+    if (!about.success) return;
+    asking.get(about.data.id)?.(about.data.permission);
   };
 
   return async (input, init) => {
@@ -52,7 +69,7 @@ export function fetchThrough(link: PhoneLink): typeof fetch {
     const signal = init?.signal;
     const body = await base64Of(init?.body);
     signal?.throwIfAborted();
-    const id = toBase64(crypto.getRandomValues(new Uint8Array(16)), { url: true });
+    const id = newId();
     let resolve = (_: Response) => {};
     let reject = (_: unknown) => {};
     // `Promise.withResolvers` came with iOS 17.4, and the app runs on 17.0.
@@ -100,6 +117,29 @@ export function fetchThrough(link: PhoneLink): typeof fetch {
     return answer;
   };
 }
+
+/**
+ * Asks a phone app about its notifications: whether they are allowed, to ask the user, or to open the
+ * phone's own settings for them. Undefined if the app can't. Its answers come with those to `fetch`.
+ */
+export function askPhone(
+  link: PhoneLink,
+  ask: AboutNotifications,
+): Promise<NotificationPermission | undefined> {
+  return new Promise((resolve) => {
+    const id = newId();
+    const end = (permission?: NotificationPermission) => {
+      asking.delete(id);
+      resolve(permission);
+    };
+    asking.set(id, end);
+    link.postMessage(JSON.stringify({ type: 'notifications', id, ask }));
+    // The user takes as long as they like to answer.
+    if (ask !== 'request') setTimeout(end, ANSWERS_WITHIN_MS);
+  });
+}
+
+const newId = () => toBase64(crypto.getRandomValues(new Uint8Array(16)), { url: true });
 
 function parse(data: unknown): unknown {
   try {

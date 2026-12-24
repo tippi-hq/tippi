@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TippiClient } from './client.js';
 import { subscribeEvents } from './events.js';
-import { fetchThrough, type PhoneLink } from './phone-link.js';
+import { askPhone, fetchThrough, type PhoneLink } from './phone-link.js';
 
 const encode = (text: string) => btoa(text);
 const decode = (bytes?: Uint8Array) => new TextDecoder().decode(bytes);
@@ -121,6 +121,32 @@ describe('fetch through a phone app', () => {
     wanted.abort();
     await expect(asking).rejects.toMatchObject({ name: 'AbortError' });
     expect(asked).toEqual([]);
+  });
+
+  it('asks the app about notifications, and does without an app that can’t say', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const early = askPhone(link, 'permission');
+    const late = askPhone(link, 'permission');
+    const request = askPhone(link, 'request');
+    const id = expect.any(String);
+    expect(asked).toEqual([
+      { type: 'notifications', id, ask: 'permission' },
+      { type: 'notifications', id, ask: 'permission' },
+      { type: 'notifications', id, ask: 'request' },
+    ]);
+    const answer = (at: number, permission: string) =>
+      tell({ type: 'notifications', id: asked[at]?.id, permission });
+    // Each is told what it asked for, whatever comes first.
+    answer(1, 'granted');
+    answer(0, 'denied');
+    expect([await early, await late]).toEqual(['denied', 'granted']);
+    const unanswered = askPhone(link, 'permission');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await unanswered).toBeUndefined();
+    // However long the user thinks about it.
+    answer(2, 'granted');
+    expect(await request).toBe('granted');
+    vi.useRealTimers();
   });
 
   it('ignores what it doesn’t know', async () => {

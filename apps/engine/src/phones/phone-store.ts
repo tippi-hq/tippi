@@ -1,4 +1,11 @@
-import { DEFAULT_RELAY_URL, type Phone, RelayUrl } from '@tippi/protocol';
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  DEFAULT_RELAY_URL,
+  NotificationType,
+  type Phone,
+  type PhoneNotificationSettings,
+  RelayUrl,
+} from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -15,6 +22,7 @@ const StoredRelay = z.object({
   leaving: z.array(z.string()).default([]),
 });
 type StoredRelay = z.infer<typeof StoredRelay>;
+const StoredNotify = z.object({ types: z.partialRecord(NotificationType, z.boolean()) });
 
 /** The relay setting, this engine's identity there, and the phones it is paired with. */
 export class PhoneStore {
@@ -89,7 +97,7 @@ export class PhoneStore {
   async pair(deviceId: string, secret: Uint8Array): Promise<void> {
     await transaction(this.db, async (tx) => {
       const now = this.clock.now();
-      const before = await this.#secretId(tx.db, deviceId);
+      const before = (await this.#lock(tx, deviceId))?.secret_id;
       const secretId = await this.vault.put(
         tx,
         this.tenantId,
@@ -126,29 +134,115 @@ export class PhoneStore {
       .execute();
   }
 
+  /** The phones that can be woken, and what each wants to be told. */
+  async wakeable(): Promise<{ id: string; notify: PhoneNotificationSettings }[]> {
+    const rows = await this.db.kysely
+      .selectFrom('phones')
+      .select(['device_id', 'notify'])
+      .where('tenant_id', '=', this.tenantId)
+      .where('wake_secret_id', 'is not', null)
+      .execute();
+    return rows.map((row) => ({ id: row.device_id, notify: notifyFrom(row.notify) }));
+  }
+
+  async notify(deviceId: string): Promise<PhoneNotificationSettings> {
+    const row = await this.db.kysely
+      .selectFrom('phones')
+      .select('notify')
+      .where('tenant_id', '=', this.tenantId)
+      .where('device_id', '=', deviceId)
+      .executeTakeFirst();
+    return notifyFrom(row?.notify ?? null);
+  }
+
+  async setNotify(deviceId: string, notify: PhoneNotificationSettings): Promise<void> {
+    await this.db.kysely
+      .updateTable('phones')
+      .set({ notify: JSON.stringify(notify), updated_at: this.clock.now() })
+      .where('tenant_id', '=', this.tenantId)
+      .where('device_id', '=', deviceId)
+      .execute();
+  }
+
+  /** The key to wake a phone with, and the ID of that key. */
+  async wakeKey(deviceId: string): Promise<{ id: string; key: string } | undefined> {
+    const id = (await this.#secretIds(this.db.kysely, deviceId))?.wake_secret_id;
+    return id ? { id, key: await this.vault.get(this.tenantId, id) } : undefined;
+  }
+
+  /** Without a key, the phone isn't woken any more. */
+  async setWakeKey(deviceId: string, key: string | undefined): Promise<void> {
+    await transaction(this.db, async (tx) => {
+      const before = await this.#lock(tx, deviceId);
+      // Unpaired meanwhile: nobody would delete the key again.
+      if (before) await this.#replaceWakeKey(tx, deviceId, before.wake_secret_id, key);
+    });
+  }
+
+  /** Drops a key that no phone has any more. Returns false if the phone has given another one since. */
+  async dropWakeKey(deviceId: string, id: string): Promise<boolean> {
+    return transaction(this.db, async (tx) => {
+      const current = (await this.#lock(tx, deviceId))?.wake_secret_id;
+      if (current && current !== id) return false;
+      if (current) await this.#replaceWakeKey(tx, deviceId, current, undefined);
+      return true;
+    });
+  }
+
+  async #replaceWakeKey(
+    tx: Tx,
+    deviceId: string,
+    before: string | null,
+    key: string | undefined,
+  ): Promise<void> {
+    const secretId = key === undefined ? null : await this.vault.put(tx, this.tenantId, key);
+    await tx.db
+      .updateTable('phones')
+      .set({ wake_secret_id: secretId })
+      .where('tenant_id', '=', this.tenantId)
+      .where('device_id', '=', deviceId)
+      .execute();
+    if (before) await this.vault.delete(tx, this.tenantId, before);
+  }
+
   async forget(deviceId: string): Promise<void> {
     await transaction(this.db, (tx) => this.#forget(tx, deviceId));
   }
 
   async #forget(tx: Tx, deviceId: string): Promise<void> {
-    const secretId = await this.#secretId(tx.db, deviceId);
-    if (!secretId) return;
+    const secrets = await this.#lock(tx, deviceId);
+    if (!secrets) return;
     await tx.db
       .deleteFrom('phones')
       .where('tenant_id', '=', this.tenantId)
       .where('device_id', '=', deviceId)
       .execute();
-    await this.vault.delete(tx, this.tenantId, secretId);
+    await this.vault.delete(tx, this.tenantId, secrets.secret_id);
+    if (secrets.wake_secret_id) await this.vault.delete(tx, this.tenantId, secrets.wake_secret_id);
   }
 
   async #secretId(db: Db['kysely'], deviceId: string): Promise<string | undefined> {
-    const row = await db
+    return (await this.#secretIds(db, deviceId))?.secret_id;
+  }
+
+  async #secretIds(db: Db['kysely'], deviceId: string) {
+    return db
       .selectFrom('phones')
-      .select('secret_id')
+      .select(['secret_id', 'wake_secret_id'])
       .where('tenant_id', '=', this.tenantId)
       .where('device_id', '=', deviceId)
       .executeTakeFirst();
-    return row?.secret_id;
+  }
+
+  /** Writing first locks the row, so that no two changes at once leave a secret behind in the vault. */
+  async #lock(tx: Tx, deviceId: string) {
+    return tx.db
+      .updateTable('phones')
+      .set({ updated_at: this.clock.now() })
+      .where('tenant_id', '=', this.tenantId)
+      .where('device_id', '=', deviceId)
+      .returning(['secret_id', 'wake_secret_id'])
+      .executeTakeFirst();
   }
 
   async #relay(): Promise<StoredRelay> {
@@ -184,6 +278,12 @@ export class PhoneStore {
       .where('key', '=', KEY)
       .execute();
   }
+}
+
+function notifyFrom(saved: string | null): PhoneNotificationSettings {
+  // Types added since the user last saved take their default.
+  const { types } = saved ? parseJson(StoredNotify, saved, 'phones.notify') : { types: {} };
+  return { types: { ...DEFAULT_NOTIFICATION_SETTINGS.types, ...types } };
 }
 
 function without(ids: string[], gone: string): string[] {

@@ -24,7 +24,7 @@ const offline = useEngineOffline();
 const outbox = useOutbox();
 const { sessions, refresh: refreshSessions } = useSessions();
 const { open: openTab, close: closeTab } = useChatTabs();
-const macNotifications = useMacNotifications();
+const appNotifications = useAppNotifications();
 const notificationPrompt = useNotificationPrompt();
 const scheduledJobs = useScheduledJobs();
 const { find: findProject } = useProjects();
@@ -335,8 +335,8 @@ watch(
   sessionId,
   async (id, previous) => {
     openTab(id);
-    if (previous) await macNotifications.left(previous);
-    await macNotifications.viewing(id);
+    if (previous) await appNotifications.left(previous);
+    await appNotifications.viewing(id);
     shown.value = undefined;
     await load();
     paneOpen.value = !onPhone && artifacts.value.length > 0;
@@ -351,7 +351,7 @@ watch(() => route.query.artifact, showFromLink);
 watch(project, (current) => {
   if (current?.archivedAt === null) lastProject.value = current.id;
 });
-onUnmounted(() => macNotifications.left(sessionId.value));
+onUnmounted(() => appNotifications.left(sessionId.value));
 // The chat in view is read as it changes, in every app; open in a window behind others, it
 // isn't. hasFocus counts focus inside the page's frames, such as an artifact preview.
 function markRead() {

@@ -20,6 +20,8 @@ export interface PhonesDeps {
   events: EngineEvents;
   tenantId: string;
   machineName(): Promise<string>;
+  /** Called when a phone isn't paired any more. */
+  onLeft?(id: string): void;
 }
 
 /**
@@ -73,6 +75,11 @@ export class Phones {
   /** What answers the phones' requests. The HTTP server sets it before the engine starts. */
   answerWith(answer: Answerer): void {
     this.#answer = answer;
+  }
+
+  /** Whether a phone has the app open. */
+  isWatching(id: string): boolean {
+    return this.#requests?.isLive(id) ?? false;
   }
 
   /** Connects soon, if there are phones to wait for. */
@@ -230,6 +237,7 @@ export class Phones {
   async #leave(id: string): Promise<void> {
     await this.deps.store.leave(id);
     this.#requests?.end(id);
+    this.deps.onLeft?.(id);
   }
 
   /** Tells the relay about phones unpaired here, which passes it on to them. */
@@ -271,6 +279,7 @@ export class Phones {
         delete: async (peer) => {
           requests.end(peer);
           await store.forget(peer);
+          this.deps.onLeft?.(peer);
           void this.#changed();
         },
       },

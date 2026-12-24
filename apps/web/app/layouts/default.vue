@@ -9,8 +9,7 @@ const { projects, find: findProject } = useProjects();
 const projectDialog = useProjectDialog();
 const connected = useEngineConnected();
 const toast = useToast();
-const macNotifications = useMacNotifications();
-const notificationPrompt = useNotificationPrompt();
+const appNotifications = useAppNotifications();
 const updates = useUpdates();
 /** With Ask first on, a ready update also shows in the sidebar, and as a dot on Settings. */
 const updateWaiting = computed(() => {
@@ -120,29 +119,14 @@ async function refreshConnectors() {
 useAppData();
 useAppShortcuts();
 
-/** macOS asks right after the user's first message, never during onboarding. Once is enough. */
-let askedForNotifications = false;
-async function askForNotifications(messageId: string) {
-  if (askedForNotifications || !macNotifications.available) return;
-  askedForNotifications = true;
-  await askForPermission(macNotifications, (state) => {
-    notificationPrompt.value = { messageId, state };
-  });
-}
+useNotificationAsk();
 
 /** A clicked notification opens its chat, whether this page was already up or just loaded. */
 async function openFromNotification() {
-  const path = await macNotifications.takeOpenPath();
+  const path = await appNotifications.takeOpenPath();
   if (path) await navigateTo(path);
 }
 
-useEngineEvents((event) => {
-  if (event.type === 'message' && event.message.author === 'user') {
-    askForNotifications(event.message.id).catch((error: unknown) =>
-      toast.add({ title: 'Couldn’t ask macOS for notifications', description: errorMessage(error), color: 'error' }),
-    );
-  }
-});
 // Read again after a reconnect, like the rest of what the app shows.
 watch(connected, (isConnected) => isConnected && refreshConnectors());
 // The connectors page changes the count; read it again when leaving it.

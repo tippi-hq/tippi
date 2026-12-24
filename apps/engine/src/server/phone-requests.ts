@@ -6,7 +6,7 @@ import { EVENTS_PATH } from './events-socket.js';
 
 type Fastify = ReturnType<ReturnType<NestFastifyApplication['getHttpAdapter']>['getInstance']>;
 
-/** Set on every request from a phone, over anything the phone itself says. */
+/** Which phone a request is from. Set on each, over anything the phone itself says. */
 export const FROM_PHONE = 'x-tippi-phone';
 /** All that a phone may say about a request. The rest is decided here. */
 const ALLOWED_HEADERS = ['content-type', 'range'];
@@ -40,7 +40,7 @@ export function answerPhones(fastify: Fastify, engine: Engine, port: number): vo
     const headers: Record<string, string> = {
       host: `127.0.0.1:${port}`,
       authorization: `Bearer ${engine.config.token}`,
-      [FROM_PHONE]: '1',
+      [FROM_PHONE]: request.phone,
     };
     for (const name of ALLOWED_HEADERS) {
       const value = request.headers[name];

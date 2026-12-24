@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** One screen at a time, for the phone apps. Each page fills the bar at the top. */
 useAppData();
+useNotificationAsk();
 const offline = useEngineOffline();
 const route = useRoute();
 </script>

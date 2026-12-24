@@ -31,6 +31,8 @@ import {
   NotificationSettings,
   PairingCodes,
   PermissionSettings,
+  type PhoneNotificationSettings,
+  PhoneNotifications,
   PhonesStatus,
   Project,
   ProjectEntry,
@@ -325,6 +327,11 @@ export class TippiClient {
     settings: () => this.#request(NotificationSettings, 'GET', '/v1/notifications/settings'),
     setSettings: (settings: NotificationSettings) =>
       this.#request(NoContent, 'PUT', '/v1/notifications/settings', settings),
+    /** Those of the phone that asks. Only a phone has them. */
+    phoneSettings: () =>
+      this.#request(PhoneNotifications, 'GET', '/v1/notifications/phone/settings'),
+    setPhoneSettings: (settings: PhoneNotificationSettings) =>
+      this.#request(NoContent, 'PUT', '/v1/notifications/phone/settings', settings),
   };
 
   updates = {

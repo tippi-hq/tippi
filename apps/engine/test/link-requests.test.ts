@@ -110,7 +110,13 @@ describe('requests over the link', () => {
     expect(await answered(id)).toMatchObject({ status: 201, headers: { etag: 'x' } });
     expect(String((await answered(id)).body)).toBe('hello');
     expect(asked).toEqual([
-      { method: 'POST', path: '/v1/a?b=c', headers: { range: 'bytes=0-1' }, body: Buffer.alloc(0) },
+      {
+        phone: PHONE,
+        method: 'POST',
+        path: '/v1/a?b=c',
+        headers: { range: 'bytes=0-1' },
+        body: Buffer.alloc(0),
+      },
     ]);
   });
 

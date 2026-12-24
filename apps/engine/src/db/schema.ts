@@ -423,6 +423,10 @@ export interface PhoneRow {
   name: string | null;
   /** Vault entry with the secret shared with it. */
   secret_id: string;
+  /** Vault entry with the key that wakes it. Null until its user allows notifications. */
+  wake_secret_id: string | null;
+  /** What it wants to be told, as JSON. Null: everything. */
+  notify: string | null;
   created_at: number;
   updated_at: number;
 }

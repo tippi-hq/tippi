@@ -1,8 +1,6 @@
+import type { NotificationPermission } from '@tippi/sdk';
 import { describe, expect, it } from 'vitest';
-import {
-  askForPermission,
-  type NotificationPermission,
-} from '../app/composables/useMacNotifications.js';
+import { askForPermission } from '../app/composables/useAppNotifications.js';
 
 async function steps(before: NotificationPermission, answer: NotificationPermission) {
   const shown: string[] = [];
@@ -35,7 +33,7 @@ describe('askForPermission', () => {
     });
   });
 
-  it('never asks again once macOS has an answer', async () => {
+  it('never asks again once the system has an answer', async () => {
     expect(await steps('denied', 'granted')).toEqual({ shown: [], asked: false });
     expect(await steps('granted', 'granted')).toEqual({ shown: [], asked: false });
   });

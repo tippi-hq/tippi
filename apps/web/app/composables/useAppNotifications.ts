@@ -1,9 +1,9 @@
+import { askPhone, type NotificationPermission, phoneLink } from '@tippi/sdk';
+
 /** The Mac app's handler for notifications (NotificationsBridge in the Swift shell). */
 interface NotificationsHandler {
   postMessage(body: { kind: string; sessionId?: string }): Promise<unknown>;
 }
-
-export type NotificationPermission = 'granted' | 'denied' | 'undetermined';
 
 function handler(): NotificationsHandler | undefined {
   const page = window as {
@@ -21,8 +21,27 @@ function asPermission(reply: unknown): NotificationPermission {
   throw new Error('The Mac app sent an unexpected notification permission.');
 }
 
-/** Notifications live in the Mac app, so elsewhere `available` is false and every call does nothing. */
-export function useMacNotifications() {
+/** The phone app knows by itself which chat is on screen, and opens what a notification is about. */
+function onPhones(phone: NonNullable<ReturnType<typeof phoneLink>>) {
+  return {
+    available: true,
+    // Undefined from an app that can't notify: there is nothing to ask the user.
+    permission: () => askPhone(phone, 'permission'),
+    requestPermission: () => askPhone(phone, 'request'),
+    openSystemSettings: () => askPhone(phone, 'settings'),
+    viewing: async () => undefined,
+    left: async () => undefined,
+    takeOpenPath: async () => undefined,
+  };
+}
+
+/**
+ * Notifications live in the app around the page. In a browser `available` is false and every call does
+ * nothing.
+ */
+export function useAppNotifications() {
+  const phone = phoneLink();
+  if (phone) return onPhones(phone);
   return {
     available: handler() !== undefined,
     permission: async () => asPermission(await ask('permission')),
@@ -46,15 +65,42 @@ export interface NotificationPrompt {
   state: 'asking' | 'allowed' | 'denied';
 }
 
+/** Asks right after the user's first message, never during onboarding. Once is enough. */
+export function useNotificationAsk() {
+  const notifications = useAppNotifications();
+  const prompt = useNotificationPrompt();
+  const toast = useToast();
+  let hasAsked = false;
+
+  useEngineEvents((event) => {
+    if (event.type !== 'message' || event.message.author !== 'user') return;
+    if (hasAsked || !notifications.available) return;
+    hasAsked = true;
+    const messageId = event.message.id;
+    askForPermission(notifications, (state) => {
+      prompt.value = { messageId, state };
+    }).catch((error: unknown) =>
+      toast.add({
+        title: 'Couldn’t ask for notifications',
+        description: errorMessage(error),
+        color: 'error',
+      }),
+    );
+  });
+}
+
 export const useNotificationPrompt = () =>
   useState<NotificationPrompt | undefined>('notification-prompt', () => undefined);
 
-/** Ask macOS when it hasn't been asked yet, and report each step for the chat to show. */
+/** Ask the system when it hasn't been asked yet, and report each step for the chat to show. */
 export async function askForPermission(
-  mac: Pick<ReturnType<typeof useMacNotifications>, 'permission' | 'requestPermission'>,
+  app: Record<
+    'permission' | 'requestPermission',
+    () => Promise<NotificationPermission | undefined>
+  >,
   show: (state: NotificationPrompt['state']) => void,
 ): Promise<void> {
-  if ((await mac.permission()) !== 'undetermined') return;
+  if ((await app.permission()) !== 'undetermined') return;
   show('asking');
-  show((await mac.requestPermission()) === 'granted' ? 'allowed' : 'denied');
+  show((await app.requestPermission()) === 'granted' ? 'allowed' : 'denied');
 }

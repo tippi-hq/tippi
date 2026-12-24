@@ -27,7 +27,7 @@ const after = [
     </SidebarLink>
   </div>
 
-  <nav aria-labelledby="settings-heading" class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
+  <nav aria-labelledby="settings-heading" class="tp-side-scroll flex min-h-0 flex-1 flex-col gap-px">
     <div class="mt-3 flex h-7 shrink-0 items-center px-2">
       <h2 id="settings-heading" class="text-[12px] font-medium text-(--text-3)">Settings</h2>
     </div>

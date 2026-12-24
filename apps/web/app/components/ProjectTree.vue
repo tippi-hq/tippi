@@ -85,7 +85,7 @@ async function finishRename(project: Project) {
 </script>
 
 <template>
-  <nav aria-labelledby="projects-heading" class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
+  <nav aria-labelledby="projects-heading" class="tp-side-scroll flex min-h-0 flex-1 flex-col gap-px">
     <div class="mt-3 flex h-7 shrink-0 items-center ps-2">
       <h2 id="projects-heading" class="flex-1 text-[12px] font-medium text-(--text-3)">Projects</h2>
       <UButton

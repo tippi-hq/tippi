@@ -1,6 +1,7 @@
 import { type ArgumentsHost, Catch, HttpException } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { HireError } from '../agents/agent-store.js';
+import { NotHandedOver } from '../browser/browsers.js';
 import { ApprovalError } from '../chat/approvals.js';
 import { ChatError } from '../chat/chat-task.js';
 import { CliMissingError } from '../cli-agents/cli-agents.js';
@@ -58,6 +59,7 @@ function statusFor(error: unknown): number | undefined {
     return error.status === 401 || error.status === 403 ? 400 : 502;
   }
   if (error instanceof McpUnreachableError) return 502;
+  if (error instanceof NotHandedOver) return 409;
   if (error instanceof PhoneError) return error.code === 'not-found' ? 404 : 502;
   if (error instanceof UploadError) return error.code === 'conflict' ? 409 : 413;
   if (error instanceof ScheduleError) return 400;

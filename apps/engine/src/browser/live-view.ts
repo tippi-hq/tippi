@@ -6,12 +6,15 @@ import {
 } from '@tippi/protocol';
 import type { Page } from 'patchright-core';
 import { log } from '../log.js';
-import type { Browsers } from './browsers.js';
+import type { Browsers, FrameSize } from './browsers.js';
 
 export interface LiveViewDeps {
   browsers: Pick<Browsers, 'state' | 'current' | 'find' | 'screencast' | 'input'>;
   projectId: string;
   sessionId: string;
+  /** The tab to show first, if the chat has it. */
+  tabId?: string | null;
+  frames?: FrameSize;
   send(message: LiveServerMessage): Promise<void>;
   /** Live events; returns an unsubscribe function. */
   subscribe(listener: (event: ServerEvent) => void): () => void;
@@ -61,8 +64,10 @@ export function liveView(deps: LiveViewDeps): LiveView {
       await cast?.stop();
       cast = undefined;
       if (!tab || state.state === 'reopening') return;
-      const stop = await browsers.screencast(tab, (frame) =>
-        deps.send({ type: 'frame', tabId: tab.id, ...frame }),
+      const stop = await browsers.screencast(
+        tab,
+        (frame) => deps.send({ type: 'frame', tabId: tab.id, ...frame }),
+        deps.frames,
       );
       cast = { page: tab.page, stop };
     });
@@ -72,7 +77,7 @@ export function liveView(deps: LiveViewDeps): LiveView {
       void show(event.browser, shown);
     }
   });
-  void show(browsers.state(deps.projectId), null);
+  void show(browsers.state(deps.projectId), deps.tabId ?? null);
 
   return {
     receive: async (raw) => {

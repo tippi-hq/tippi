@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { BrowserState, BrowserTab, LiveInput } from '@tippi/protocol';
+import type { Approval, BrowserState, BrowserTab, LiveInput } from '@tippi/protocol';
 import { type LiveViewConnection, openLiveView } from '@tippi/sdk';
 
 /**
  * The live view (TP-301): this chat's tabs in its project's browser, which otherwise stays hidden.
  * The user only watches, except in a tab handed to them, where their mouse and keys reach the page.
  */
-const props = defineProps<{ projectId: string; sessionId: string }>();
+const props = defineProps<{ projectId: string; sessionId: string; approvals: Approval[] }>();
 const emit = defineEmits<{ 'hand-back': [approvalId: string] }>();
 const tippi = useTippi();
 const toast = useToast();
@@ -21,19 +21,30 @@ let live: LiveViewConnection | undefined;
 
 const tab = computed(() => tabs.value.find((each) => each.id === shown.value));
 const control = computed(() => Boolean(tab.value?.handoverId));
+const reason = computed(
+  () => props.approvals.find((each) => each.id === tab.value?.handoverId)?.action.handover?.reason,
+);
+/** On a phone the first answer takes a moment. */
+const connecting = ref(onPhone);
 const HEADER: Record<BrowserState['state'], string> = {
   running: 'Agent is browsing',
   window: 'In its own window',
   reopening: 'Reopening',
   closed: 'Closed',
 };
-const header = computed(() => (control.value ? 'You are in control' : HEADER[state.value]));
+const header = computed(() => {
+  if (connecting.value) return 'Connecting…';
+  return control.value ? 'You are in control' : HEADER[state.value];
+});
 
 function connect() {
   live?.close();
   live = openLiveView({
     sessionId: props.sessionId,
+    fetch: phoneLinkFetch,
+    onInputLost: () => toast.add({ id: 'browser-input', title: 'That didn’t reach the page', description: 'Check what it shows, then go on.', color: 'error' }),
     onMessage: (message) => {
+      connecting.value = false;
       if (message.type === 'tabs') {
         state.value = message.state;
         tabs.value = message.tabs;
@@ -132,13 +143,13 @@ onBeforeUnmount(() => live?.close());
       </span>
       <UButton
         v-if="tab?.handoverId"
-        label="Hand back"
+        :label="onPhone ? 'Hand back to agent' : 'Hand back'"
         color="warning"
         size="xs"
         @click="tab?.handoverId && emit('hand-back', tab.handoverId)"
       />
       <UButton
-        v-if="state === 'running'"
+        v-if="!onPhone && state === 'running'"
         icon="i-tabler-external-link"
         color="neutral"
         variant="ghost"
@@ -150,7 +161,7 @@ onBeforeUnmount(() => live?.close());
         @click="act('Couldn’t pop the browser out', () => tippi.browser.popOut(projectId))"
       />
       <UButton
-        v-if="state === 'window'"
+        v-if="!onPhone && state === 'window'"
         label="Bring back"
         color="neutral"
         variant="soft"
@@ -191,7 +202,12 @@ onBeforeUnmount(() => live?.close());
       {{ tab.url }}
     </p>
 
-    <div class="flex min-h-0 flex-1 items-start justify-center overflow-auto bg-(--code-bg) p-2">
+    <p v-if="onPhone && reason === 'passkey'" class="shrink-0 border-b border-(--border) px-3 py-2 text-[13px] text-(--strong)">
+      Do this on {{ thisMac }}. A passkey or Touch ID only works there.
+    </p>
+    <!-- A new one for each handover: what was typed and not sent must not show up in the next. -->
+    <BrowserTouch v-if="onPhone && frame && tab" :key="`${tab.id} ${tab.handoverId}`" :frame="frame" :control="control" :reason="reason" @input="send" />
+    <div v-else class="flex min-h-0 flex-1 items-start justify-center overflow-auto bg-(--code-bg) p-2">
       <div
         v-if="frame && tab"
         ref="screen"
@@ -211,6 +227,7 @@ onBeforeUnmount(() => live?.close());
       >
         <img :src="frame.src" alt="" class="block w-full select-none" draggable="false" />
       </div>
+      <p v-else-if="connecting" class="m-auto text-[12.5px] text-(--text-3)">Connecting…</p>
       <p v-else-if="state === 'closed'" class="m-auto max-w-60 text-center text-[12.5px] text-(--text-3)">
         Closed. Reopens with the same logins when an agent needs it.
       </p>
@@ -221,11 +238,11 @@ onBeforeUnmount(() => live?.close());
         Pages the agent opens in this chat show here.
       </p>
     </div>
-    <p v-if="control" class="shrink-0 px-3 py-1.5 text-[12px] text-(--text-2)">
+    <p v-if="control && !onPhone" class="shrink-0 px-3 py-1.5 text-[12px] text-(--text-2)">
       You are driving. The agent is paused and picks up when you hand back.
     </p>
-    <p class="shrink-0 border-t border-(--border) px-3 py-1.5 text-[11.5px] text-(--text-3)">
-      Chrome with this project’s own profile · Logins stay on this Mac
+    <p v-if="!(onPhone && control)" class="shrink-0 border-t border-(--border) px-3 py-1.5 text-[11.5px] text-(--text-3)">
+      Chrome with this project’s own profile · Logins stay on {{ thisMac }}
     </p>
   </div>
 </template>

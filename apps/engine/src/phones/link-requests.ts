@@ -31,8 +31,11 @@ export interface PhoneAnswer {
   headers: Record<string, string>;
   /** An empty chunk only says that the answer is still going. */
   body: AsyncIterable<Uint8Array>;
-  /** Live events never end, so they may grow without limit. */
-  isLive?: boolean;
+  /**
+   * These never end, so they may grow without limit, and a phone gets the newest of each kind.
+   * `browser` makes its next chunk once the phone has the one before.
+   */
+  live?: 'events' | 'browser';
 }
 
 /** Answers a request. `signal` says when nobody wants the answer any more. */
@@ -50,7 +53,9 @@ interface Open {
   size: number;
   /** The whole request has arrived, and is being answered. */
   isComplete: boolean;
-  isLive: boolean;
+  live: PhoneAnswer['live'];
+  /** The parts sent last, until the phone has them. */
+  onTheWay: Promise<unknown>[];
   /** Runs out when the rest of the request doesn't come. */
   timer?: ReturnType<typeof setTimeout>;
   readonly ended: AbortController;
@@ -104,8 +109,10 @@ export class LinkRequests {
   }
 
   /** Whether a phone gets live events, which it does while its app is open. */
-  isLive(peer: string): boolean {
-    return [...(this.#phones.get(peer)?.open.values() ?? [])].some((each) => each.isLive);
+  getsEvents(peer: string): boolean {
+    return [...(this.#phones.get(peer)?.open.values() ?? [])].some(
+      (each) => each.live === 'events',
+    );
   }
 
   #phone(peer: string): PhoneState {
@@ -127,7 +134,8 @@ export class LinkRequests {
       parts: [],
       size: 0,
       isComplete: false,
-      isLive: false,
+      live: undefined,
+      onTheWay: [],
       ended: new AbortController(),
     };
     const { open } = this.#phone(peer);
@@ -169,9 +177,9 @@ export class LinkRequests {
     try {
       const content = Buffer.concat(open.parts.splice(0));
       const request = { ...open.request, phone: open.peer, body: content };
-      const { status, headers, body, isLive } = await this.options.answer(request, signal);
+      const { status, headers, body, live } = await this.options.answer(request, signal);
       const length = status === 204 ? 0 : lengthIn(headers);
-      if (isLive) this.#onlyLive(open);
+      if (live) this.#onlyLive(open, live);
       else if (length !== undefined && length > MAX_ANSWER_BYTES) return this.#refuse(open, 413);
       const { id } = open;
       const send = (part: Part) => {
@@ -192,10 +200,13 @@ export class LinkRequests {
         for (let at = 0; at < chunk.length; at += PART_BYTES) {
           const part = chunk.subarray(at, at + PART_BYTES);
           sent += part.length;
-          if (!isLive && sent > MAX_ANSWER_BYTES) throw new Error('The answer is too large');
+          if (!live && sent > MAX_ANSWER_BYTES) throw new Error('The answer is too large');
           isDone = sent === length;
           await send({ body: deflateRawSync(part).toString('base64'), more: !isDone });
         }
+        const { onTheWay } = open;
+        open.onTheWay = [];
+        if (live === 'browser') await Promise.all(onTheWay);
       }
       if (isDone) return;
       if (length !== undefined && sent !== length) throw new Error('The answer was cut short');
@@ -220,7 +231,7 @@ export class LinkRequests {
       slots.give();
       throw signal.reason;
     }
-    this.options
+    const received = this.options
       .send(open.peer, message)
       .catch((error: unknown) => {
         // Without a receipt there may be a hole in the answer, so there is no use in the rest.
@@ -228,14 +239,15 @@ export class LinkRequests {
         this.#giveUp(open);
       })
       .finally(() => slots.give());
+    open.onTheWay.push(received);
   }
 
-  /** One stream of events is all a phone needs. An older one is from before it lost its connection. */
-  #onlyLive(open: Open): void {
+  /** One of a kind is all a phone needs. An older one is from before it lost its connection. */
+  #onlyLive(open: Open, live: NonNullable<PhoneAnswer['live']>): void {
     for (const other of this.#phone(open.peer).open.values()) {
-      if (other.isLive) this.#giveUp(other);
+      if (other.live === live) this.#giveUp(other);
     }
-    open.isLive = true;
+    open.live = live;
   }
 
   /** The phone doesn't want it any more, or isn't there to be told. */

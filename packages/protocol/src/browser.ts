@@ -67,6 +67,9 @@ export const Handover = z.object({
 });
 export type Handover = z.infer<typeof Handover>;
 
+/** Chrome never answers a mouse that is too far away, and then takes no more input. */
+const Place = z.number().min(-1_000_000).max(1_000_000);
+
 /** Mouse and keyboard from the live view, sent to the tab only while the user has it. */
 const Modifiers = z.number().int().min(0).max(15);
 export const LiveInput = z.discriminatedUnion('type', [
@@ -74,8 +77,8 @@ export const LiveInput = z.discriminatedUnion('type', [
     type: z.literal('mouse'),
     event: z.enum(['down', 'up', 'move', 'wheel']),
     /** In the page's CSS pixels. */
-    x: z.number(),
-    y: z.number(),
+    x: Place,
+    y: Place,
     button: z.enum(['none', 'left', 'middle', 'right']),
     /** The buttons held, as `MouseEvent.buttons`: a drag moves with one down. */
     buttons: z.number().int().min(0).max(31),
@@ -97,6 +100,13 @@ export const LiveInput = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string().max(10_000) }),
 ]);
 export type LiveInput = z.infer<typeof LiveInput>;
+
+/** What the user did in a tab, in order. Phones send it as a request: they have no socket. */
+export const BrowserInput = z.object({
+  tabId: z.string(),
+  inputs: z.array(LiveInput).min(1).max(100),
+});
+export type BrowserInput = z.infer<typeof BrowserInput>;
 
 /** App → engine on the live view socket. */
 export const LiveClientMessage = z.discriminatedUnion('type', [
@@ -126,7 +136,7 @@ export const LiveServerMessage = z.discriminatedUnion('type', [
 ]);
 export type LiveServerMessage = z.infer<typeof LiveServerMessage>;
 
-/** The live view's socket, with `?session=<chat id>`. */
+/** The live view's socket, with `?session=<chat id>`. Phones read the same messages line by line. */
 export const LIVE_VIEW_PATH = '/v1/browser/live';
 
 /** Engine → Mac app on stdout: the projects whose browser runs, for the menu bar's Stop. */

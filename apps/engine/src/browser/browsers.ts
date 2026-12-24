@@ -84,6 +84,21 @@ export class BrowserStopped extends Error {
   }
 }
 
+export class NotHandedOver extends Error {
+  constructor() {
+    super('The agent has this tab');
+    this.name = 'NotHandedOver';
+  }
+}
+
+/** How frames for the live view are made. */
+export interface FrameSize {
+  /** Of the JPEG, up to 100. */
+  quality: number;
+  maxWidth: number;
+  maxHeight: number;
+}
+
 /**
  * The agents' browsers: one Chrome per project, headless and shown only in tippi's live view,
  * with each chat in its own tabs. Chats in a project share its profile and so its logins.
@@ -267,6 +282,7 @@ export class Browsers {
   async screencast(
     tab: Tab,
     onFrame: (frame: { data: string; width: number; height: number }) => Promise<void>,
+    size: FrameSize = { quality: 70, maxWidth: 1600, maxHeight: 1200 },
   ): Promise<() => Promise<void>> {
     const browser = this.#owner(tab);
     if (browser) browser.viewers += 1;
@@ -281,12 +297,7 @@ export class Browsers {
         .then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId }))
         .catch(() => undefined);
     });
-    await session.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 70,
-      maxWidth: 1600,
-      maxHeight: 1200,
-    });
+    await session.send('Page.startScreencast', { format: 'jpeg', ...size });
     return async () => {
       if (browser) browser.viewers -= 1;
       await session.send('Page.stopScreencast').catch(() => undefined);
@@ -296,7 +307,7 @@ export class Browsers {
 
   /** The user's mouse and keys, from the live view: only into a tab handed to them. */
   async input(tab: Tab, input: LiveInput): Promise<void> {
-    if (!tab.handover) throw new Error('The agent has this tab');
+    if (!tab.handover) throw new NotHandedOver();
     tab.cdp ??= await tab.page.context().newCDPSession(tab.page);
     await dispatchInput(tab.cdp, input);
   }

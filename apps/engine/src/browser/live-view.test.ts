@@ -1,7 +1,7 @@
 import type { BrowserState, LiveInput, LiveServerMessage, ServerEvent } from '@tippi/protocol';
 import type { Page } from 'patchright-core';
 import { describe, expect, it } from 'vitest';
-import type { Tab } from './browsers.js';
+import type { FrameSize, Tab } from './browsers.js';
 import { liveView } from './live-view.js';
 
 function tab(id: string, sessionId: string, handedOver = false): Tab {
@@ -17,10 +17,11 @@ function tab(id: string, sessionId: string, handedOver = false): Tab {
   };
 }
 
-function setup(tabs: Tab[]) {
+function setup(tabs: Tab[], phone: { tabId?: string; frames?: FrameSize } = {}) {
   const sent: LiveServerMessage[] = [];
   const inputs: { tabId: string; input: LiveInput }[] = [];
   const casts: string[] = [];
+  const sizes: (FrameSize | undefined)[] = [];
   let listener: (event: ServerEvent) => void = () => {};
   const state = (): BrowserState => ({
     projectId: 'project-1',
@@ -34,13 +35,15 @@ function setup(tabs: Tab[]) {
     })),
   });
   const view = liveView({
+    ...phone,
     projectId: 'project-1',
     sessionId: 'chat-1',
     browsers: {
       state,
       current: () => undefined,
       find: (id) => tabs.find((each) => each.id === id),
-      screencast: async (cast, onFrame) => {
+      screencast: async (cast, onFrame, size) => {
+        sizes.push(size);
         casts.push(`start ${cast.id}`);
         await onFrame({ data: 'jpeg', width: 1280, height: 800 });
         return async () => {
@@ -67,6 +70,7 @@ function setup(tabs: Tab[]) {
     sent,
     inputs,
     casts,
+    sizes,
     settle,
     emit: () => listener({ type: 'browser', browser: state() }),
   };
@@ -99,6 +103,17 @@ describe('liveView', () => {
     expect(casts).toEqual(['start t1', 'stop t1', 'start t2']);
     await view.close();
     expect(casts.at(-1)).toBe('stop t2');
+  });
+
+  it('starts with the tab and the size of frames a phone asks for', async () => {
+    const tabs = [tab('t1', 'chat-1'), tab('t2', 'chat-1'), tab('t3', 'chat-2')];
+    const frames = { quality: 50, maxWidth: 1024, maxHeight: 1024 };
+    const { casts, sizes, settle } = setup(tabs, { tabId: 't2', frames });
+    await settle();
+    expect([casts, sizes]).toEqual([['start t2'], [frames]]);
+    const other = setup(tabs, { tabId: 't3' });
+    await other.settle();
+    expect(other.casts).toEqual(['start t1']);
   });
 
   it('passes input on only to a tab of this chat handed to the user', async () => {

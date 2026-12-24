@@ -12,7 +12,7 @@ export interface EventStreamOptions {
   onStatus?(connected: boolean): void;
 }
 
-interface Handlers {
+export interface Handlers {
   onOpen(): void;
   onText(text: string): void;
   /** Once, however it ended. */
@@ -25,6 +25,22 @@ interface Handlers {
  */
 export function subscribeEvents(options: EventStreamOptions): () => void {
   const url = new URL('/v1/events', options.baseUrl ?? globalThis.location.origin);
+  return keepOpen(
+    (handlers) =>
+      options.fetch ? openLines(options.fetch, url, handlers) : openSocket(url, handlers),
+    {
+      onOpen: () => options.onStatus?.(true),
+      onText: (text) => {
+        const parsed = ServerEvent.safeParse(JSON.parse(text));
+        if (parsed.success) options.onEvent(parsed.data);
+      },
+      onEnd: () => options.onStatus?.(false),
+    },
+  );
+}
+
+/** Opens a stream again whenever it ends, until the returned function is called. */
+export function keepOpen(open: (handlers: Handlers) => () => void, told: Handlers): () => void {
   let retryMs = 500;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -33,23 +49,19 @@ export function subscribeEvents(options: EventStreamOptions): () => void {
   const connect = () => {
     clearTimeout(timer);
     timer = undefined;
-    const handlers: Handlers = {
+    close = open({
       onOpen: () => {
         retryMs = 500;
-        options.onStatus?.(true);
+        told.onOpen();
       },
-      onText: (text) => {
-        const parsed = ServerEvent.safeParse(JSON.parse(text));
-        if (parsed.success) options.onEvent(parsed.data);
-      },
+      onText: told.onText,
       onEnd: () => {
-        options.onStatus?.(false);
+        told.onEnd();
         if (closed) return;
         timer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
       },
-    };
-    close = options.fetch ? openLines(options.fetch, url, handlers) : openSocket(url, handlers);
+    });
   };
   // A phone back on screen, or a computer just woken, doesn't wait out what is left of the pause.
   const page = globalThis.document;
@@ -78,7 +90,7 @@ function openSocket(url: URL, handlers: Handlers): () => void {
 }
 
 /** One JSON object a line, in an answer that never ends by itself. */
-function openLines(read: typeof fetch, url: URL, handlers: Handlers): () => void {
+export function openLines(read: typeof fetch, url: URL, handlers: Handlers): () => void {
   const wanted = new AbortController();
   const run = async () => {
     const { ok, body } = await read(url, { signal: wanted.signal });

@@ -57,7 +57,7 @@ const UNLOCK_OUTCOME: Record<Approval['status'], string> = {
 /** What the user does in the live view, under the card's title. */
 const HANDOVER_HELP: Record<HandoverReason, string> = {
   'sign-in': 'Type it in the live view · I never see or type passwords',
-  passkey: 'Needs a real window',
+  passkey: onPhone ? `Do this on ${thisMac}` : 'Needs a real window',
   code: 'Type it in the live view. I wait here.',
   'human-check': 'Solve it in the live view and I will carry on.',
 };
@@ -110,7 +110,8 @@ function sendPassword() {
         Remembered for every chat in this project, on {{ thisMac }} only.
       </p>
       <p v-if="pending && handover.reason === 'passkey'" class="text-[12px] text-(--text-3)">
-        Pop the browser out and finish it there. Tabs reload, logins stay.
+        <template v-if="onPhone">A passkey or Touch ID only works there. Open this chat on {{ thisMac }} and pop the browser out.</template>
+        <template v-else>Pop the browser out and finish it there. Tabs reload, logins stay.</template>
       </p>
       <div v-if="pending" class="flex items-center justify-end gap-1.5">
         <UButton
@@ -121,7 +122,7 @@ function sendPassword() {
           @click="emit('decide', { decision: 'approve', once: true })"
         />
         <UButton
-          v-if="handover.reason === 'passkey'"
+          v-if="handover.reason === 'passkey' && !onPhone"
           label="Pop out"
           color="warning"
           size="xs"

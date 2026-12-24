@@ -79,7 +79,7 @@ export class Phones {
 
   /** Whether a phone has the app open. */
   isWatching(id: string): boolean {
-    return this.#requests?.isLive(id) ?? false;
+    return this.#requests?.getsEvents(id) ?? false;
   }
 
   /** Connects soon, if there are phones to wait for. */

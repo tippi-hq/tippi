@@ -282,11 +282,14 @@ function decide(approval: Approval, answer: DecideApproval) {
 }
 
 /** Hand back: the handover the tab is under is done. */
-function handBack(approvalId: string) {
+async function handBack(approvalId: string) {
   const approval = approvals.value.find(
     (each) => each.status === 'pending' && each.id === approvalId,
   );
-  if (approval) return decide(approval, { decision: 'approve', once: true });
+  if (!approval) return;
+  const isDone = await decide(approval, { decision: 'approve', once: true });
+  // It covers a phone's whole chat, where the agent goes on.
+  if (isDone && onPhone) paneOpen.value = false;
 }
 
 function popOut() {
@@ -489,6 +492,7 @@ onUnmounted(() => {
         :project-id="session.projectId"
         :session-id="session.id"
         :artifacts="artifacts"
+        :approvals="approvals"
         :class="onPhone || 'shrink-0 max-md:hidden'"
         @close="paneOpen = false"
         @hand-back="handBack"

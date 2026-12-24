@@ -222,7 +222,7 @@ describe('requests over the link', () => {
     const body = () => chunks(...Array<Buffer>(11).fill(Buffer.alloc(MB)));
     answer = async () => ({ status: 200, headers: {}, body: body() });
     expect(await answered(ask())).toMatchObject({ last: 'cancel' });
-    answer = async () => ({ status: 200, headers: {}, body: body(), isLive: true });
+    answer = async () => ({ status: 200, headers: {}, body: body(), live: 'events' });
     expect((await answered(ask())).body).toHaveLength(11 * MB);
   });
 
@@ -281,7 +281,7 @@ describe('requests over the link', () => {
   });
 
   it('passes on that a live answer is still going', async () => {
-    answer = async () => ({ status: 200, headers: {}, body: chunks('', 'event'), isLive: true });
+    answer = async () => ({ status: 200, headers: {}, body: chunks('', 'event'), live: 'events' });
     const id = ask();
     await answered(id);
     expect(about(id).slice(0, 2)).toEqual([
@@ -380,25 +380,28 @@ describe('requests over the link', () => {
     expect(sent).toHaveLength(32);
   });
 
-  it('keeps only the newest live answer of a phone', async () => {
+  it('keeps only the newest live answer of each kind for a phone', async () => {
+    let live: PhoneAnswer['live'] = 'browser';
     answer = async (_request, signal) => ({
       status: 200,
       headers: {},
-      isLive: true,
+      live,
       body: (async function* () {
         yield Buffer.from('event');
         await new Promise((resolve) => signal.addEventListener('abort', resolve));
       })(),
     });
+    const browser = ask();
+    await vi.waitFor(() => expect(about(browser)).toHaveLength(2));
+    live = 'events';
     const first = ask();
     const elsewhere = ask({}, OTHER);
     await vi.waitFor(() => expect(about(first)).toHaveLength(2));
     const second = ask();
     await vi.waitFor(() => expect(about(second)).toHaveLength(2));
     expect(about(first).at(-1)).toEqual({ type: 'cancel', id: first });
-    expect([about(second).at(-1), about(elsewhere).at(-1)]).toMatchObject([
-      { type: 'part' },
-      { type: 'part' },
-    ]);
+    for (const id of [second, elsewhere, browser]) {
+      expect(about(id).at(-1)).toMatchObject({ type: 'part' });
+    }
   });
 });

@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import type { Artifact, ProjectEntry } from '@tippi/protocol';
+import type { Approval, Artifact, ProjectEntry } from '@tippi/protocol';
 import { CHAT_MIN, fitPaneWidth, PANE_MIN } from '~/composables/usePaneWidth';
 
 /** The chat's side panel: its artifacts, its browser tabs and the project's files (WS-4). */
-const props = defineProps<{ projectId: string; sessionId: string; artifacts: Artifact[] }>();
+const props = defineProps<{
+  projectId: string;
+  sessionId: string;
+  artifacts: Artifact[];
+  approvals: Approval[];
+}>();
 const emit = defineEmits<{ close: []; 'hand-back': [approvalId: string] }>();
 const tab = defineModel<string>('tab', { required: true });
 const shown = defineModel<ShownArtifact>('shown');
@@ -13,8 +18,7 @@ const openFile = useOpenFile();
 
 const TABS = [
   { label: 'Artifacts', value: 'artifacts' },
-  // Taking over the browser needs more than this link can carry yet.
-  ...(onPhone ? [] : [{ label: 'Browser', value: 'browser' }]),
+  { label: 'Browser', value: 'browser' },
   { label: 'Files', value: 'files' },
 ];
 
@@ -136,6 +140,7 @@ watch(tab, (value) => value === 'files' && loadFiles());
       v-else-if="tab === 'browser'"
       :project-id="projectId"
       :session-id="sessionId"
+      :approvals="approvals"
       @hand-back="(approvalId) => emit('hand-back', approvalId)"
     />
 

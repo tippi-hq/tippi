@@ -1,5 +1,6 @@
-import { Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
-import { type BrowserState, type ChromeSetup, Id } from '@tippi/protocol';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
+import { BrowserInput, type BrowserState, type ChromeSetup, Id } from '@tippi/protocol';
+import { NotHandedOver } from '../browser/browsers.js';
 import type { Engine } from '../engine.js';
 import { log } from '../log.js';
 import { ENGINE } from './engine.token.js';
@@ -59,6 +60,22 @@ export class BrowserController {
   @HttpCode(204)
   async bringBack(@Param('id') id: string): Promise<void> {
     await this.engine.browser.browsers.bringBack(await this.#project(id));
+  }
+
+  /** What the user does on a phone, in a tab handed to them (TP-334). Never logged. */
+  @Post('sessions/:id/browser/input')
+  @HttpCode(204)
+  async input(@Param('id') id: string, @Body() body: unknown): Promise<void> {
+    const { tabId, inputs } = parseInput(BrowserInput, body);
+    const { browsers } = this.engine.browser;
+    const chat = parseInput(Id, id);
+    for (const input of inputs) {
+      const tab = browsers.find(tabId);
+      const isTheirs = tab?.sessionId === chat && tab.handover;
+      if (isTheirs) await browsers.input(tab, input);
+      // What they pressed may have ended the handover, and then there is nothing left to let go of.
+      else if (input.type === 'text' || input.event !== 'up') throw new NotHandedOver();
+    }
   }
 
   async #project(id: string): Promise<string> {

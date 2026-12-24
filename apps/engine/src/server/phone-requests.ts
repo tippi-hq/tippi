@@ -3,6 +3,8 @@ import { MCP_PATH } from '../cli-agents/tool-grants.js';
 import type { Engine } from '../engine.js';
 import { MAX_ANSWER_BYTES, type PhoneAnswer } from '../phones/link-requests.js';
 import { EVENTS_PATH } from './events-socket.js';
+import { KEEP_ALIVE_MS, pause } from './pause.js';
+import { liveBrowser, liveViewQuery } from './phone-live-view.js';
 
 type Fastify = ReturnType<ReturnType<NestFastifyApplication['getHttpAdapter']>['getInstance']>;
 
@@ -17,7 +19,6 @@ const ALLOWED_HEADERS = ['content-type', 'range'];
 const NOT_FOR_PHONES = ['/v1/phones', MCP_PATH];
 /** Larger files need another way to the phone. */
 export const MAX_PHONE_FILE_BYTES = MAX_ANSWER_BYTES;
-const KEEP_ALIVE_MS = 30_000;
 /** A phone this far behind on events has gone, or will not catch up. */
 const MAX_WAITING_CHARS = 1024 * 1024;
 
@@ -37,6 +38,8 @@ export function answerPhones(fastify: Fastify, engine: Engine, port: number): vo
   });
   engine.phones.answerWith(async (request, signal) => {
     if (request.method === 'GET' && request.path === EVENTS_PATH) return liveEvents(engine, signal);
+    const liveView = liveViewQuery(request.method, request.path);
+    if (liveView) return liveBrowser(engine, liveView, signal);
     const headers: Record<string, string> = {
       host: `127.0.0.1:${port}`,
       authorization: `Bearer ${engine.config.token}`,
@@ -77,7 +80,7 @@ export const liveEvents: (engine: Engine, signal: AbortSignal) => PhoneAnswer = 
 ) => {
   let waiting = '';
   let isBehind = false;
-  let wake: () => void = () => undefined;
+  const { wait, wake } = pause();
   const unsubscribe = engine.events.subscribe(({ tenantId, event }) => {
     if (tenantId !== engine.tenantId) return;
     // The other phones are none of its business, as with `/v1/phones`.
@@ -98,14 +101,7 @@ export const liveEvents: (engine: Engine, signal: AbortSignal) => PhoneAnswer = 
   async function* body() {
     while (!signal.aborted) {
       if (isBehind) throw new Error('The phone is too far behind');
-      if (waiting === '') {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-          timer = setTimeout(resolve, KEEP_ALIVE_MS);
-        });
-        clearTimeout(timer);
-      }
+      if (waiting === '') await wait(KEEP_ALIVE_MS);
       if (isBehind) continue;
       const lines = waiting;
       waiting = '';
@@ -113,5 +109,5 @@ export const liveEvents: (engine: Engine, signal: AbortSignal) => PhoneAnswer = 
     }
   }
   const headers = { 'content-type': 'application/x-ndjson' };
-  return { status: 200, headers, body: body(), isLive: true };
+  return { status: 200, headers, body: body(), live: 'events' };
 };

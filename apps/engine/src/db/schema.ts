@@ -30,6 +30,7 @@ export interface Database {
   announcements: AnnouncementRow;
   connectors: ConnectorRow;
   scheduled_jobs: ScheduledJobRow;
+  phones: PhoneRow;
 }
 
 export interface ArtifactVersionRow {
@@ -408,6 +409,18 @@ export interface ScheduledJobRow {
   run_now_key: string | null;
   /** 1 when archiving its project paused it, so unarchiving resumes it. */
   paused_by_archive: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PhoneRow {
+  tenant_id: string;
+  /** The ID the relay knows it by: the fingerprint of its key. */
+  device_id: string;
+  /** What it calls itself, once it has said so. */
+  name: string | null;
+  /** Vault entry with the secret shared with it. */
+  secret_id: string;
   created_at: number;
   updated_at: number;
 }

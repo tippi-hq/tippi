@@ -24,6 +24,10 @@ import { ModelStore } from './models/model-store.js';
 import { Notifier } from './notifications/notifier.js';
 import { PdfPasswords, pdfTools } from './pdf/tools.js';
 import { permissionTools } from './permissions/tools.js';
+import { machineName } from './phones/machine-name.js';
+import { PhoneStore } from './phones/phone-store.js';
+import { Phones } from './phones/phones.js';
+import { type RelayClient, relayClient } from './phones/relay-client.js';
 import { addedFolders, SYSTEM_FOLDERS } from './projects/added-folders.js';
 import { Artifacts } from './projects/artifacts.js';
 import { ProjectFiles } from './projects/files.js';
@@ -104,6 +108,7 @@ interface EngineParts {
   browser: BrowserSetup;
   pdfPasswords: PdfPasswords;
   autoArchive: AutoArchive;
+  phones: Phones;
 }
 
 /** How often to look for the Mac moving time zones. */
@@ -117,6 +122,8 @@ export interface EngineOptions {
   embedder?: Embedder;
   /** Tests pass one that downloads from a fake registry. */
   codex?: CodexInstall;
+  /** Tests pass a fake; the app connects to the relay in its settings. */
+  relay?: RelayClient;
 }
 
 /** The composition root: wires the plain-TypeScript core. Nest only exposes it over HTTP. */
@@ -175,6 +182,8 @@ export class Engine {
   readonly pdfPasswords: PdfPasswords;
   /** Archives chats left without activity (TP-246). */
   readonly autoArchive: AutoArchive;
+  /** Paired phones, and the relay that links them (RLY-1, RLY-5). */
+  readonly phones: Phones;
   readonly #port: { value: number };
   readonly #wake: Wake;
   readonly #workers: LaneWorker[] = [];
@@ -216,6 +225,7 @@ export class Engine {
     this.browser = parts.browser;
     this.pdfPasswords = parts.pdfPasswords;
     this.autoArchive = parts.autoArchive;
+    this.phones = parts.phones;
     this.#port = parts.port;
   }
 
@@ -444,6 +454,13 @@ export class Engine {
       browser,
       pdfPasswords,
       autoArchive: new AutoArchive({ db, clock, queue, chat }),
+      phones: new Phones({
+        store: new PhoneStore(db, vault, clock, install.tenantId),
+        client: options.relay ?? relayClient,
+        events,
+        tenantId: install.tenantId,
+        machineName,
+      }),
     });
   }
 
@@ -479,6 +496,7 @@ export class Engine {
     await scheduleCleanup(this.db, this.queue, this.tenantId, this.clock.now());
     await this.autoArchive.soon(this.tenantId);
     await this.browser.start();
+    this.phones.start();
     // Prompts read times in the process's zone: make it the Mac's, whatever TZ the engine got.
     process.env.TZ = this.#zone.value;
     this.#zoneWatch = setInterval(() => this.#checkZone(), ZONE_CHECK_MS);
@@ -499,6 +517,7 @@ export class Engine {
     clearInterval(this.#zoneWatch);
     await this.chatService.close();
     this.updater.stop();
+    this.phones.stop();
     await Promise.all(this.#workers.map((worker) => worker.stop()));
     this.sandbox.stopAll();
     await this.browser.close();

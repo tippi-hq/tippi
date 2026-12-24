@@ -21,6 +21,7 @@ const macNotifications = useMacNotifications();
 const notificationPrompt = useNotificationPrompt();
 const updates = useUpdates();
 const { setup: chromeSetup } = useChromeSetup();
+const { status: phones, refresh: refreshPhones } = usePhones();
 /** With Ask first on, a ready update also shows in the sidebar, and as a dot on Settings. */
 const updateWaiting = computed(() => {
   const status = updates.status.value;
@@ -144,6 +145,7 @@ function refresh() {
     refreshStatus(),
     refreshProjects(),
     refreshConnectors(),
+    refreshPhones(),
     updates.refresh(),
   ]);
 }
@@ -185,6 +187,7 @@ useEngineEvents((event) => {
   if (event.type === 'task') track(event.task);
   if (event.type === 'updates') updates.status.value = event.status;
   if (event.type === 'browser.setup') chromeSetup.value = event.setup;
+  if (event.type === 'phones') phones.value = event.status;
   if (event.type === 'message' && event.message.author === 'user') {
     askForNotifications(event.message.id).catch((error: unknown) =>
       toast.add({ title: 'Couldn’t ask macOS for notifications', description: errorMessage(error), color: 'error' }),

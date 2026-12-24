@@ -12,7 +12,7 @@
   - **APIs:** NestJS with the Fastify adapter, for the engine and later tippi cloud services. The relay uses Hono (decided 2026-12-22; see Relay).
   - **Web UI:** Nuxt and Vue 3, in SPA mode with a static build.
 - **Stack details** (decided 2026-12-15):
-  - **Tooling:** pnpm workspaces, Biome, Vitest, Zod, Node 24 LTS (24.15 or later, which Nuxt requires), TypeScript 7.
+  - **Tooling:** pnpm workspaces, Biome, Vitest, Zod, Node 24 LTS (24.22 or later, which the relay client requires), TypeScript 7.
     - The web UI is type-checked with `vue-tsc`, which needs TypeScript's JavaScript API. TypeScript 7 doesn't have one, so `apps/web` alone pins TypeScript 6 for type checking.
     - Biome lints and formats `.vue` files too (its Vue template support is turned on), so there is no ESLint.
   - **UI components:** Nuxt UI. Icons are bundled at build time, and the engine serves the UI with a content security policy that allows only its own origin. The UI makes no requests to fonts, icon or other CDNs.
@@ -193,6 +193,8 @@ Decided 2026-12-22.
 
 - **Code:** TypeScript with Hono, in a separate public `tippi cloud` repo under Apache-2.0. It runs on Cloudflare Workers with Durable Objects, and as a Docker image. Ours is at `relay.tippi.dev`. Later services, such as a secrets vault, join that repo as NestJS containers.
 - **Messages:** a shared protocol package, used by the relay and every app. End-to-end encrypted, at most 64 KB each. The relay stores none: a sender keeps a message until the other device is back.
+- **In the engine:** tippi cloud's own client pairs, encrypts and talks to the relay. It isn't on npm: pnpm installs it from GitHub at a tag, and the lockfile holds the commit. The engine connects only while a phone is paired, still has to hear it was unpaired, or a pairing code is showing, so tippi never contacts the relay for anyone else. Its relay key and each phone's secret are in the vault.
+- **Pairing codes:** a QR code and a typed one, shown together in Settings › General. Using one ends the other. Closing the window ends both, and any pairing they started that hasn't finished, and so does taking longer than 15 seconds, so the window never says a phone isn't paired while it still could. New ones are made only when the user asks, so that a dishonest relay can't guess at one after another. After a failed pairing the window offers a QR code alone, and both only on request: someone guessing at typed codes would otherwise end the QR code too, each time.
 - **Direct links:** WebRTC, with addresses from Google's and Cloudflare's public STUN servers, swapped through the relay. No TURN server: the relay and file uploads cover what it would do.
 - **Files without a direct link:** encrypted uploads to Cloudflare R2. A self-hosted relay uses its owner's S3-compatible storage.
 - **Push:** a self-hosted relay forwards empty pings to ours, the only one with the Apple and Google push keys.

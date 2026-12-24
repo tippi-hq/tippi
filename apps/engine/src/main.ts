@@ -91,6 +91,8 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string) => {
     log.info('engine.stopping', { signal });
+    // First, because a request may be waiting for the relay, and `close` waits for requests.
+    engine.phones.stop();
     await app.close();
     await engine.stop();
     process.exit(0);

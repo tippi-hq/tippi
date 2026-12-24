@@ -9,6 +9,7 @@ import { ConnectorError } from '../connectors/connectors.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
+import { PhoneError } from '../phones/phone-error.js';
 import { ProjectFileMissingError, ProjectPathError } from '../projects/files.js';
 import { ProjectError } from '../projects/project-error.js';
 import { SandboxError } from '../sandbox/sandbox.js';
@@ -51,6 +52,7 @@ function statusFor(error: unknown): number | undefined {
     return error.status === 401 || error.status === 403 ? 400 : 502;
   }
   if (error instanceof McpUnreachableError) return 502;
+  if (error instanceof PhoneError) return error.code === 'not-found' ? 404 : 502;
   if (error instanceof ScheduleError) return 400;
   if (error instanceof ScheduledJobError) {
     return error.code === 'not-found' ? 404 : error.code === 'conflict' ? 409 : 400;

@@ -9,7 +9,7 @@ Status: early development. See [`docs/prd-v1.md`](docs/prd-v1.md) for scope and
 
 ## Develop
 
-Requires Node 24.15 or later (`nvm use` reads `.nvmrc`), pnpm 10 and Docker (for the Postgres
+Requires Node 24.22 or later (`nvm use` reads `.nvmrc`), pnpm 10 and Docker (for the Postgres
 contract tests).
 
 ```sh

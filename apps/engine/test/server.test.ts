@@ -14,6 +14,7 @@ import { systemTimeZone } from '../src/schedules/rule.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { createServer } from '../src/server/server.js';
 import { fakeEmbedder } from './fake-embedder.js';
+import { fakeRelay } from './fake-relay.js';
 
 const PORT = 4999;
 const host = `127.0.0.1:${PORT}`;
@@ -22,6 +23,7 @@ describe('engine API v1', () => {
   let engine: Engine;
   let app: NestFastifyApplication;
   let auth: Record<string, string>;
+  const relay = fakeRelay();
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'tippi-server-'));
@@ -37,6 +39,7 @@ describe('engine API v1', () => {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
       codex: new CodexInstall(join(home, 'codex'), codexRelease, neverAnswers),
+      relay: relay.client,
     });
     app = await createServer(engine, PORT);
     await app.listen(PORT, '127.0.0.1');
@@ -59,6 +62,42 @@ describe('engine API v1', () => {
     const response = await inject('GET', '/v1/health');
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ ok: true, apiVersion: 'v1' });
+  });
+
+  it('shows pairing codes, unpairs phones and changes the relay', async () => {
+    const phone = 'a'.repeat(43);
+    const show = (body?: object) => inject('POST', '/v1/phones/codes', auth, body);
+    expect((await show()).statusCode).toBe(400);
+    expect((await show({ typed: false })).json()).toMatchObject({ typed: null });
+    const codes = await show({ typed: true });
+    expect(codes.json()).toMatchObject({ scan: expect.any(String), typed: expect.any(String) });
+    relay.links.at(-1)?.use(phone, codes.json().scan);
+    await relay.links.at(-1)?.finish(phone);
+    expect((await inject('GET', '/v1/phones')).json()).toMatchObject({
+      connected: true,
+      pairing: 'paired',
+      phones: [{ id: phone, name: null }],
+    });
+    expect((await inject('DELETE', '/v1/phones/codes')).statusCode).toBe(204);
+    expect((await inject('DELETE', '/v1/phones/not-an-id')).statusCode).toBe(400);
+    expect((await inject('DELETE', `/v1/phones/${phone}`)).statusCode).toBe(204);
+    expect((await inject('DELETE', `/v1/phones/${phone}`)).statusCode).toBe(404);
+
+    const set = (url: string) => inject('PUT', '/v1/phones/relay', auth, { url });
+    for (const url of [
+      'ws://relay.example.com',
+      'https://relay.example.com',
+      'wss://a.example/x',
+      'wss://a.example:99999',
+      'wss://me@a.example',
+    ]) {
+      expect((await set(url)).statusCode).toBe(400);
+    }
+    expect((await set('wss://relay.example.com/')).statusCode).toBe(204);
+    expect((await inject('GET', '/v1/phones')).json().relayUrl).toBe('wss://relay.example.com');
+
+    relay.state.reachable = false;
+    expect((await show({ typed: true })).statusCode).toBe(502);
   });
 
   it('refuses calls without the per-launch token', async () => {

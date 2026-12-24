@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { BrowserState, ChromeSetup } from './browser.js';
 import { Approval, Message, ReplyStep, Session } from './chat.js';
 import { Id } from './ids.js';
+import { PhonesStatus } from './phones.js';
 import { Project } from './project.js';
 import { ScheduledJob } from './schedules.js';
 import { Task } from './task.js';
@@ -46,5 +47,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('browser.setup'), setup: ChromeSetup }),
   /** A project's browser started, stopped or changed tabs. */
   z.object({ type: z.literal('browser'), browser: BrowserState }),
+  /** Pairing moved on, a phone came or went, or the relay connection did. */
+  z.object({ type: z.literal('phones'), status: PhonesStatus }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;

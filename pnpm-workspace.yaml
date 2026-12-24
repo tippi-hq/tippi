@@ -5,3 +5,10 @@ packages:
 overrides:
   # See apps/engine/stubs/sharp/index.js.
   sharp: link:./apps/engine/stubs/sharp
+  # The relay client takes this from its own workspace. Keep it at the client's tag.
+  "@tippi/relay-protocol": github:tippi-hq/tippi-cloud#v0.1.0&path:/packages/protocol
+
+# Built when installed, because tippi cloud's repo holds only their source.
+onlyBuiltDependencies:
+  - "@tippi/relay-client"
+  - "@tippi/relay-protocol"

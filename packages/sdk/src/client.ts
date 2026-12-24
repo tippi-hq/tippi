@@ -29,7 +29,9 @@ import {
   type NewProject,
   type NewSession,
   NotificationSettings,
+  PairingCodes,
   PermissionSettings,
+  PhonesStatus,
   Project,
   ProjectEntry,
   RoleSummary,
@@ -39,6 +41,7 @@ import {
   Session,
   type SetComposioKey,
   type SetPermissionMode,
+  type ShowCodes,
   Task,
   type TaskState,
   TeamSettings,
@@ -348,6 +351,18 @@ export class TippiClient {
       this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/pop-out`),
     bringBack: (projectId: string) =>
       this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/bring-back`),
+  };
+
+  /** Paired phones and the relay (RLY-5, RLY-9). What happens next arrives as `phones` events. */
+  phones = {
+    status: () => this.#request(PhonesStatus, 'GET', '/v1/phones'),
+    /** New codes to show. The ones before stop working. */
+    showCodes: (show: ShowCodes) => this.#request(PairingCodes, 'POST', '/v1/phones/codes', show),
+    /** Ends the codes, and a pairing still under way. Gets through even as the page closes. */
+    hideCodes: () => this.#request(NoContent, 'DELETE', '/v1/phones/codes', undefined, true),
+    unpair: (id: string) => this.#request(NoContent, 'DELETE', `/v1/phones/${id}`),
+    /** Every phone has to pair again on the new relay. */
+    setRelay: (url: string) => this.#request(NoContent, 'PUT', '/v1/phones/relay', { url }),
   };
 
   async #request<T extends z.ZodType>(

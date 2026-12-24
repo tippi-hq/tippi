@@ -417,7 +417,7 @@ Each journey lists its acceptance criteria.
 - **RLY-2** Push notifications carry no content. They always go through our hosted relay, which holds the push keys.
 - **RLY-3** Composio proxy with rate limits.
 - **RLY-4** The user can opt out of each relay function.
-- **RLY-5** Devices pair with a QR code that works once and expires after 5 minutes. Either side can unpair. Changing relays means pairing again.
+- **RLY-5** Devices pair with a QR code, or with a code of 10 letters to type when scanning isn't possible. Either works once and expires after 5 minutes. After a failed pairing, the window offers a QR code alone, which nobody can guess. Either side can unpair. Changing relays means pairing again.
 - **RLY-6** Devices connect directly when they can. Otherwise the relay carries their messages, end-to-end encrypted, and stores none. No ports need to be open.
 - **RLY-7** Files go directly, with no size limit. Without a direct link they are uploaded encrypted, for the paired device only, and deleted once fetched or after a day. Each device can upload 1 GB and 500 files a day.
 - **RLY-8** Phones prove to our hosted relay that they run the real tippi app, with App Attest or Play Integrity. Logs hold counts, never content.

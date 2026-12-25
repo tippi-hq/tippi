@@ -38,13 +38,18 @@ async function runNow() {
 </script>
 
 <template>
-  <div class="flex items-center gap-2 text-[12px] text-(--text-3)">
-    <UIcon :name="part.manual ? 'i-tabler-bolt' : 'i-tabler-repeat'" class="size-3.5 shrink-0 text-(--icon)" />
-    <span class="font-medium text-(--text-2)">{{ part.manual ? 'Run now' : 'Scheduled run' }}</span>
-    <span class="min-w-0 truncate">{{ part.name }}</span>
-    <span class="shrink-0">{{ due }}</span>
-    <span class="h-px flex-auto bg-(--border)" />
-    <JobStatus :word="status.word" :label="status.label" />
+  <!-- One row doesn't fit a phone: there, the time and status go under the job's name. -->
+  <div class="flex items-center gap-2 text-[12px] text-(--text-3) max-md:flex-col max-md:items-stretch max-md:gap-0.5">
+    <div class="flex items-center gap-2 md:contents">
+      <UIcon :name="part.manual ? 'i-tabler-bolt' : 'i-tabler-repeat'" class="size-3.5 shrink-0 text-(--icon)" />
+      <span class="font-medium text-(--text-2) max-md:shrink-0">{{ part.manual ? 'Run now' : 'Scheduled run' }}</span>
+      <span class="min-w-0 truncate">{{ part.name }}</span>
+    </div>
+    <div class="flex flex-wrap items-center gap-x-2 ps-5.5 md:contents">
+      <span class="shrink-0">{{ due }}</span>
+      <span class="h-px flex-auto bg-(--border)" />
+      <JobStatus :word="status.word" :label="status.label" />
+    </div>
   </div>
 
   <p v-if="part.skipped" class="text-[12.5px] text-(--text-3)">

@@ -43,6 +43,7 @@ vi.stubGlobal('useTippi', () => ({
 }));
 
 const { useSessions } = await import('../app/composables/useSessions.js');
+const { unreadProjects } = await import('../app/composables/useProjects.js');
 
 const chat = (id: string, updatedAt: number): Session => ({
   id,
@@ -86,6 +87,25 @@ describe('sessions', () => {
     forget('s1');
     expect(sessions.value.map((session) => session.id)).toEqual(['s2']);
     expect(discardedDrafts).toEqual(['s3', 's1']);
+  });
+
+  it('marks a project as a chat in it turns unread, until its last one is read (TP-337)', () => {
+    states.clear();
+    const { listed, upsert } = useSessions();
+    const unread = computed(() => [...unreadProjects(listed.value, '/')]);
+    upsert(chat('s1', 10));
+    upsert(chat('s2', 20));
+    expect(unread.value).toEqual([]);
+    // Each `session` event brings the chat as it is now.
+    upsert({ ...chat('s1', 30), unread: true });
+    upsert({ ...chat('s2', 40), unread: true });
+    expect(unread.value).toEqual(['w']);
+    upsert(chat('s1', 30));
+    expect(unread.value).toEqual(['w']);
+    upsert(chat('s2', 40));
+    expect(unread.value).toEqual([]);
+    upsert({ ...chat('s2', 50), unread: true, archivedAt: 60 });
+    expect(unread.value).toEqual([]);
   });
 
   describe('while lists are on their way', () => {

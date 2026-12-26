@@ -686,6 +686,38 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect(await chat.listSessions(TENANT, { agentId: 'another-agent' })).toEqual([]);
   });
 
+  it('lists every unread chat, however many newer ones there are (TP-337)', async () => {
+    await harness.db.kysely.deleteFrom('sessions').execute();
+    const row = (title: string, updatedAt: number, seenAt = updatedAt, archived = false) => ({
+      id: newId(),
+      tenant_id: TENANT,
+      project_id: 'w',
+      agent_id: 'a',
+      title,
+      created_at: 1,
+      updated_at: updatedAt,
+      seen_at: seenAt,
+      archived_at: archived ? 1 : null,
+    });
+    await harness.db.kysely
+      .insertInto('sessions')
+      .values([
+        ...Array.from({ length: LIST_LIMIT - 1 }, (_, index) => row('Newer', 100 + index)),
+        row('Newest, unread', 1000, 1),
+        row('Old, unread', 20, 1),
+        row('Old, read', 10),
+        row('Archived, unread', 5, 1, true),
+      ])
+      .execute();
+    const titles = (await chat.listSessions(TENANT)).map((session) => session.title);
+    expect(titles.filter((title) => title !== 'Newer')).toEqual([
+      'Newest, unread',
+      'Old, unread',
+      'Archived, unread',
+    ]);
+    expect(await chat.listSessions(TENANT, { projectId: 'another-project' })).toEqual([]);
+  });
+
   it('retries nothing in a chat archived while the retry stops its reply', async () => {
     const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
     const sent = await service.send(TENANT, session.id, { content: 'Hi', attachments: [] });

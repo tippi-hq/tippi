@@ -8,6 +8,7 @@ import {
   sortProjects,
   startingProject,
   toggled,
+  unreadProjects,
 } from '../app/composables/useProjects.js';
 import { mergeSessions } from '../app/composables/useSessions.js';
 
@@ -59,6 +60,20 @@ describe('projects', () => {
     const grouped = chatsByProject([chat('a', 'site'), chat('b', 'general'), chat('c', 'site')]);
     expect(grouped.get('site')?.map((each) => each.id)).toEqual(['a', 'c']);
     expect(grouped.get('general')?.map((each) => each.id)).toEqual(['b']);
+  });
+
+  it('shows a project as unread while any of its chats is, other than the one open (TP-337)', () => {
+    const chat = (id: string, projectId: string, unread: boolean) =>
+      ({ id, projectId, unread }) as Session;
+    const read = Array.from({ length: 20 }, (_, index) => chat(`read-${index}`, 'site', false));
+    const general = chat('g', 'general', false);
+    // However far down the project's chats it is.
+    const waiting = [...read, chat('s', 'site', true), general];
+    expect([...unreadProjects(waiting, '/')]).toEqual(['site']);
+    expect([...unreadProjects(waiting, '/chat/s')]).toEqual([]);
+    expect([...unreadProjects([...waiting, chat('t', 'site', true)], '/chat/s')]).toEqual(['site']);
+    expect([...unreadProjects([...read, general], '/')]).toEqual([]);
+    expect([...unreadProjects([], '/')]).toEqual([]);
   });
 
   it('switches a pick on once, or off', () => {

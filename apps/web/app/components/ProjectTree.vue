@@ -46,6 +46,7 @@ watch(
 );
 
 const byProject = computed(() => chatsByProject(listed.value));
+const unreadIds = computed(() => unreadProjects(listed.value, route.path));
 const rows = computed(() =>
   projects.value
     .filter((project) => project.archivedAt === null)
@@ -57,11 +58,11 @@ const rows = computed(() =>
         current: route.path === `/projects/${project.id}`,
         more: chats.length > FIRST_CHATS,
         count: chats.length,
+        unread: unreadIds.value.has(project.id),
         chats: chats.slice(0, FIRST_CHATS).map((session) => {
           const state = activity.value[session.id];
           const current = route.path === `/chat/${session.id}`;
-          // The open chat is marked read as it changes; it never shows a dot meanwhile.
-          const unread = session.unread && !current;
+          const unread = showsUnread(session, route.path);
           let color = 'text-(--side)';
           if (current || unread) color = 'text-(--strong)';
           else if (state === 'running') color = 'text-(--text)';
@@ -125,8 +126,9 @@ async function finishRename(project: Project) {
           @click="toggle(row.project.id)"
         >
           <TablerIcon :name="row.project.icon" class="size-3.75 text-(--icon)" />
-          <span class="flex-1 truncate">{{ row.project.name }}</span>
-          <span v-if="!row.open && row.count" class="text-[11px] text-(--text-3) group-hover:hidden group-data-[state=open]:hidden">{{ row.count }}</span>
+          <span class="truncate">{{ row.project.name }}</span>
+          <ChatActivityIcon :unread="row.unread" />
+          <span v-if="!row.open && row.count" class="ms-auto pe-1.5 text-[11px] text-(--text-3) group-hover:hidden group-data-[state=open]:hidden">{{ row.count }}</span>
         </button>
         <span v-if="renaming !== row.project.id" class="hidden items-center group-focus-within:flex group-hover:flex group-data-[state=open]:flex">
           <UButton

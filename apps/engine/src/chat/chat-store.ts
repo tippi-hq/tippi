@@ -189,28 +189,32 @@ export class ChatStore {
   }
 
   /**
-   * The latest chats, of one agent or project if asked, and apart from them the latest archived
-   * ones: archived chats never take the place of chats in the lists, and their open tabs still
-   * know them. A project shows all of its own.
+   * The latest chats, of one agent or project if asked, then older ones still unread, which their
+   * projects show (TP-337). Apart from them the latest archived ones: archived chats never take
+   * the place of chats in the lists, and their open tabs still know them.
    */
   async listSessions(
     tenantId: string,
     filter: { agentId?: string; projectId?: string } = {},
   ): Promise<Session[]> {
-    const latest = (archived: boolean) => {
+    const chats = (archived: boolean) => {
       let select = this.db.kysely
         .selectFrom('sessions')
         .selectAll()
         .where('tenant_id', '=', tenantId)
         .where('archived_at', archived ? 'is not' : 'is', null)
-        .orderBy('updated_at', 'desc')
-        .limit(LIST_LIMIT);
+        .orderBy('updated_at', 'desc');
       if (filter.agentId) select = select.where('agent_id', '=', filter.agentId);
       if (filter.projectId) select = select.where('project_id', '=', filter.projectId);
-      return select.execute();
+      return select;
     };
-    const [listed, archived] = await Promise.all([latest(false), latest(true)]);
-    return [...listed, ...archived].map(sessionFromRow);
+    const [latest, unread, archived] = await Promise.all([
+      chats(false).limit(LIST_LIMIT).execute(),
+      chats(false).whereRef('updated_at', '>', 'seen_at').execute(),
+      chats(true).limit(LIST_LIMIT).execute(),
+    ]);
+    const listed = new Map([...latest, ...unread].map((row) => [row.id, row]));
+    return [...listed.values(), ...archived].map(sessionFromRow);
   }
 
   /**

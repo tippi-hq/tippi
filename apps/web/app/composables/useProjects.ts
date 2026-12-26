@@ -28,6 +28,16 @@ export function chatsByProject(sessions: readonly Session[]): Map<string, Sessio
   return grouped;
 }
 
+/** Whether a chat shows as unread at `path`: the open one is marked read as it changes, so never. */
+export const showsUnread = (session: Session, path: string) =>
+  session.unread && path !== `/chat/${session.id}`;
+
+/** The projects with a chat that shows as unread at `path`. */
+export const unreadProjects = (sessions: readonly Session[], path: string) =>
+  new Set(
+    sessions.filter((session) => showsUnread(session, path)).map((session) => session.projectId),
+  );
+
 /** What a chat shows about projects: one made, the list, changed instructions, or a move. */
 export type ProjectPart = Extract<
   MessagePart,

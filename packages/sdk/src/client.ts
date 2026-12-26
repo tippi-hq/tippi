@@ -146,7 +146,7 @@ export class TippiClient {
   };
 
   sessions = {
-    /** The latest 200 chats, of one agent or project if asked. */
+    /** The latest 200 chats and any older unread ones, of one agent or project if asked. */
     list: (filter: { agentId?: string; projectId?: string } = {}) =>
       this.#request(z.array(Session), 'GET', `/v1/sessions${query(filter)}`),
     create: (input: NewSession) => this.#request(Session, 'POST', '/v1/sessions', input),

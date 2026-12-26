@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import type { Project } from '@tippi/protocol';
+import type { Project, Session } from '@tippi/protocol';
 
 /** A project's chats, most recently active first: the active ones, or those archived. */
 const props = defineProps<{ project: Project }>();
 const { sessions, loadProject, update } = useSessions();
 const { agents } = useAgents();
 const { attempt } = useProjectActions();
+const route = useRoute();
 const now = Date.now();
 const showArchived = ref(false);
 onMounted(() => attempt('Could not load the chats', () => loadProject(props.project.id)));
@@ -15,6 +16,8 @@ const archivedCount = computed(() => ofProject.value.filter((session) => session
 const chats = computed(() =>
   ofProject.value.filter((session) => (session.archivedAt !== null) === showArchived.value),
 );
+/** Whether a chat shows the dot. Archived ones don't: the project's dot in the sidebar leaves them out too. */
+const isUnread = (chat: Session) => chat.archivedAt === null && showsUnread(chat, route.path);
 const agentName = (id: string) => agents.value.find((agent) => agent.id === id)?.name ?? 'Removed agent';
 const unarchive = (id: string) => attempt('Could not unarchive the chat', () => update(id, { archived: false }));
 </script>
@@ -43,7 +46,10 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
       {{ showArchived ? 'No archived chats.' : 'No chats in this project yet.' }}
     </p>
     <div v-for="chat in chats" :key="chat.id" class="tp-r flex h-11 items-center gap-3 px-3.5 text-[12.5px]">
-      <NuxtLink :to="`/chat/${chat.id}`" class="min-w-0 flex-1 truncate font-medium text-(--strong)">{{ chat.title }}</NuxtLink>
+      <NuxtLink :to="`/chat/${chat.id}`" class="flex min-w-0 flex-1 items-center gap-2 text-(--strong)">
+        <span v-if="!showArchived" class="-ms-1 flex size-3.5 shrink-0"><ChatActivityIcon :unread="isUnread(chat)" /></span>
+        <span class="truncate" :class="isUnread(chat) ? 'font-semibold' : 'font-medium'">{{ chat.title }}</span>
+      </NuxtLink>
       <span class="truncate text-(--text-2)">{{ agentName(chat.agentId) }}</span>
       <span class="w-14 shrink-0 text-end text-(--text-3)">{{ ago(chat.updatedAt, now) }}</span>
       <UButton

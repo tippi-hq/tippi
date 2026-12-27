@@ -31,8 +31,8 @@ const setup = ref<ComposioSetup>({ hasKey: false });
 const toolkits = ref<Toolkit[]>([]);
 const search = ref('');
 const busy = ref(false);
-/** Sign-in pages opened this visit, in case the browser blocked the new window. */
-const signIns = reactive<Record<string, string>>({});
+/** The app being signed in to. */
+const connecting = ref<Toolkit>();
 const selectedId = ref<string>();
 const keyOpen = ref(false);
 const mcpOpen = ref(false);
@@ -132,19 +132,31 @@ function connect(toolkit: Toolkit) {
     keyOpen.value = true;
     return;
   }
-  return run(async () => {
-    const started = await tippi.connectors.connect({ toolkit: toolkit.slug });
-    signIns[started.connector.id] = started.redirectUrl;
-    window.open(started.redirectUrl, '_blank', 'noopener');
-    connectors.value = await tippi.connectors.list();
-    selectedId.value = started.connector.id;
-    poll(Date.now());
-  }, `Could not connect ${toolkit.name}`);
+  connecting.value = toolkit;
 }
 
-/** While a sign-in is open in the browser, ask the engine whether it finished. */
+function connected(connector: Connector) {
+  connecting.value = undefined;
+  selectedId.value = connector.id;
+  return run(load, 'Could not load connectors');
+}
+
+async function connectCancelled() {
+  connecting.value = undefined;
+  await run(load, 'Could not load connectors');
+  pollPending();
+}
+
+/** A sign-in without a popup, as when this page was closed during it, may still finish. */
+function pollPending() {
+  if (connectors.value.some((connector) => connector.status === 'pending')) poll(Date.now());
+}
+
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 function poll(startedAt: number) {
-  setTimeout(async () => {
+  // Each cancelled sign-in asks for this again: one check at a time is enough.
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
     try {
       connectors.value = await tippi.connectors.refresh();
     } catch (error) {
@@ -167,7 +179,7 @@ async function keySaved() {
   const toolkit = waitingForKey.value;
   keyOpen.value = false;
   await run(load, 'Could not load connectors');
-  if (toolkit && setup.value.hasKey) await connect(toolkit);
+  if (toolkit && setup.value.hasKey) connect(toolkit);
 }
 watch(keyOpen, (open) => {
   if (!open) waitingForKey.value = undefined;
@@ -189,7 +201,7 @@ watch(search, () => {
 onMounted(() =>
   run(async () => {
     await Promise.all([load(), refreshAgents()]);
-    if (connectors.value.some((connector) => connector.status === 'pending')) poll(Date.now());
+    pollPending();
   }, 'Could not load connectors'),
 );
 </script>
@@ -328,12 +340,17 @@ onMounted(() =>
       <ConnectorDetails
         v-if="selected"
         :connector="selected"
-        :sign-in-url="signIns[selected.id]"
         :class="onPhone ? 'phone-screen' : 'w-90 shrink-0 border-s border-(--border) max-md:hidden'"
         @close="selectedId = undefined"
         @remove="remove(selected)"
       />
 
+      <ConnectAppModal
+        v-if="connecting"
+        :toolkit="connecting"
+        @connected="connected"
+        @cancelled="connectCancelled"
+      />
       <UModal
         v-model:open="keyOpen"
         title="Your Composio key"

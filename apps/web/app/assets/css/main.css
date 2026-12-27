@@ -148,6 +148,14 @@
     opacity: 0.4;
   }
 }
+@keyframes tp-signal {
+  from {
+    transform: translateX(-1rem);
+  }
+  to {
+    transform: translateX(3rem);
+  }
+}
 @keyframes tp-spin {
   to {
     transform: rotate(360deg);
@@ -307,6 +315,14 @@
   }
   .tp-pulse {
     animation: tp-pulse 2.4s ease-in-out infinite;
+  }
+  /* A signal crossing between tippi and an app, one each way. */
+  .tp-signal {
+    animation: tp-signal 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  .tp-signal-back {
+    animation-direction: reverse;
+    animation-delay: -0.7s;
   }
 }
 

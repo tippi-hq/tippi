@@ -287,7 +287,7 @@ Decided 2026-12-22.
 - Any MCP server can be added as a plugin.
 - **How they work** (decided 2026-12-15):
   - **Composio key.** Until the relay ships, the user pastes their own Composio key. It is kept in the vault. The engine calls Composio's v3 REST API with `fetch`, at `TIPPI_COMPOSIO_URL` (default `https://backend.composio.dev/api/v3`), so the relay can take its place later. Each install has its own Composio user ID.
-  - **Sign-in.** Sign-in uses Composio's managed auth config for the toolkit, which is created on first use. The engine asks Composio for a connect link and opens it in the browser, then polls the account until it is `ACTIVE`.
+  - **Sign-in.** Sign-in uses Composio's managed auth config for the toolkit, which is created on first use. The engine asks Composio for a connect link. A popup in tippi says the browser takes over, opens the link there, and has the engine poll the account until it is `ACTIVE`. It is never an embedded web view, which Google refuses. The Mac app uses the system's sign-in window (`ASWebAuthenticationSession`), so tippi can close it when the sign-in is done; elsewhere it is a browser tab, which only the user can close. *(Popup added 2026-12-27, TP-249.)*
   - **Declared tools.** When a connector is added, the engine reads its tools and stores them as the permissions it declares (CON-4). Agents get exactly that list, and only when the connector is in their `access.connectors`. Composio toolkits are keyed by slug and MCP servers by `mcp:<id>`.
   - **Tool caps.** These keep the model from being flooded with tools:
     - A Composio toolkit offers its "important" tools at their latest version, at most 30. If none are marked important, it offers its first 30 tools.

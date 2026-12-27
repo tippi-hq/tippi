@@ -37,6 +37,9 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(
             FileActionsBridge(), contentWorld: .page, name: FileActionsBridge.name
         )
+        configuration.userContentController.addScriptMessageHandler(
+            SignInBridge(), contentWorld: .page, name: SignInBridge.name
+        )
         let view = WKWebView(frame: .zero, configuration: configuration)
         notifications.webView = view
         view.navigationDelegate = context.coordinator

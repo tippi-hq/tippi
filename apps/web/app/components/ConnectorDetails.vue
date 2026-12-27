@@ -2,7 +2,7 @@
 import type { Connector } from '@tippi/protocol';
 
 /** One connector: where it reaches, what it can do, and which agents may use it (CON-4). */
-const props = defineProps<{ connector: Connector; signInUrl?: string }>();
+const props = defineProps<{ connector: Connector }>();
 const emit = defineEmits<{ close: []; remove: [] }>();
 
 const tippi = useTippi();
@@ -83,7 +83,6 @@ watch(
     <div class="tp-stagger flex min-h-0 flex-1 flex-col gap-5.5 overflow-y-auto px-4 py-3.5">
       <p v-if="connector.status === 'pending'" class="text-[12.5px] leading-[18px] text-(--text-2)">
         Finish signing in, in your browser.
-        <ULink v-if="signInUrl" :to="signInUrl" target="_blank" class="text-(--text)">Open the sign-in page</ULink>
       </p>
 
       <dl>

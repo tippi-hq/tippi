@@ -11,9 +11,11 @@ const IN_USE =
 
 /**
  * In an app without a title bar, the page's top row takes its place: it leaves room for the window
- * buttons drawn over it, and moves the window. The Mac does this by itself.
+ * buttons drawn over it, and moves the window. The Mac app does this by itself: its `window` handler
+ * is another one, which takes any message for a drag and never answers.
  */
 export function useWindowFrame(zoom: () => number): void {
+  if (document.documentElement.dataset.shell === 'mac') return;
   const shell = shellHandler<WindowRequest>('window');
   if (!shell) return;
   const colorMode = useColorMode();

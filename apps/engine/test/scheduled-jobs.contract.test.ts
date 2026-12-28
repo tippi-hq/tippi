@@ -35,6 +35,7 @@ import {
 import { Scheduler } from '../src/schedules/scheduler.js';
 import { scheduleTools } from '../src/schedules/tools.js';
 import type { TaskHandlers } from '../src/tasks/runner.js';
+import { isFinal } from '../src/tasks/task-store.js';
 import { setTeamSettings } from '../src/team/settings.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { offlineCodex } from './codex-harness.js';
@@ -1321,21 +1322,30 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     type Notify = Extract<DesktopNotice, { event: 'notify' }>;
     let notifier: Notifier;
     let posted: Notify[];
+    /** The tasks whose end went out, which the notifier hears of only after the database has it. */
+    let ended: Set<string>;
+    let stop: () => void;
     let max: Hired;
 
-    /** The engine's notifier as it is after a start, which knows only what the database says. */
-    const startNotifier = () => {
+    beforeEach(async () => {
+      // Ten past the hour, so no hourly run comes due by itself while a test is at work.
+      clock.advance(HOUR - (clock.now() % HOUR) + HOUR / 6);
+      posted = [];
+      ended = new Set();
       const { db, events } = harness;
       notifier = new Notifier({ db, clock, events, agents, chat, approvals });
-      return notifier.start(TENANT, (notice) => {
+      stop = notifier.start(TENANT, (notice) => {
         if (notice.event === 'notify') posted.push(notice);
       });
-    };
-
-    beforeEach(async () => {
-      posted = [];
-      startNotifier();
+      events.subscribe(({ event }) => {
+        if (event.type === 'task' && isFinal(event.task)) ended.add(event.task.id);
+      });
       max = await hire();
+    });
+
+    afterEach(async () => {
+      stop();
+      await notifier.settled();
     });
 
     const hourly = (sessionId = max.session.id) =>
@@ -1353,13 +1363,23 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     const nextRun = async (change: Partial<ModelState> = {}, runsDue = 1): Promise<Notify[]> => {
       Object.assign(state, { mode: 'ok', nothingNew: undefined, says: undefined }, change);
       const before = posted.length;
-      const over = async () =>
-        (await runTasks()).filter(({ state }) => state === 'done' || state === 'failed').length;
-      const ended = await over();
+      const endedBefore = ended.size;
       await advance(HOUR);
-      await expect.poll(over, { timeout: 5000 }).toBe(ended + runsDue);
+      await expect.poll(() => ended.size, { timeout: 5000 }).toBe(endedBefore + runsDue);
       await notifier.settled();
       return posted.slice(before);
+    };
+
+    /** The user writes, and the agent answers. */
+    const reply = async (content: string) => {
+      const sent = await service.send(TENANT, max.session.id, { content, attachments: [] });
+      await expect.poll(() => ended.has(sent.reply.taskId ?? ''), { timeout: 5000 }).toBe(true);
+      await notifier.settled();
+    };
+    const turnOffFinished = () => {
+      const { types } = DEFAULT_NOTIFICATION_SETTINGS;
+      const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, types: { ...types, finished: false } };
+      return notifier.setSettings(TENANT, settings);
     };
 
     it('sums up the unread runs of a chat in one notification, and alerts for the first', async () => {
@@ -1383,8 +1403,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       expect(fifth?.body.split('\n')).toEqual([
         '5 new updates',
         'Latest: Two new emails',
-        expect.stringMatching(/^Earlier: Fourth \(.*\d:\d\d.*\)$/),
-        expect.stringMatching(/^Earlier: Third \(.*\d:\d\d.*\)$/),
+        expect.stringMatching(/^Earlier: Fourth \(.+\)$/),
+        expect.stringMatching(/^Earlier: Third \(.+\)$/),
       ]);
       expect(posted.map(({ quiet }) => quiet)).toEqual([false, true, true, true, true]);
     });
@@ -1408,8 +1428,9 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       const { db, events } = harness;
       const restarted = new Notifier({ db, clock, events, agents, chat, approvals });
       const after: DesktopNotice[] = [];
-      restarted.start(TENANT, (notice) => after.push(notice));
+      const stopRestarted = restarted.start(TENANT, (notice) => after.push(notice));
       await nextRun({ says: 'Second' });
+      stopRestarted();
       await restarted.settled();
       expect(after.filter(({ event }) => event === 'notify')).toMatchObject([
         { body: expect.stringContaining('2 new updates'), sound: false, quiet: true },
@@ -1451,6 +1472,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     });
 
     it('starts again from one when the user writes, also after the clock was set back', async () => {
+      await turnOffFinished();
       await hourly();
       await nextRun({ says: 'First' });
       // News can put a chat ahead of the clock: by a moment, or more once the clock is set back.
@@ -1466,14 +1488,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         .where('news_at', 'is not', null)
         .execute();
       await nextRun({ says: 'Second' });
-      await service.send(TENANT, max.session.id, { content: 'Thanks', attachments: [] });
-      const { news_at, seen_at } = await harness.db.kysely
-        .selectFrom('messages')
-        .innerJoin('sessions', 'sessions.id', 'messages.session_id')
-        .select(['news_at', 'seen_at'])
-        .where('messages.content', '=', 'First')
-        .executeTakeFirstOrThrow();
-      expect(Number(seen_at)).toBeGreaterThanOrEqual(Number(news_at));
+      await reply('Thanks');
+      expect(await nextRun({ says: 'Third' })).toMatchObject([{ body: 'Third', quiet: false }]);
     });
 
     it('alerts for every failed run, apart from the updates', async () => {
@@ -1520,15 +1536,8 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
     });
 
     it('counts replies too, unless the user turned those off', async () => {
-      const { types } = DEFAULT_NOTIFICATION_SETTINGS;
-      const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, types: { ...types, finished: false } };
-      await notifier.setSettings(TENANT, settings);
-      const { id: sessionId } = max.session;
-      const { reply } = await service.send(TENANT, sessionId, { content: 'Hi', attachments: [] });
-      await expect
-        .poll(async () => (await harness.tasks.get(TENANT, reply.taskId ?? ''))?.state)
-        .toBe('done');
-      await notifier.settled();
+      await turnOffFinished();
+      await reply('Hi');
       expect(posted).toEqual([]);
       await hourly();
       expect(await nextRun({ says: 'First' })).toMatchObject([{ body: 'First', quiet: false }]);

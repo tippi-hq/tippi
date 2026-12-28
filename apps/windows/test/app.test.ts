@@ -298,11 +298,14 @@ describe('project files', () => {
 });
 
 describe('notifications', () => {
-  // What Windows still shows from tippi, by its notification's name.
-  const shown = (what = '.Tag') =>
+  const history = (call: string) =>
     powershell(`
       [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-      ([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.tippi.tippi'))${what}`);
+      [Windows.UI.Notifications.ToastNotificationManager]::History.${call}`);
+  // What Windows still shows from tippi, by its notification's name.
+  const shown = (what = '.Tag') => history(`GetHistory('dev.tippi.tippi')${what}`);
+  // Windows keeps them after the app is gone, for the next test to find.
+  afterEach(() => history("Clear('dev.tippi.tippi')"));
 
   const notice = {
     event: 'notify',
@@ -326,8 +329,6 @@ describe('notifications', () => {
     const text = () => shown(' | ForEach-Object { $_.Content.GetXml() }');
     await vi.waitFor(() => expect(text()).toContain('2 new updates'), wait);
     expect(shown()).toBe(`chat:${CHAT}`);
-    await desktop.line({ event: 'withdraw', id: update.id });
-    await vi.waitFor(() => expect(shown()).toBe(''), wait);
   });
 
   it('show on the desktop, and go when the engine withdraws them', async () => {

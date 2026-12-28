@@ -47,6 +47,8 @@ export interface PhoneNewsDeps {
   isWatching(phone: string): boolean;
   /** Whether a chat has something in it that the user hasn't seen. */
   isUnread(sessionId: string): Promise<boolean>;
+  /** Whether that is an update to tell them about: a run that found nothing new isn’t. */
+  hasUpdates(sessionId: string): Promise<boolean>;
 }
 
 /**
@@ -74,10 +76,13 @@ export class PhoneNews {
         [...shown].find(([, each]) => each === about) ??
         [];
       const occurrence = known ?? `${about}:${newId()}`;
-      const isAsked = waiting.get(occurrence)?.isAsked ?? false;
+      const before = waiting.get(occurrence);
+      const isAsked = before?.isAsked ?? false;
+      // The phone never got the one that was to alert, so this one does.
+      const quiet = kept.quiet && (!before || isAsked || before.notice.quiet);
       waiting.set(occurrence, {
         about,
-        notice: { ...kept, id: occurrence },
+        notice: { ...kept, id: occurrence, quiet },
         at: this.deps.clock.now(),
         isSent: false,
         isAsked,
@@ -210,10 +215,10 @@ export class PhoneNews {
    */
   async #dropSeen(state: PhoneState): Promise<void> {
     for (const [id, { about, notice }] of state.waiting) {
-      const isOfReply = about.startsWith('task:') || about.startsWith('chat:');
-      if (isOfReply && !(await this.deps.isUnread(notice.sessionId))) {
-        state.waiting.delete(id);
-      }
+      const isSeen =
+        (about.startsWith('task:') && !(await this.deps.isUnread(notice.sessionId))) ||
+        (about.startsWith('chat:') && !(await this.deps.hasUpdates(notice.sessionId)));
+      if (isSeen) state.waiting.delete(id);
     }
   }
 }

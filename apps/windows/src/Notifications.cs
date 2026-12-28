@@ -45,10 +45,9 @@ internal sealed class Notifications
         }
         string sessionId = line.Text("sessionId");
         if (viewing == sessionId && inFront()) return;
-        var content = new XmlDocument();
-        content.LoadXml(Content(line));
+        ToastNotification toast = Toast(line);
         shown[id] = sessionId;
-        notifier.Show(new ToastNotification(content) { Tag = id, Group = Group, SuppressPopup = line.Flag("quiet") });
+        notifier.Show(toast);
     }
 
     public void SetViewing(string sessionId)
@@ -68,6 +67,13 @@ internal sealed class Notifications
     {
         if (viewing is null || !inFront()) return;
         foreach (string id in shown.Where(each => each.Value == viewing).Select(each => each.Key).ToList()) Withdraw(id);
+    }
+
+    internal static ToastNotification Toast(JsonObject line)
+    {
+        var content = new XmlDocument();
+        content.LoadXml(Content(line));
+        return new ToastNotification(content) { Tag = line.Text("id"), Group = Group, SuppressPopup = line.Flag("quiet") };
     }
 
     internal static string Content(JsonObject line)

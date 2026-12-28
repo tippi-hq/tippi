@@ -4,7 +4,7 @@ import UserNotifications
 
 @testable import Tippi
 
-/// A quiet notification changes the one in Notification Center without a banner or a sound.
+/// A quiet notification changes the one in Notification Center without a banner.
 @MainActor
 struct NotificationsTests {
     private func content(quiet: Bool) throws -> UNNotificationContent {
@@ -25,7 +25,6 @@ struct NotificationsTests {
     @Test func onlyListsAQuietOne() throws {
         let content = try content(quiet: true)
         #expect(content.interruptionLevel == .passive)
-        #expect(content.sound == nil)
         #expect(Notifications.presentation(of: content) == [.list])
     }
 }

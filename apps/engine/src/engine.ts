@@ -28,6 +28,7 @@ import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
 import { SignIns } from './models/sign-ins.js';
 import { Notifier } from './notifications/notifier.js';
+import { unreadUpdates } from './notifications/updates.js';
 import { PdfPasswords, pdfTools } from './pdf/tools.js';
 import { permissionTools } from './permissions/tools.js';
 import { machineName } from './phones/machine-name.js';
@@ -469,6 +470,8 @@ export class Engine {
       isWatching: (id) => phones.isWatching(id),
       isUnread: async (sessionId) =>
         (await chat.getSession(install.tenantId, sessionId))?.unread ?? false,
+      hasUpdates: async (sessionId) =>
+        (await unreadUpdates(db, install.tenantId, sessionId)).length > 0,
     });
     return new Engine({
       config,

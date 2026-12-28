@@ -43,7 +43,8 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
   let news: PhoneNews;
   let isAtComputer: boolean;
   let isUnread: boolean;
-  let hasUpdates: boolean;
+  /** The types of the updates in the chat that the user has yet to see. */
+  let updates: NotificationType[];
   let watching: Set<string>;
   let answer: WakeResult | 'unreachable';
   /** What the relay answers instead, once it does. */
@@ -71,7 +72,7 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     await store.setWakeKey(PHONE, KEY);
     isAtComputer = false;
     isUnread = true;
-    hasUpdates = true;
+    updates = ['finished', 'scheduled'];
     watching = new Set();
     answer = 'sent';
     pending = undefined;
@@ -88,7 +89,7 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
       isAtComputer: async () => isAtComputer,
       isWatching: (phone) => watching.has(phone),
       isUnread: async () => isUnread,
-      hasUpdates: async () => hasUpdates,
+      hasUpdates: async (_, types) => updates.some((type) => types[type]),
     });
   });
   afterEach(async () => {
@@ -202,9 +203,16 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
       expect(woken).toEqual([KEY]);
     });
     // Read, then marked unread by a run that found nothing new: no update is left to tell.
-    hasUpdates = false;
+    updates = [];
     expect(await ids()).toEqual(['task:1']);
     isUnread = false;
+    expect(await ids()).toEqual([]);
+  });
+
+  it('leaves out what was read, though an update the phone doesn’t want came since', async () => {
+    await store.setNotify(PHONE, { types: { ...ALL, scheduled: false } });
+    await news.take(notice(`chat:${CHAT}`, 'finished'));
+    updates = ['scheduled'];
     expect(await ids()).toEqual([]);
   });
 

@@ -2,7 +2,7 @@ import type { DesktopNotice, PhoneNews as News, PhoneNotice, ToldNews } from '@t
 import type { Clock } from '../clock.js';
 import { newId } from '../ids.js';
 import { log } from '../log.js';
-import type { NoticeFor } from '../notifications/notifier.js';
+import type { NoticeFor, Types } from '../notifications/notifier.js';
 import type { PhoneStore } from './phone-store.js';
 import type { WakePhone } from './wake.js';
 
@@ -18,6 +18,8 @@ interface Waiting {
   /** The engine's own ID for what it is about, which can come up again: a task may ask twice. */
   about: string;
   notice: PhoneNotice;
+  /** What the phone wants to know about. */
+  types: Types;
   at: number;
   /** The phone was woken for it. */
   isSent: boolean;
@@ -47,8 +49,8 @@ export interface PhoneNewsDeps {
   isWatching(phone: string): boolean;
   /** Whether a chat has something in it that the user hasn't seen. */
   isUnread(sessionId: string): Promise<boolean>;
-  /** Whether that is an update to tell them about: a run that found nothing new isn’t. */
-  hasUpdates(sessionId: string): Promise<boolean>;
+  /** Whether that is an update of these types: a run that found nothing new isn’t one. */
+  hasUpdates(sessionId: string, types: Types): Promise<boolean>;
 }
 
 /**
@@ -83,6 +85,7 @@ export class PhoneNews {
       waiting.set(occurrence, {
         about,
         notice: { ...kept, id: occurrence, quiet },
+        types: notify.types,
         at: this.deps.clock.now(),
         isSent: false,
         isAsked,
@@ -214,10 +217,10 @@ export class PhoneNews {
    * because nothing says when it is answered. Approvals and tasks that wait are withdrawn instead.
    */
   async #dropSeen(state: PhoneState): Promise<void> {
-    for (const [id, { about, notice }] of state.waiting) {
+    for (const [id, { about, notice, types }] of state.waiting) {
       const isSeen =
         (about.startsWith('task:') && !(await this.deps.isUnread(notice.sessionId))) ||
-        (about.startsWith('chat:') && !(await this.deps.hasUpdates(notice.sessionId)));
+        (about.startsWith('chat:') && !(await this.deps.hasUpdates(notice.sessionId, types)));
       if (isSeen) state.waiting.delete(id);
     }
   }

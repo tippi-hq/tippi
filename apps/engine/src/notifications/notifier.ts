@@ -46,7 +46,7 @@ export interface NotifierDeps {
   approvals: Pick<Approvals, 'ofTask'>;
 }
 
-type Types = NotificationSettings['types'];
+export type Types = NotificationSettings['types'];
 export type Notify = Extract<DesktopNotice, { event: 'notify' }>;
 /** A notice as someone gets it who wants only these types: it sums up no others. */
 export type NoticeFor = (types: Types) => Promise<Notify>;

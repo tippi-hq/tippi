@@ -470,8 +470,8 @@ export class Engine {
       isWatching: (id) => phones.isWatching(id),
       isUnread: async (sessionId) =>
         (await chat.getSession(install.tenantId, sessionId))?.unread ?? false,
-      hasUpdates: async (sessionId) =>
-        (await unreadUpdates(db, install.tenantId, sessionId)).length > 0,
+      hasUpdates: async (sessionId, types) =>
+        (await unreadUpdates(db, install.tenantId, sessionId)).some(({ type }) => types[type]),
     });
     return new Engine({
       config,

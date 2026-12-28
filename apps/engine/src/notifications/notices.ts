@@ -30,8 +30,8 @@ const NothingNew = z.object({ nothingNew: z.literal(true) });
 /** What a task that is done tells the user: that it needs them, a routine update, or nothing. */
 export function doneType(task: Pick<Task, 'trigger' | 'result'>): NotificationType | undefined {
   if (Question.safeParse(task.result).success) return 'approval';
-  if (NothingNew.safeParse(task.result).success) return undefined;
-  return task.trigger.kind === 'schedule' ? 'scheduled' : 'finished';
+  if (task.trigger.kind !== 'schedule') return 'finished';
+  return NothingNew.safeParse(task.result).success ? undefined : 'scheduled';
 }
 
 /** What an engine event means for notifications: post one, withdraw one, or nothing. */

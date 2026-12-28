@@ -1428,6 +1428,52 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       expect(second?.body).toMatch(/^2 new updates\nLatest: Second\nEarlier: First/);
     });
 
+    it('sums up a teammate’s answer rather than the reply that waited for it', async () => {
+      await hourly();
+      await nextRun({ says: 'First' });
+      const [second] = await runTasks().then((tasks) => tasks.slice(-1));
+      await transaction(harness.db, (tx) =>
+        chat.insertMessage(tx, {
+          tenantId: TENANT,
+          sessionId: max.session.id,
+          author: 'agent',
+          agentId: max.agent.id,
+          taskId: second?.id ?? null,
+          replyTo: null,
+          content: 'Bea says: it shipped',
+          attachments: [],
+          status: 'complete',
+        }),
+      );
+      const [notice] = await nextRun({ says: 'Second' });
+      expect(notice?.body).toMatch(/^2 new updates\nLatest: Second\nEarlier: Bea says: it shipped/);
+    });
+
+    it('starts again from one when the user writes in the same moment as a run ends', async () => {
+      await hourly();
+      await nextRun({ says: 'First' });
+      // As the news passed what was seen, the chat sits a moment ahead of the clock.
+      const ahead = clock.now() + 5;
+      await harness.db.kysely
+        .updateTable('sessions')
+        .set({ updated_at: ahead })
+        .where('id', '=', max.session.id)
+        .execute();
+      await harness.db.kysely
+        .updateTable('messages')
+        .set({ news_at: ahead })
+        .where('news_at', 'is not', null)
+        .execute();
+      await service.send(TENANT, max.session.id, { content: 'Thanks', attachments: [] });
+      const { news_at, seen_at } = await harness.db.kysely
+        .selectFrom('messages')
+        .innerJoin('sessions', 'sessions.id', 'messages.session_id')
+        .select(['news_at', 'seen_at'])
+        .where('messages.content', '=', 'First')
+        .executeTakeFirstOrThrow();
+      expect(Number(seen_at)).toBeGreaterThanOrEqual(Number(news_at));
+    });
+
     it('alerts for every failed run, apart from the updates', async () => {
       const job = await hourly();
       await nextRun({ says: 'First' });

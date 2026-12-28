@@ -107,7 +107,8 @@ async function answer(content) {
   if (asked('Send a note and file a ticket')) {
     await Promise.all([sendNote(), callTool('create_ticket', { teamId: 'team-7' })]);
   }
-  if (asked('Fail halfway')) {
+  if (asked('Find nothing') || asked('Find nothing and fail')) await callTool('nothing_new', {});
+  if (asked('Fail halfway') || asked('Find nothing and fail')) {
     print({ type: 'result', is_error: true, result: 'Connection lost' });
     process.exit(1);
   }

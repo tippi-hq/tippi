@@ -299,10 +299,10 @@ describe('project files', () => {
 
 describe('notifications', () => {
   // What Windows still shows from tippi, by its notification's name.
-  const shown = () =>
+  const shown = (what = '.Tag') =>
     powershell(`
       [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-      ([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.tippi.tippi')).Tag`);
+      ([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.tippi.tippi'))${what}`);
 
   const notice = {
     event: 'notify',
@@ -317,17 +317,15 @@ describe('notifications', () => {
     quiet: false,
   };
 
-  it('stay one when a quiet one replaces it', async () => {
+  it('stay one, with the new text, when a quiet one replaces it', async () => {
     await desktop.start();
     const update = { ...notice, id: `chat:${CHAT}`, urgency: 'normal' };
     await desktop.line(update);
     await vi.waitFor(() => expect(shown()).toBe(`chat:${CHAT}`), wait);
-    await desktop.line({ ...update, quiet: true });
-    await desktop.line({ ...notice, id: 'approval:2' });
-    await vi.waitFor(
-      () => expect(shown().split(/\s+/).sort()).toEqual(['approval:2', `chat:${CHAT}`]),
-      wait,
-    );
+    await desktop.line({ ...update, body: '2 new updates', quiet: true });
+    const text = () => shown(' | ForEach-Object { $_.Content.GetXml() }');
+    await vi.waitFor(() => expect(text()).toContain('2 new updates'), wait);
+    expect(shown()).toBe(`chat:${CHAT}`);
   });
 
   it('show on the desktop, and go when the engine withdraws them', async () => {

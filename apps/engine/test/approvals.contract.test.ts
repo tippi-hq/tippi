@@ -21,7 +21,7 @@ import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
-import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
+import { CHAT_TASK, ChatService, chatHandlers, NOTHING_NEW } from '../src/chat/chat-task.js';
 import { ReplyMessages } from '../src/chat/reply-messages.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
@@ -50,7 +50,7 @@ import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
 import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
-import { defaultModels, mockModels } from './test-models.js';
+import { defaultModels, mockModels, TEST_MODEL } from './test-models.js';
 
 const ROLES_DIR = fileURLToPath(new URL('../../../roles', import.meta.url));
 const TENANT = 'tenant';
@@ -274,6 +274,15 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         return { done: true };
       },
     });
+    // As a scheduled run's own tool.
+    const nothingNew = defineTool({
+      name: NOTHING_NEW,
+      group: 'web',
+      description: 'Nothing new',
+      input: z.object({}),
+      label: () => 'Found nothing new',
+      run: async () => ({ ok: true }),
+    });
     const ticketTools = [
       external('find_team', z.object({ name: z.string() }), { teamId: 'team-7' }),
       external('create_ticket', z.object({ teamId: z.string() }), { id: 'TP-301' }),
@@ -317,6 +326,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         runCommand,
         placeOrder,
         handOver,
+        nothingNew,
         ...ticketTools,
         ...permissionTools(harness.db),
       ]),
@@ -427,6 +437,23 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     finish();
     await settled(reply, 'done');
     expect((await chat.getSession(TENANT, session.id))?.unread).toBe(true);
+  });
+
+  it('still knows that it found nothing new once it carries on after an approval', async () => {
+    const calls = [
+      () => toolCall(NOTHING_NEW, '{}', ''),
+      () => toolCall('send_note', '{"to":"sam","text":"hello"}', 'Sending it.'),
+    ];
+    model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) =>
+        calls[prompt.filter(({ role }) => role === 'tool').length]?.() ?? answer('Nothing new.'),
+    });
+    const { session, reply } = await ask();
+    await settled(reply, 'waiting');
+    await approvals.decide(TENANT, (await pending(session)).id, { decision: 'approve' });
+    await settled(reply, 'done');
+    const task = await harness.tasks.get(TENANT, reply.taskId ?? '');
+    expect(task?.result).toMatchObject({ nothingNew: true });
   });
 
   it('retries a reply split at an approval as one new attempt, stopping its other parts', async () => {
@@ -1710,11 +1737,8 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
     });
 
     /** Send `content` to an agent on Claude Code, and read the task writing its reply. */
-    const askClaude = async (content: string) => {
-      const { session } = await agents.hire(TENANT, {
-        roleId: 'content-writer',
-        models: [CLAUDE_CODE],
-      });
+    const askClaude = async (content: string, models = [CLAUDE_CODE]) => {
+      const { session } = await agents.hire(TENANT, { roleId: 'content-writer', models });
       const { reply } = await service.send(TENANT, session.id, { content, attachments: [] });
       const taskId = reply.taskId;
       if (!taskId) throw new Error('reply without a task');
@@ -1752,6 +1776,18 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       const fromHold = shown.slice(shown.indexOf('running:approval'));
       expect(fromHold.slice(0, 2)).toEqual(['running:approval', 'running:none']);
       expect(fromHold.at(-1)).toBe('done:none');
+    });
+
+    it('records that it found nothing new, unless it then failed and another model replied', async () => {
+      const { reply, task } = await askClaude('Find nothing');
+      await settled(reply, 'done');
+      expect((await task()).result).toEqual({ replyId: reply.id, nothingNew: true });
+
+      model = new MockLanguageModelV4({ doStream: async () => answer('New email.') });
+      const failing = await askClaude('Find nothing and fail', [CLAUDE_CODE, TEST_MODEL]);
+      await settled(failing.reply, 'done');
+      expect((await chat.getMessage(TENANT, failing.reply.id))?.content).toContain('New email.');
+      expect((await failing.task()).result).toEqual({ replyId: failing.reply.id });
     });
 
     it('keeps the chat waiting until every call held side by side is decided', async () => {

@@ -158,7 +158,14 @@ describe('stepsFor', () => {
 
   it('says nothing of a run that found nothing new, unless it asks the user something', () => {
     const run = (result: unknown) =>
-      stepsFor({ type: 'task', task: task({ state: 'done', result }) });
+      stepsFor({
+        type: 'task',
+        task: task({
+          state: 'done',
+          trigger: { kind: 'schedule', ref: '01JZ0000000000000000000007' },
+          result,
+        }),
+      });
     expect(notified(run({ replyId: REPLY, nothingNew: true }))).toEqual([]);
     expect(notified(run({ replyId: REPLY, nothingNew: true, question: true }))).toMatchObject([
       { id: `task:${TASK}`, type: 'approval' },

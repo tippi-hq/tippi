@@ -54,8 +54,10 @@ export interface RunAgentOptions {
   onDelta?(delta: string): void;
   /** Each agent-loop turn's text, replayed ones included. */
   onTurn?(turnNumber: number, text: string): void;
-  /** Its thoughts, plan and tool calls as they happen. */
+  /** Its thoughts, plan and tool calls as they happen, those replayed from the journal included. */
   onStep?: OnStep;
+  /** A model starts on the reply: the first, or another once that failed. */
+  onModel?(): void;
   /** A CLI agent starts waiting inside its run for the user's decision. */
   onHold?(): Promise<void>;
   /** A CLI agent waited inside its run for the user's decision, and carries on now. */
@@ -124,6 +126,7 @@ export async function runAgent(
   };
 
   const runOn = async (target: ModelTarget, taken: MediaTaken): Promise<string> => {
+    options.onModel?.();
     // Local models mostly read text only, and an image or PDF would fail the whole reply.
     const textOnly = LocalSourceKind.safeParse(target.kind).success;
     const media = textOnly ? 'none' : taken;

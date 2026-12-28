@@ -14,7 +14,6 @@ export interface Update {
   at: number;
 }
 
-const Reply = z.object({ replyId: z.string() });
 /** How many updates before the latest are quoted; the rest are only counted. */
 const EARLIER = 2;
 
@@ -47,8 +46,8 @@ export async function unreadUpdates(
     const result = saved === null ? null : parseJson(z.unknown(), saved, 'tasks.result');
     const type = doneType({ trigger: parseJson(Trigger, trigger, 'tasks.trigger'), result });
     if (!type || type === 'approval') continue;
-    // A reply split at approvals has several messages: the one it ended in says how it went.
-    if (updates.has(taskId) && Reply.safeParse(result).data?.replyId !== id) continue;
+    // Of a task's messages the last counts: where a reply split at approvals ended, or what
+    // teammates answered after it.
     updates.set(taskId, { taskId, type, messageId: id, text: content, at: Number(at) });
   }
   return [...updates.values()];

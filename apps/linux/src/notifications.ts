@@ -78,7 +78,7 @@ export class Notifications {
   async #post(notice: Extract<DesktopNotice, { event: 'notify' }>): Promise<void> {
     if (this.#viewing === notice.sessionId && this.window.inFront()) return;
     const urgent = notice.urgency === 'time-sensitive';
-    // Desktops keep one of low urgency in their list without a banner.
+    // The desktop decides what to do with low urgency: most show no banner for it, a few still do.
     const urgency = notice.quiet ? URGENCY.low : urgent ? URGENCY.critical : URGENCY.normal;
     const hints: Record<string, GLib.Variant> = {
       urgency: GLib.Variant.new_byte(urgency),

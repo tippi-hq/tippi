@@ -545,7 +545,7 @@ export class ChatStore {
     // Never back: news may already sit a millisecond ahead of the clock (below).
     const latest = sql<number>`case when updated_at > ${now} then updated_at else ${now} end`;
     const change = {
-      read: { updated_at: now, seen_at: now },
+      read: { updated_at: latest, seen_at: latest },
       quiet: {
         updated_at: latest,
         seen_at: sql<number>`case when seen_at >= updated_at then ${latest} else seen_at end`,

@@ -160,6 +160,27 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     ]);
   });
 
+  it('still tells of an update that came between the phone’s asking and its answer', async () => {
+    const about = `chat:${CHAT}`;
+    await news.take(notice(about, 'scheduled'));
+    const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+    await news.take({ ...notice(about, 'scheduled'), body: '2 new updates' });
+    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+    expect((await news.news(PHONE)).notices).toMatchObject([{ id: first, body: '2 new updates' }]);
+    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+    expect((await news.news(PHONE)).notices).toEqual([]);
+  });
+
+  it('says it by the types that each phone wants', async () => {
+    await store.pair(OTHER, new Uint8Array(32));
+    await store.setWakeKey(OTHER, 'o'.repeat(43));
+    await store.setNotify(PHONE, { types: { ...ALL, finished: false } });
+    const all = notice(`chat:${CHAT}`, 'scheduled');
+    await news.take(all, async (types) => ({ ...all, body: types.finished ? '2' : '1' }));
+    expect((await news.news(PHONE)).notices).toMatchObject([{ body: '1' }]);
+    expect((await news.news(OTHER)).notices).toMatchObject([{ body: '2' }]);
+  });
+
   it.each(['task:1', `chat:${CHAT}`])(
     'leaves out what was read after the phone was woken (%s)',
     async (id) => {

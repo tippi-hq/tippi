@@ -552,7 +552,7 @@ export class ChatStore {
       },
       // Unseen news must pass what the user saw, even within the same millisecond.
       news: {
-        updated_at: sql<number>`case when seen_at >= ${now} then seen_at + 1 else ${now} end`,
+        updated_at: sql<number>`case when seen_at >= ${latest} then seen_at + 1 else ${latest} end`,
       },
     }[effect];
     await tx.db

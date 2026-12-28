@@ -165,10 +165,20 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     await news.take(notice(about, 'scheduled'));
     const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
     await news.take({ ...notice(about, 'scheduled'), body: '2 new updates' });
+    // Asked again before the first answer arrives, and this time what it is told gets lost.
+    await news.news(PHONE);
     news.told(PHONE, { shown: [String(first)], withdrawn: [] });
     expect((await news.news(PHONE)).notices).toMatchObject([{ id: first, body: '2 new updates' }]);
     news.told(PHONE, { shown: [String(first)], withdrawn: [] });
     expect((await news.news(PHONE)).notices).toEqual([]);
+  });
+
+  it('takes back one the phone may show, though a later one replaced it', async () => {
+    await news.take(notice('approval:1'));
+    const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+    await news.take(notice('approval:1'));
+    await news.take(over('approval:1'));
+    expect(await news.news(PHONE)).toEqual({ notices: [], withdrawn: [first] });
   });
 
   it('says it by the types that each phone wants', async () => {

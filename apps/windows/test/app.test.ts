@@ -326,6 +326,8 @@ describe('notifications', () => {
     const text = () => shown(' | ForEach-Object { $_.Content.GetXml() }');
     await vi.waitFor(() => expect(text()).toContain('2 new updates'), wait);
     expect(shown()).toBe(`chat:${CHAT}`);
+    await desktop.line({ event: 'withdraw', id: update.id });
+    await vi.waitFor(() => expect(shown()).toBe(''), wait);
   });
 
   it('show on the desktop, and go when the engine withdraws them', async () => {

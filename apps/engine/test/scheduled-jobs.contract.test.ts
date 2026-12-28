@@ -1449,11 +1449,11 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       expect(notice?.body).toMatch(/^2 new updates\nLatest: Second\nEarlier: Bea says: it shipped/);
     });
 
-    it('starts again from one when the user writes in the same moment as a run ends', async () => {
+    it('starts again from one when the user writes, also after the clock was set back', async () => {
       await hourly();
       await nextRun({ says: 'First' });
-      // As the news passed what was seen, the chat sits a moment ahead of the clock.
-      const ahead = clock.now() + 5;
+      // News can put a chat ahead of the clock: by a moment, or more once the clock is set back.
+      const ahead = clock.now() + 3 * HOUR;
       await harness.db.kysely
         .updateTable('sessions')
         .set({ updated_at: ahead })
@@ -1464,6 +1464,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         .set({ news_at: ahead })
         .where('news_at', 'is not', null)
         .execute();
+      await nextRun({ says: 'Second' });
       await service.send(TENANT, max.session.id, { content: 'Thanks', attachments: [] });
       const { news_at, seen_at } = await harness.db.kysely
         .selectFrom('messages')

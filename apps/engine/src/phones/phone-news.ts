@@ -23,6 +23,8 @@ interface Waiting {
   isSent: boolean;
   /** The phone has asked, and may be showing it. */
   isAsked: boolean;
+  /** It replaced one the phone had asked for, which the phone has yet to say it has shown. */
+  isReplacement: boolean;
 }
 
 interface PhoneState {
@@ -72,12 +74,14 @@ export class PhoneNews {
         [...shown].find(([, each]) => each === about) ??
         [];
       const occurrence = known ?? `${about}:${newId()}`;
+      const isAsked = waiting.get(occurrence)?.isAsked ?? false;
       waiting.set(occurrence, {
         about,
         notice: { ...kept, id: occurrence },
         at: this.deps.clock.now(),
         isSent: false,
-        isAsked: false,
+        isAsked,
+        isReplacement: isAsked,
       });
       for (const oldest of [...waiting.keys()].slice(0, -MOST)) waiting.delete(oldest);
       this.#soon(id, GATHER_MS);
@@ -103,8 +107,9 @@ export class PhoneNews {
       // If it was over in the meantime, it stays withdrawn until the phone has taken it back.
       if (!waiting) continue;
       state.shown.set(id, waiting.about);
-      // Replaced since the phone asked: it has shown the one before, and still needs this one.
-      if (waiting.isAsked) state.waiting.delete(id);
+      // It may have shown only the one before. Telling it twice is better than not at all.
+      if (waiting.isReplacement) waiting.isReplacement = false;
+      else state.waiting.delete(id);
     }
     for (const id of withdrawn) state.withdrawn.delete(id);
     for (const oldest of [...state.shown.keys()].slice(0, -MOST)) state.shown.delete(oldest);

@@ -16,6 +16,7 @@ import type { EngineEvent, EngineEvents } from '../events.js';
 import { log } from '../log.js';
 import { isFinal } from '../tasks/task-store.js';
 import { type Draft, excerpt, stepsFor } from './notices.js';
+import { summary, type Update, unreadUpdates } from './updates.js';
 
 const SETTING = 'notifications';
 const SavedSettings = NotificationSettings.extend({
@@ -127,7 +128,8 @@ export class Notifier {
       if (channel.questions.has(step.draft.id)) continue;
       if (!(await channel.wants(step.draft.type))) continue;
       const { sound } = await this.settings(tenantId);
-      await channel.deliver(await this.#notice(tenantId, step.draft, sound));
+      const updates = await this.#updates(tenantId, step.draft, channel);
+      await channel.deliver(await this.#notice(tenantId, step.draft, updates, sound));
       if (step.draft.id.startsWith('question:')) channel.questions.add(step.draft.id);
     }
     // A task that ends while asking for approval leaves the approval pending: nothing to approve.
@@ -140,7 +142,22 @@ export class Notifier {
     }
   }
 
-  async #notice(tenantId: string, draft: Draft, sound: boolean): Promise<DesktopNotice> {
+  /** What a routine update's notice sums up: the chat's unread updates of the types wanted here. */
+  async #updates(tenantId: string, draft: Draft, channel: Channel): Promise<Update[]> {
+    if (!draft.updateOf) return [];
+    const updates: Update[] = [];
+    for (const update of await unreadUpdates(this.deps.db, tenantId, draft.sessionId)) {
+      if (await channel.wants(update.type)) updates.push(update);
+    }
+    return updates;
+  }
+
+  async #notice(
+    tenantId: string,
+    draft: Draft,
+    updates: readonly Update[],
+    sound: boolean,
+  ): Promise<DesktopNotice> {
     const { agents, chat } = this.deps;
     const [agent, session, reply] = await Promise.all([
       agents.get(tenantId, draft.agentId),
@@ -151,17 +168,22 @@ export class Notifier {
     ]);
     const title = [agent?.name ?? 'tippi', session?.title].filter(Boolean).join(' · ');
     const text = draft.body ?? reply?.content ?? '';
+    const fallback = FALLBACK_BODY[draft.type];
+    const several = updates.length > 1;
+    // Only the first unread update alerts. Read from the database, that holds after a restart.
+    const quiet = several && updates[0]?.taskId !== draft.updateOf;
     return {
       event: 'notify',
       id: draft.id,
       type: draft.type,
       urgency: URGENCY[draft.type],
       sessionId: draft.sessionId,
-      focusId: draft.focusId ?? null,
+      focusId: (several ? updates.at(-1)?.messageId : draft.focusId) ?? null,
       // A chat title may end in half an emoji, which the Mac app cannot decode.
       title: title.toWellFormed(),
-      body: excerpt(text) || FALLBACK_BODY[draft.type],
-      sound,
+      body: several ? summary(updates, fallback, this.deps.clock.now()) : excerpt(text) || fallback,
+      sound: sound && !quiet,
+      quiet,
     };
   }
 }

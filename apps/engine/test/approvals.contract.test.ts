@@ -1835,6 +1835,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
           title,
           body: 'Send a note to sam',
           sound: false,
+          quiet: false,
         },
       ]);
 
@@ -1844,7 +1845,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       expect(notices).toContainEqual({ event: 'withdraw', id: `approval:${approval.id}` });
       expect(posted()[1]).toEqual({
         event: 'notify',
-        id: `task:${reply.taskId}`,
+        id: `chat:${session.id}`,
         type: 'finished',
         urgency: 'normal',
         sessionId: session.id,
@@ -1852,6 +1853,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         title,
         body: (await lastReply(session)).content,
         sound: false,
+        quiet: false,
       });
     });
 

@@ -177,6 +177,7 @@ const notice = (id: string, sessionId: string) => ({
   title: 'Ada needs you',
   body: 'Send <b>it</b>?',
   sound: true,
+  quiet: false,
 });
 
 describe('the page', () => {
@@ -280,6 +281,15 @@ describe('notifications', () => {
       desktop.tell({ do: 'click', id: shown.id });
       expect(await desktop.shell('notifications', { kind: 'take-open' })).toBe(`/chat/${CHAT}`);
     }, wait);
+  });
+
+  it('change without a banner when the engine says so quietly', async () => {
+    await desktop.start();
+    const update = { ...notice(`chat:${CHAT}`, CHAT), urgency: 'normal', sound: false };
+    await desktop.line({ ...update, title: 'First', quiet: false });
+    const first = await desktop.called('notify', { title: 'First', urgency: 1 });
+    await desktop.line({ ...update, title: 'Second', quiet: true });
+    await desktop.called('notify', { title: 'Second', urgency: 0, replaces: first.id });
   });
 
   it('go away when the engine withdraws them', async () => {

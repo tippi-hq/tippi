@@ -55,14 +55,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             logger.notice("skipped \(notice.id, privacy: .public): its chat is on screen")
             return
         }
-        let content = UNMutableNotificationContent()
-        content.title = notice.title ?? "tippi"
-        content.body = notice.body ?? ""
-        content.threadIdentifier = sessionId
-        content.userInfo = ["sessionId": sessionId, "focusId": notice.focusId ?? ""]
-        if notice.sound == true { content.sound = .default }
-        content.interruptionLevel =
-            notice.urgency == "time-sensitive" && Self.mayBreakThroughFocus ? .timeSensitive : .active
+        let content = Self.content(of: notice, sessionId: sessionId)
         let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
         do {
             try await center.add(request)
@@ -70,6 +63,28 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         } catch {
             logger.error("could not post \(notice.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    static func content(of notice: Notice, sessionId: String) -> UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title ?? "tippi"
+        content.body = notice.body ?? ""
+        content.threadIdentifier = sessionId
+        content.userInfo = ["sessionId": sessionId, "focusId": notice.focusId ?? ""]
+        if notice.sound == true { content.sound = .default }
+        if notice.quiet == true {
+            content.interruptionLevel = .passive
+        } else if notice.urgency == "time-sensitive" && mayBreakThroughFocus {
+            content.interruptionLevel = .timeSensitive
+        }
+        return content
+    }
+
+    /// Present even while tippi is in front: only the chat on screen is skipped, when posting.
+    nonisolated static func presentation(
+        of content: UNNotificationContent
+    ) -> UNNotificationPresentationOptions {
+        content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
     }
 
     private func withdraw(ids: [String]) {
@@ -111,12 +126,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         withdrawChat(viewing)
     }
 
-    /// Present even while tippi is in front: only the chat on screen is skipped, when posting.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        Self.presentation(of: notification.request.content)
     }
 
     nonisolated func userNotificationCenter(
@@ -178,7 +192,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 }
 
 /// A line from the engine (DesktopNotice in packages/protocol).
-private struct Notice: Decodable {
+struct Notice: Decodable {
     let event: String
     let id: String
     let urgency: String?
@@ -187,6 +201,7 @@ private struct Notice: Decodable {
     let title: String?
     let body: String?
     let sound: Bool?
+    let quiet: Bool?
 }
 
 /// The page's side of notifications. It posts `{ kind }` messages:

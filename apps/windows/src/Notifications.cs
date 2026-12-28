@@ -48,7 +48,7 @@ internal sealed class Notifications
         var content = new XmlDocument();
         content.LoadXml(Content(line));
         shown[id] = sessionId;
-        notifier.Show(new ToastNotification(content) { Tag = id, Group = Group });
+        notifier.Show(new ToastNotification(content) { Tag = id, Group = Group, SuppressPopup = line.Flag("quiet") });
     }
 
     public void SetViewing(string sessionId)

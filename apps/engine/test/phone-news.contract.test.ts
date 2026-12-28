@@ -20,7 +20,10 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const ALL = { approval: true, error: true, finished: true, scheduled: true };
 
-const notice = (id: string, type: NotificationType = 'approval'): DesktopNotice => ({
+const notice = (
+  id: string,
+  type: NotificationType = 'approval',
+): Extract<DesktopNotice, { event: 'notify' }> => ({
   event: 'notify',
   id,
   type,
@@ -30,6 +33,7 @@ const notice = (id: string, type: NotificationType = 'approval'): DesktopNotice 
   title: 'Ada',
   body: 'Needs you',
   sound: false,
+  quiet: false,
 });
 const over = (id: string): DesktopNotice => ({ event: 'withdraw', id });
 
@@ -146,15 +150,28 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     expect(await withdrawn()).toEqual([]);
   });
 
-  it('leaves out what was read after the phone was woken', async () => {
-    await news.take(notice('task:1', 'finished'));
-    await vi.waitFor(async () => {
-      await pass(2 * SECOND);
-      expect(woken).toEqual([KEY]);
-    });
-    isUnread = false;
-    expect(await ids()).toEqual([]);
+  it('replaces a chat’s updates with the later ones, also once the phone has shown them', async () => {
+    const about = `chat:${CHAT}`;
+    await news.take(notice(about, 'scheduled'));
+    const [first] = await show();
+    await news.take({ ...notice(about, 'scheduled'), body: '2 new updates', quiet: true });
+    expect((await news.news(PHONE)).notices).toMatchObject([
+      { id: first, body: '2 new updates', quiet: true },
+    ]);
   });
+
+  it.each(['task:1', `chat:${CHAT}`])(
+    'leaves out what was read after the phone was woken (%s)',
+    async (id) => {
+      await news.take(notice(id, 'finished'));
+      await vi.waitFor(async () => {
+        await pass(2 * SECOND);
+        expect(woken).toEqual([KEY]);
+      });
+      isUnread = false;
+      expect(await ids()).toEqual([]);
+    },
+  );
 
   it('doesn’t wake a phone for what was over at once', async () => {
     await news.take(notice('approval:1'));

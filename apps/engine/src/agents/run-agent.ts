@@ -21,6 +21,7 @@ import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
 import type { ToolCatalog } from '../tools/catalog.js';
 import { SEES_IMAGES } from '../tools/run-tool.js';
+import type { EngineTool } from '../tools/tool.js';
 import { modelChain } from './model-chain.js';
 import { ModelFailure } from './model-failure.js';
 import type { OnStep } from './steps.js';
@@ -48,6 +49,8 @@ export interface RunAgentOptions {
   messages: ModelMessage[];
   /** Without tools, e.g. for a decision. Default: the task's tools. */
   withTools?: boolean;
+  /** Tools for this kind of task alone, beside those its scope grants. */
+  ownTools?: readonly EngineTool[];
   onDelta?(delta: string): void;
   /** Each agent-loop turn's text, replayed ones included. */
   onTurn?(turnNumber: number, text: string): void;
@@ -77,7 +80,8 @@ export async function runAgent(
   options: RunAgentOptions,
 ): Promise<string> {
   const { task } = context;
-  const allTools = options.withTools === false ? [] : await deps.tools(task);
+  const allTools =
+    options.withTools === false ? [] : [...(await deps.tools(task)), ...(options.ownTools ?? [])];
   const news = await teamNews(deps.db, task.tenantId, task.projectId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});

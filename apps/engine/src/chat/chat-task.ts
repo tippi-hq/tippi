@@ -49,6 +49,8 @@ const REPLY_ENDING = 'reply-ending';
 const ARTIFACTS_CHECKED = 'artifacts-checked';
 /** The message the reply ended in: after an approval, a later one than the first. */
 const REPLY_MESSAGE = 'reply-message';
+/** Recorded in Work by a scheduled run that found nothing to tell the user. */
+export const NOTHING_NEW = 'nothing-new';
 
 /** Archived chats take no new work; what was already running finishes. */
 export const ARCHIVED = 'This chat is archived';
@@ -439,7 +441,15 @@ export async function releaseReply(deps: ChatDeps, context: StageContext): Promi
     const reply = await deps.chat.getMessage(task.tenantId, replyId);
     return { kind: 'fail', reason: reply?.content || 'The reply failed.' };
   }
-  const result = ending === 'question' ? { replyId, question: true } : { replyId };
+  // A teammate's answer posted above is news, whatever the agent found before it came.
+  const nothingNew =
+    requests.outcomes.length === 0 &&
+    recordedStep(context.journal, 'work', NOTHING_NEW, z.literal(true));
+  const result = {
+    replyId,
+    ...(ending === 'question' && { question: true }),
+    ...(nothingNew && { nothingNew }),
+  };
   return { kind: 'done', result, note: 'Reply posted' };
 }
 
@@ -448,6 +458,7 @@ export interface ReplyPromptResult {
   message: Message;
   instructions: string;
   messages: ModelMessage[];
+  ownTools?: RunAgentOptions['ownTools'];
   cliResume?: RunAgentOptions['cliResume'];
 }
 

@@ -203,7 +203,8 @@ export class PhoneNews {
    */
   async #dropSeen(state: PhoneState): Promise<void> {
     for (const [id, { about, notice }] of state.waiting) {
-      if (about.startsWith('task:') && !(await this.deps.isUnread(notice.sessionId))) {
+      const isOfReply = about.startsWith('task:') || about.startsWith('chat:');
+      if (isOfReply && !(await this.deps.isUnread(notice.sessionId))) {
         state.waiting.delete(id);
       }
     }

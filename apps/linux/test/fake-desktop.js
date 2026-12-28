@@ -41,8 +41,9 @@ const notifications = own(
     <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
   </interface></node>`,
   {
-    Notify(_app, _replaces, _icon, title, body, _actions, hints) {
-      say({ call: 'notify', id: ++notified, title, body, urgency: hints.urgency.deepUnpack() });
+    Notify(_app, replaces, _icon, title, body, _actions, hints) {
+      const urgency = hints.urgency.deepUnpack();
+      say({ call: 'notify', id: ++notified, replaces, title, body, urgency });
       return notified;
     },
     CloseNotification: (id) => say({ call: 'close', id }),

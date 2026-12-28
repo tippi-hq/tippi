@@ -375,12 +375,14 @@ export class ChatStore {
       attachments: JSON.stringify(message.attachments),
       status: message.status,
       send_id: message.sendId ?? null,
+      news_at: null,
       created_at: now,
       updated_at: now,
     };
     await tx.db.insertInto('messages').values(row).execute();
     const effect = message.author === 'user' ? 'read' : message.quiet ? 'quiet' : 'news';
     await this.#touch(tx, message.tenantId, message.sessionId, now, effect);
+    if (effect === 'news') await this.#markNews(tx, message.tenantId, row.id);
     if (message.author === 'user') {
       await tx.db
         .updateTable('sessions')
@@ -431,6 +433,7 @@ export class ChatStore {
     if (!updated) return;
     if (before?.status === 'streaming' && change.status && FINISHED.includes(change.status)) {
       await this.#touch(tx, tenantId, updated.sessionId, now, 'news');
+      await this.#markNews(tx, tenantId, id);
       await this.#publishSessionOf(tx, tenantId, updated.sessionId);
     }
     this.#publish(tx, tenantId, updated);
@@ -557,6 +560,21 @@ export class ChatStore {
       .set(change)
       .where('tenant_id', '=', tenantId)
       .where('id', '=', sessionId)
+      .execute();
+  }
+
+  /** The message is what its chat was just touched for: unseen until the user sees that. */
+  async #markNews(tx: Tx, tenantId: string, id: string): Promise<void> {
+    await tx.db
+      .updateTable('messages')
+      .set((eb) => ({
+        news_at: eb
+          .selectFrom('sessions')
+          .select('sessions.updated_at')
+          .whereRef('sessions.id', '=', 'messages.session_id'),
+      }))
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
       .execute();
   }
 

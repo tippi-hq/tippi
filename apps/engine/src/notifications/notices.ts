@@ -11,6 +11,8 @@ export interface Draft {
   focusId: string | undefined;
   /** Text known from the event alone. Without it, the body is read from the reply `focusId`. */
   body: string | undefined;
+  /** The task of a routine update, which shares one notice with the chat's other unread ones. */
+  updateOf?: string;
 }
 
 export type Step = { kind: 'notify'; draft: Draft } | { kind: 'withdraw'; id: string };
@@ -22,6 +24,15 @@ const Retrying = z.object({ retrying: z.literal(true) });
 const Failure = z.object({ error: z.string() });
 /** A chat reply that asks the user something ends its task, marked as a question. */
 const Question = z.object({ question: z.literal(true) });
+/** A scheduled run that found nothing to tell the user. */
+const NothingNew = z.object({ nothingNew: z.literal(true) });
+
+/** What a task that is done tells the user: that it needs them, a routine update, or nothing. */
+export function doneType(task: Pick<Task, 'trigger' | 'result'>): NotificationType | undefined {
+  if (Question.safeParse(task.result).success) return 'approval';
+  if (NothingNew.safeParse(task.result).success) return undefined;
+  return task.trigger.kind === 'schedule' ? 'scheduled' : 'finished';
+}
 
 /** What an engine event means for notifications: post one, withdraw one, or nothing. */
 export function stepsFor(event: ServerEvent): Step[] {
@@ -67,11 +78,14 @@ function taskSteps(task: Task): Step[] {
   const steps: Step[] = [{ kind: 'withdraw', id: question }];
   if (task.parentId !== null) return steps;
   const id = `task:${task.id}`;
-  const scheduled = task.trigger.kind === 'schedule';
   if (task.state === 'done') {
-    const question = Question.safeParse(task.result).success;
-    const type = question ? 'approval' : scheduled ? 'scheduled' : 'finished';
-    steps.push({ kind: 'notify', draft: { ...base, id, type, body: undefined } });
+    const type = doneType(task);
+    if (type === 'approval') {
+      steps.push({ kind: 'notify', draft: { ...base, id, type, body: undefined } });
+    } else if (type) {
+      const update = { id: `chat:${task.sessionId}`, updateOf: task.id };
+      steps.push({ kind: 'notify', draft: { ...base, ...update, type, body: undefined } });
+    }
   } else if (task.state === 'failed' || task.state === 'expired') {
     if (Retrying.safeParse(task.result).success) return steps;
     const body =

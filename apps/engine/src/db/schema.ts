@@ -155,6 +155,8 @@ export interface MessageRow {
   status: string;
   /** What the app that sent it called it, if it said. */
   send_id: string | null;
+  /** Its chat's `updated_at` when it became news: unseen while later than the chat's `seen_at`. */
+  news_at: number | null;
   created_at: number;
   updated_at: number;
 }

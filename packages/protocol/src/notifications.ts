@@ -25,7 +25,8 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
 
 /**
  * Lines the engine writes on stdout, after its ready line, for the Mac app that started it. IDs
- * are stable (`approval:<id>`, `task:<id>`), so a withdraw finds what an earlier notify posted.
+ * are stable (`approval:<id>`, `question:<id>`, `task:<id>`, `chat:<id>`), so a withdraw finds what
+ * an earlier notify posted, and another notify replaces it.
  */
 export const DesktopNotice = z.discriminatedUnion('event', [
   z.object({
@@ -39,6 +40,8 @@ export const DesktopNotice = z.discriminatedUnion('event', [
     title: z.string(),
     body: z.string(),
     sound: z.boolean(),
+    /** Shown in the list only, without a banner: the chat has already alerted the user. */
+    quiet: z.boolean(),
   }),
   z.object({ event: z.literal('withdraw'), id: z.string() }),
 ]);
@@ -65,6 +68,8 @@ export const PhoneNotice = z.object({
   focusId: Id.nullable(),
   title: z.string(),
   body: z.string(),
+  /** As on the computer. An engine from before it doesn't say. */
+  quiet: z.boolean().default(false),
 });
 export type PhoneNotice = z.infer<typeof PhoneNotice>;
 

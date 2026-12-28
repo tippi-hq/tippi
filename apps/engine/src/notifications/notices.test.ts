@@ -115,7 +115,8 @@ describe('stepsFor', () => {
   it('says a top-level task finished, with its reply as the body', () => {
     expect(notified(stepsFor({ type: 'task', task: task({ state: 'done' }) }))).toEqual([
       {
-        id: `task:${TASK}`,
+        id: `chat:${SESSION}`,
+        updateOf: TASK,
         type: 'finished',
         sessionId: SESSION,
         agentId: AGENT,
@@ -155,11 +156,20 @@ describe('stepsFor', () => {
     ]);
   });
 
+  it('says nothing of a run that found nothing new, unless it asks the user something', () => {
+    const run = (result: unknown) =>
+      stepsFor({ type: 'task', task: task({ state: 'done', result }) });
+    expect(notified(run({ replyId: REPLY, nothingNew: true }))).toEqual([]);
+    expect(notified(run({ replyId: REPLY, nothingNew: true, question: true }))).toMatchObject([
+      { id: `task:${TASK}`, type: 'approval' },
+    ]);
+  });
+
   it('points a finished reply at the message it ended in, after an approval', () => {
     const continued = '01JZ0000000000000000000009';
     const done = task({ state: 'done', result: { replyId: continued } });
     expect(notified(stepsFor({ type: 'task', task: done }))).toMatchObject([
-      { id: `task:${TASK}`, type: 'finished', focusId: continued },
+      { id: `chat:${SESSION}`, type: 'finished', focusId: continued },
     ]);
   });
 

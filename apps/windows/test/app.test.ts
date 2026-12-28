@@ -304,19 +304,35 @@ describe('notifications', () => {
       [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
       ([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.tippi.tippi')).Tag`);
 
+  const notice = {
+    event: 'notify',
+    id: 'approval:1',
+    type: 'approval',
+    urgency: 'time-sensitive',
+    sessionId: CHAT,
+    focusId: null,
+    title: 'Ada needs you',
+    body: 'Send <b>it</b>?',
+    sound: false,
+    quiet: false,
+  };
+
+  it('stay one when a quiet one replaces it', async () => {
+    await desktop.start();
+    const update = { ...notice, id: `chat:${CHAT}`, urgency: 'normal' };
+    await desktop.line(update);
+    await vi.waitFor(() => expect(shown()).toBe(`chat:${CHAT}`), wait);
+    await desktop.line({ ...update, quiet: true });
+    await desktop.line({ ...notice, id: 'approval:2' });
+    await vi.waitFor(
+      () => expect(shown().split(/\s+/).sort()).toEqual(['approval:2', `chat:${CHAT}`]),
+      wait,
+    );
+  });
+
   it('show on the desktop, and go when the engine withdraws them', async () => {
     await desktop.start();
-    await desktop.line({
-      event: 'notify',
-      id: 'approval:1',
-      type: 'approval',
-      urgency: 'time-sensitive',
-      sessionId: CHAT,
-      focusId: null,
-      title: 'Ada needs you',
-      body: 'Send <b>it</b>?',
-      sound: false,
-    });
+    await desktop.line(notice);
     await vi.waitFor(() => expect(shown()).toBe('approval:1'), wait);
     await desktop.line({ event: 'withdraw', id: 'approval:1' });
     await vi.waitFor(() => expect(shown()).toBe(''), wait);

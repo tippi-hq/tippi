@@ -150,6 +150,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
 
   beforeEach(async () => {
     state.mode = 'ok';
+    state.schedule = {};
     state.beforeCall = undefined;
     state.prompts = undefined;
     state.says = undefined;

@@ -1,13 +1,15 @@
 name: linux-app
 
 # The Linux app: its own tests, the AppImage, and that AppImage on each family of systems.
-# A change to only the protocol or the lockfile waits for the daily release, which runs all of this.
+# It runs when the app changes, or the engine's dependencies, packaging or system-specific code. Any
+# other change waits for the daily release, which runs all of this.
 on:
   push:
     branches: [main]
     paths: &paths
       - .github/workflows/linux-app.yml
       - apps/engine/src/browser/**
+      - apps/engine/package.json
       - apps/engine/scripts/**
       - apps/engine/src/updates/**
       - apps/engine/src/untar.ts

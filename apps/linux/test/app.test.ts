@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -353,6 +354,17 @@ describe('the list of apps', () => {
     expect(entry).toContain(`Exec="${appImage}"\n`);
     expect(entry).toContain(`Icon=${join(desktop.data, 'icon.png')}\n`);
     expect(existsSync(join(desktop.data, 'icon.png'))).toBe(true);
+  });
+
+  it('writes its entry at every start, so a desktop that dropped it looks again', async () => {
+    const env = { APPIMAGE: join(desktop.home, 'tippi.AppImage') };
+    const app = await desktop.start(env);
+    const file = join(desktop.home, '.local/share/applications/dev.tippi.tippi.desktop');
+    utimesSync(file, 0, 0);
+    app.kill('SIGKILL');
+    await once(app, 'exit');
+    await desktop.launch(env);
+    await vi.waitFor(() => expect(statSync(file).mtimeMs).toBeGreaterThan(0), wait);
   });
 });
 

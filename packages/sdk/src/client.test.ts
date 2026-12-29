@@ -27,6 +27,12 @@ describe('TippiClient', () => {
     await expect(client.health()).rejects.toThrow();
   });
 
+  it('reads found models a phone kept from before they said whether they are ready', async () => {
+    const kept = [{ kind: 'ollama', baseUrl: 'http://localhost:11434', models: [] }];
+    const client = new TippiClient({ baseUrl: 'http://x', fetch: respond(200, kept) });
+    expect(await client.models.detect()).toMatchObject([{ kind: 'ollama', ready: true }]);
+  });
+
   it('searches memories with an encoded query', async () => {
     let seen = '';
     const client = new TippiClient({

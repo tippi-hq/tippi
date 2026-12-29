@@ -27,19 +27,13 @@ describe('engine API v1', () => {
 
   beforeAll(async () => {
     const home = mkdtempSync(join(tmpdir(), 'tippi-server-'));
-    // Newer than any real Codex, so the user's own never counts; downloads never answer.
-    const codexRelease = {
-      version: '999.0.0',
-      url: 'https://registry.test/codex.tgz',
-      integrity: '',
-      binary: ['codex'],
-    };
+    // Newer than any real Codex, so the user's own never counts; the installer never arrives.
     const neverAnswers = (() => new Promise<Response>(() => undefined)) as typeof fetch;
     writeFileSync(join(home, 'index.html'), '<html>app</html>');
     engine = await Engine.open(loadConfig({ TIPPI_HOME: home, HOME: home, TIPPI_WEB_DIR: home }), {
       keychain: memoryKeychain(),
       embedder: fakeEmbedder().embedder,
-      codex: new CodexInstall(join(home, 'codex'), codexRelease, neverAnswers),
+      codex: new CodexInstall({ fetchUrl: neverAnswers, version: '999.0.0' }),
       relay: relay.client,
     });
     app = await createServer(engine, PORT);
@@ -384,7 +378,7 @@ describe('engine API v1', () => {
     expect(badServer.statusCode).toBe(400);
   });
 
-  it('starts downloading Codex when it is added, and reports progress', async () => {
+  it('starts installing Codex when it is added, and says so', async () => {
     expect((await inject('GET', '/v1/models/codex')).json()).toEqual({ state: 'missing' });
     const added = await inject('POST', '/v1/models/sources', auth, { kind: 'codex' });
     expect(added.statusCode).toBe(201);
@@ -394,6 +388,27 @@ describe('engine API v1', () => {
     const again = await inject('POST', '/v1/models/codex/download');
     expect(again.statusCode).toBe(202);
     expect(again.json()).toMatchObject({ state: 'downloading' });
+  });
+
+  it('follows a sign-in from its start, and forgets one that is cancelled', async () => {
+    expect((await inject('GET', '/v1/models/sign-in/openrouter')).json()).toEqual({
+      state: 'idle',
+    });
+    const started = await inject('POST', '/v1/models/sign-in', auth, { kind: 'openrouter' });
+    expect(started.statusCode).toBe(202);
+    await vi.waitFor(async () =>
+      expect((await inject('GET', '/v1/models/sign-in/openrouter')).json()).toMatchObject({
+        state: 'signing-in',
+        url: expect.stringContaining('https://openrouter.ai/auth?'),
+      }),
+    );
+    expect((await inject('DELETE', '/v1/models/sign-in/openrouter')).statusCode).toBe(204);
+    expect((await inject('GET', '/v1/models/sign-in/openrouter')).json()).toEqual({
+      state: 'idle',
+    });
+    expect((await inject('POST', '/v1/models/sign-in', auth, { kind: 'openai' })).statusCode).toBe(
+      400,
+    );
   });
 
   it('shows where projects live, the sandbox and snapshot storage, and runs terminal commands sandboxed', async () => {

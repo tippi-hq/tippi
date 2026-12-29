@@ -17,7 +17,7 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/database.js';
 import { checkAddedFolder } from '../src/projects/added-folders.js';
 import { ProjectFiles, ProjectPathError } from '../src/projects/files.js';
-import { moveProjectFolders, removeOldSandbox } from '../src/projects/migrate.js';
+import { moveProjectFolders, removeOldFiles } from '../src/projects/migrate.js';
 import { freshDatabase } from './databases.js';
 
 describe('project folders', () => {
@@ -36,14 +36,17 @@ describe('project folders', () => {
     }
     mkdirSync(join(projects, 'W2'), { recursive: true });
     mkdirSync(join(tippiHome, 'sandbox', 'vm'), { recursive: true });
+    mkdirSync(join(tippiHome, 'tools', 'codex', '0.177.4'), { recursive: true });
 
     await moveProjectFolders(tippiHome, projects);
-    await removeOldSandbox(tippiHome);
+    await removeOldFiles(tippiHome);
 
     expect(readFileSync(join(projects, 'W1', 'shared', 'notes.md'), 'utf8')).toBe('W1');
     expect(existsSync(join(tippiHome, 'workspaces', 'W1'))).toBe(false);
     expect(existsSync(join(tippiHome, 'workspaces', 'W2', 'shared', 'notes.md'))).toBe(true);
     expect(existsSync(join(tippiHome, 'sandbox'))).toBe(false);
+    // Windows still uses tippi's own Codex.
+    expect(existsSync(join(tippiHome, 'tools', 'codex'))).toBe(process.platform === 'win32');
 
     // Nothing left to move: a second start changes nothing.
     await moveProjectFolders(tippiHome, projects);

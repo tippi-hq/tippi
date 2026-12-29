@@ -64,9 +64,13 @@ async function move(from: string, to: string): Promise<void> {
   }
 }
 
-/** Delete the virtual machine files the old sandbox kept (several GB). */
-export async function removeOldSandbox(tippiHome: string): Promise<void> {
+/** Delete what older engines kept: the old sandbox's virtual machine, and tippi's own Codex. */
+export async function removeOldFiles(tippiHome: string): Promise<void> {
   await rm(join(tippiHome, 'sandbox'), { recursive: true, force: true });
+  // On Windows it is still the one in use.
+  if (process.platform !== 'win32') {
+    await rm(join(tippiHome, 'tools', 'codex'), { recursive: true, force: true });
+  }
 }
 
 async function exists(path: string): Promise<boolean> {

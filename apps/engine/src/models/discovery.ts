@@ -95,7 +95,7 @@ export async function detectLocalSources(): Promise<DetectedSource[]> {
     kinds.map(async (kind) => {
       try {
         const models = await listModels(kind, null, undefined, 400);
-        return { kind, baseUrl: DEFAULT_BASE_URLS[kind] ?? null, models };
+        return { kind, baseUrl: DEFAULT_BASE_URLS[kind] ?? null, models, ready: true };
       } catch {
         // Not running: connection refused or timeout. Expected, not an error.
         return undefined;

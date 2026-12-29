@@ -15,7 +15,6 @@ import { loadRoles } from '../../src/agents/roles.js';
 import { Approvals, approvalDecided } from '../../src/chat/approvals.js';
 import { ChatStore } from '../../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../../src/chat/chat-task.js';
-import { CodexInstall } from '../../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../../src/cli-agents/tool-grants.js';
 import { systemClock } from '../../src/clock.js';
 import { openDatabase } from '../../src/db/database.js';
@@ -24,6 +23,7 @@ import { ProjectFiles } from '../../src/projects/files.js';
 import type { StageHandlers } from '../../src/tasks/runner.js';
 import { toolCatalog } from '../../src/tools/catalog.js';
 import { defineTool } from '../../src/tools/tool.js';
+import { offlineCodex } from '../codex-harness.js';
 import { createHarness } from '../harness.js';
 import { testProjects } from '../projects-harness.js';
 import { sandboxDeps } from '../sandbox-harness.js';
@@ -123,7 +123,7 @@ const deps = {
   models: mockModels(() => model),
   tools: toolCatalog([sendNote]),
   grants: new ToolGrants(() => 'http://127.0.0.1:1'),
-  codex: new CodexInstall(join(dir, 'codex')),
+  codex: offlineCodex(),
   ...sandboxDeps(systemClock),
   namer: { name: async () => {}, stop: async () => {} },
   files: new ProjectFiles(dir),

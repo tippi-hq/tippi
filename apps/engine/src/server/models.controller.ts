@@ -6,6 +6,9 @@ import {
   type DetectedSource,
   Id,
   type ModelSource,
+  SignInKind,
+  type SignInStatus,
+  StartSignIn,
 } from '@tippi/protocol';
 import type { Engine } from '../engine.js';
 import { detectLocalSources } from '../models/discovery.js';
@@ -28,7 +31,7 @@ export class ModelsController {
       this.engine.tenantId,
       parseInput(AddModelSource, body),
     );
-    // Fetch Codex now, while the user sets up, rather than when the first task needs it.
+    // Install Codex now, while the user sets up, rather than when the first task needs it.
     if (source.kind === 'codex') await this.engine.codex.prepare();
     return source;
   }
@@ -56,18 +59,39 @@ export class ModelsController {
     return this.engine.codex.status();
   }
 
-  /** Downloads Codex if it isn't on this Mac. Answers at once; `GET codex` follows it. */
+  /** Installs Codex if it isn't on this Mac. Answers at once; `GET codex` follows it. */
   @Post('codex/download')
   @HttpCode(202)
   downloadCodex(): Promise<CodexStatus> {
     return this.engine.codex.prepare();
   }
 
+  /** Signs in, installing the subscription's CLI first if needed. `GET sign-in/:kind` follows it. */
+  @Post('sign-in')
+  @HttpCode(202)
+  startSignIn(@Body() body: unknown): Promise<SignInStatus> {
+    return this.engine.signIns.start(parseInput(StartSignIn, body).kind);
+  }
+
+  @Get('sign-in/:kind')
+  signIn(@Param('kind') kind: string): SignInStatus {
+    return this.engine.signIns.status(parseInput(SignInKind, kind));
+  }
+
+  @Delete('sign-in/:kind')
+  @HttpCode(204)
+  cancelSignIn(@Param('kind') kind: string): void {
+    this.engine.signIns.cancel(parseInput(SignInKind, kind));
+  }
+
   /** Local model servers and subscription CLIs found on this machine (MOD-2, MOD-3). */
   @Get('detect')
   async detect(): Promise<DetectedSource[]> {
-    const { detectCliAgents } = await import('../cli-agents/cli-agents.js');
-    const [local, cli] = await Promise.all([detectLocalSources(), detectCliAgents()]);
+    const { detectCliAgents } = await import('../cli-agents/cli-sign-in.js');
+    const [local, cli] = await Promise.all([
+      detectLocalSources(),
+      detectCliAgents(this.engine.sandbox),
+    ]);
     return [...local, ...cli];
   }
 }

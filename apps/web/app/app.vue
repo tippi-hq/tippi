@@ -21,7 +21,7 @@ if (onPhone) {
 const reads = ref(0);
 const connected = useEngineConnected();
 if (onPhone) watch(connected, (isConnected) => isConnected && takeStale() && reads.value++);
-const pageKey = ({ path }: { path: string }) => (isChatScreen(path) ? path : `${path} ${reads.value}`);
+const pageKey = ({ path }: { path: string }) => (staysOpen(path) ? path : `${path} ${reads.value}`);
 watchEffect(() => {
   if (onPhone) return;
   const zoom = TEXT_ZOOM[textSize.value];
@@ -47,7 +47,7 @@ useWindowFrame(() => TEXT_ZOOM[textSize.value]);
 
 <template>
   <UApp>
-    <NuxtLayout :name="onPhone ? 'phone' : 'default'">
+    <NuxtLayout :name="onPhone ? 'phone' : undefined">
       <NuxtPage :page-key="onPhone ? pageKey : undefined" />
     </NuxtLayout>
   </UApp>

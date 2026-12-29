@@ -5,7 +5,7 @@ import { basename, delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { McpServer } from '@agentclientprotocol/sdk';
-import type { AvailableModel, DetectedSource } from '@tippi/protocol';
+import type { AvailableModel } from '@tippi/protocol';
 import { COMPUTER } from '../platform.js';
 
 export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity';
@@ -34,7 +34,7 @@ export class CliMissingError extends Error {
   }
 }
 
-const CLI_NAMES: Record<CliAgentKind, string> = {
+export const CLI_NAMES: Record<CliAgentKind, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
@@ -50,10 +50,17 @@ function searchPath(): string[] {
   const common = [
     join(home, '.local', 'bin'),
     join(home, '.claude', 'local'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
+    ...(process.platform === 'win32'
+      ? [join(process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'agy', 'bin')]
+      : ['/opt/homebrew/bin', '/usr/local/bin']),
   ];
   return [...new Set([...fromEnv, ...common])];
+}
+
+/** The environment for running a CLI outside a sandbox: the user's own, without tippi's settings. */
+export function cliEnv(): NodeJS.ProcessEnv {
+  const own = Object.entries(process.env).filter(([name]) => !name.startsWith('TIPPI_'));
+  return { ...Object.fromEntries(own), PATH: searchPath().join(delimiter) };
 }
 
 /** The first executable named `binary` on the search path. */
@@ -100,7 +107,7 @@ async function windowsProgram(dir: string, binary: string): Promise<string | und
  * How to start each CLI as an ACP agent speaking over stdio, lending it `mcpServers`. The engine
  * runs it in the project's sandbox, which bounds everything it does (WS-7). With `ownTools`
  * its own tools are on, without its own sandbox or permission prompts; without, its own tools
- * ask, and are refused. `codexPath` finds or downloads the Codex CLI, which the app doesn't ship.
+ * ask, and are refused. `codexPath` finds or installs the Codex CLI, which the app doesn't ship.
  */
 export async function launchSpec(
   kind: CliAgentKind,
@@ -176,7 +183,7 @@ export async function launchSpec(
  * The folder a CLI's real binary is in, past the symlinks installers put on PATH. One that
  * isn't there fails when it starts, with the CLI's own error.
  */
-async function installFolder(binary: string): Promise<string> {
+export async function installFolder(binary: string): Promise<string> {
   const real = await realpath(binary).catch(() => binary);
   // An npm install runs `bin/codex.js`, which loads its binary from the package's `vendor`.
   const folder = dirname(real);
@@ -205,20 +212,6 @@ function codexServers(servers: McpServer[]): Record<string, unknown> {
 
 const run = promisify(execFile);
 
-/** Subscriptions usable on this Mac right now, with the models each offers. */
-export async function detectCliAgents(): Promise<DetectedSource[]> {
-  const found: DetectedSource[] = [];
-  if (await which('claude')) {
-    found.push({ kind: 'claude-code', baseUrl: null, models: CLAUDE_MODELS });
-  }
-  if (await signedInToCodex()) {
-    found.push({ kind: 'codex', baseUrl: null, models: [DEFAULT_MODEL] });
-  }
-  const agy = await which('agy');
-  if (agy) found.push({ kind: 'antigravity', baseUrl: null, models: await agyModels(agy) });
-  return found;
-}
-
 /** Models a subscription offers, for the model picker. */
 export async function cliModels(kind: CliAgentKind): Promise<AvailableModel[]> {
   switch (kind) {
@@ -244,15 +237,6 @@ const CLAUDE_MODELS: AvailableModel[] = [
   { id: 'sonnet', name: 'Sonnet' },
   { id: 'haiku', name: 'Haiku' },
 ];
-
-async function signedInToCodex(): Promise<boolean> {
-  try {
-    await access(join(homedir(), '.codex', 'auth.json'), constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function agyModels(agy: string): Promise<AvailableModel[]> {
   try {

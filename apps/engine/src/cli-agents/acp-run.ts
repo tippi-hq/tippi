@@ -10,7 +10,7 @@ import type { Launch } from '../sandbox/sandbox.js';
 import { AcpAgent, CliAgentError } from './acp-agent.js';
 import { AcpSteps } from './acp-steps.js';
 import { type CliAgentKind, launchSpec } from './cli-agents.js';
-import type { CodexInstall, DownloadProgress } from './codex-install.js';
+import type { CodexInstall } from './codex-install.js';
 import { GRANT_SERVER_NAME } from './tool-grants.js';
 
 /**
@@ -51,11 +51,11 @@ export interface AcpRunOptions {
    * called before an open one gets the prompt: it still calls the servers it was started with.
    */
   keep?: { open: AcpAgent | undefined; lends: string; onReuse(): void };
-  /** Finds or downloads the Codex CLI when `kind` is codex. */
+  /** Finds or installs the Codex CLI when `kind` is codex. */
   codex: CodexInstall;
   signal: AbortSignal;
   onText(delta: string): void;
-  /** Its thoughts, plan and tool calls, and the Codex download it waits for. */
+  /** Its thoughts, plan and tool calls, and the Codex install it waits for. */
   onStep: OnStep;
 }
 
@@ -157,27 +157,25 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
   }
 }
 
-/** The Codex binary, with a download shown as a step of the task while it runs. */
+/** The Codex binary, with an install shown as a step of the task while it runs. */
 async function codexPath(options: AcpRunOptions): Promise<string> {
-  let shown = -1;
-  const show = (state: 'running' | 'done' | 'failed', percent?: number) =>
+  let installing = false;
+  const show = (state: 'running' | 'done' | 'failed') =>
     options.onStep({
       type: 'tool',
-      id: 'codex-download',
+      id: 'codex-install',
       tool: 'download',
       kind: 'fetch',
-      label: percent === undefined ? 'Downloading Codex' : `Downloading Codex… ${percent}%`,
+      label: 'Installing Codex',
       state,
     });
-  const onProgress = ({ receivedBytes, totalBytes }: DownloadProgress) => {
-    const percent = totalBytes ? Math.floor((receivedBytes / totalBytes) * 100) : 0;
-    if (percent === shown) return;
-    shown = percent;
-    show('running', percent);
-  };
   try {
-    const path = await options.codex.path(onProgress);
-    if (shown >= 0) show('done');
+    const path = await options.codex.path(() => {
+      if (installing) return;
+      installing = true;
+      show('running');
+    });
+    if (installing) show('done');
     return path;
   } catch (error) {
     show('failed');

@@ -294,6 +294,15 @@ describe('running a command', () => {
     expect(await sandbox.status()).toMatchObject({ available: true, name: 'new' });
   });
 
+  it('wraps a sign-in for a new user, who has no projects yet', async () => {
+    const { dir, sandbox } = testSandbox({ now: () => 0 });
+    const { command, args, cwd } = await sandbox.launchAntigravitySignIn(['agy', 'login'], []);
+    expect([command, ...args]).toEqual(['agy', 'login']);
+    expect(cwd.startsWith(join(dir, 'tippi-home'))).toBe(true);
+    expect(existsSync(cwd)).toBe(true);
+    expect(existsSync(join(dir, 'home', '.gemini'))).toBe(true);
+  });
+
   it('kills a cancelled command that ignores SIGTERM', async () => {
     const { sandbox, projects } = testSandbox({ now: () => 0 });
     const cwd = join(projects, 'W1');

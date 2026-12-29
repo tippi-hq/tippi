@@ -1,5 +1,4 @@
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
@@ -10,7 +9,6 @@ import { loadRoles } from '../src/agents/roles.js';
 import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
-import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { ComposioError } from '../src/connectors/composio.js';
@@ -23,6 +21,7 @@ import { memoryKeychain } from '../src/secrets/keychain.js';
 import { Vault } from '../src/secrets/vault.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { type ToolCatalog, toolCatalog } from '../src/tools/catalog.js';
+import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { COMPOSIO_KEY, COMPOSIO_URL, fakeComposio, fakeMcpServer } from './fake-connectors.js';
 import { createHarness, type Harness } from './harness.js';
@@ -139,7 +138,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       models: mockModels(() => model),
       tools,
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
       files: new ProjectFiles(tmpdir()),

@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import {
   DEFAULT_PERMISSION_MODE,
-  type DetectedSource,
-  LocalSourceKind,
   type ModelSource,
   type PermissionMode,
   type RoleSummary,
-  SOURCE_NAMES,
-  SubscriptionSourceKind,
 } from '@tippi/protocol';
+import { startingModel } from '~/composables/apiKeyProviders';
 
 // First run (J1): a model to think with, the first agents, optionally apps to work in, then how
 // agents ask before acting.
@@ -24,73 +21,10 @@ const STEPS = ['model', 'agents', 'connectors', 'permissions'] as const;
 const step = ref<(typeof STEPS)[number]>('model');
 const stepNumber = computed(() => STEPS.indexOf(step.value) + 1);
 
-// Step 1: the model.
-const sources = ref<ModelSource[]>([]);
-const detected = ref<DetectedSource[]>([]);
-/** Looking for subscriptions takes a few seconds; until then nothing is "not found". */
-const detecting = ref(true);
-const picked = ref<DetectedSource['kind']>();
-/** The source the agents will run on: the one picked or added in step 1. */
-const sourceId = ref<string>();
-const busy = ref(false);
-
-/** The command each subscription's own tool installs, shown beside its name. */
-const COMMANDS: Partial<Record<DetectedSource['kind'], string>> = {
-  'claude-code': 'claude',
-  codex: 'codex',
-  antigravity: 'agy',
-};
-
-/** Subscriptions always show, found or not; local model servers only when found. */
-const choices = computed(() => {
-  const found = new Map(detected.value.map((each) => [each.kind, each]));
-  const kinds = [
-    ...SubscriptionSourceKind.options,
-    ...LocalSourceKind.options.filter((kind) => found.has(kind)),
-  ];
-  return kinds.map((kind) => {
-    const added = sources.value.some((source) => source.kind === kind);
-    const local = found.get(kind);
-    let status = detecting.value ? `Looking on ${thisComputer}…` : `Not found on ${thisComputer}`;
-    if (added) status = 'Added · ready';
-    else if (local && LocalSourceKind.safeParse(kind).success) status = `${local.models.length} models ready`;
-    else if (local) status = `Found on ${thisComputer} · uses its own sign-in`;
-    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], status, added, disabled: !local && !added };
-  });
-});
-const pickedChoice = computed(() => choices.value.find((choice) => choice.kind === picked.value));
-const modelCta = computed(() => {
-  if (pickedChoice.value) return `Continue with ${pickedChoice.value.name}`;
-  return sources.value.length ? 'Continue' : 'Pick a model to continue';
-});
-
-async function loadSources() {
-  sources.value = await tippi.models.sources();
-}
-
-async function continueFromModel() {
-  const choice = pickedChoice.value;
-  busy.value = true;
-  try {
-    const found = detected.value.find((each) => each.kind === choice?.kind);
-    if (found && !choice?.added) {
-      const source = await tippi.models.addSource({ kind: found.kind, baseUrl: found.baseUrl ?? undefined });
-      sourceId.value = source.id;
-      await loadSources();
-    }
-    sourceId.value ??= sources.value.find((source) => source.kind === choice?.kind)?.id ?? sources.value[0]?.id;
-    if (sources.value.length) step.value = 'agents';
-  } catch (error) {
-    toast.add({ title: `Could not use ${choice?.name}`, description: errorMessage(error), color: 'error' });
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function keyAdded() {
-  await loadSources();
-  picked.value = undefined;
-  sourceId.value = sources.value.at(-1)?.id;
+/** The source the agents will run on, from step 1. */
+const source = ref<ModelSource>();
+function modelDone(added: ModelSource) {
+  source.value = added;
   step.value = 'agents';
 }
 
@@ -110,11 +44,12 @@ const permissionMode = usePermissionMode();
 const mode = ref<PermissionMode>(DEFAULT_PERMISSION_MODE);
 const finishing = ref(false);
 
-/** The first model of the step 1 source, or nothing to let the engine choose. */
+/** The model to start with from the step 1 source, or nothing to let the engine choose. */
 async function agentModels() {
-  if (!sourceId.value) return undefined;
-  const [first] = await tippi.models.available(sourceId.value).catch(() => []);
-  return first ? [{ sourceId: sourceId.value, modelId: first.id }] : undefined;
+  if (!source.value) return undefined;
+  const offered = await tippi.models.available(source.value.id).catch(() => []);
+  const model = startingModel(source.value, offered);
+  return model ? [{ sourceId: source.value.id, modelId: model.id }] : undefined;
 }
 
 async function finish() {
@@ -140,30 +75,16 @@ async function finish() {
   }
 }
 
-// The first usable choice is picked as soon as there is one: an added source, then a found one.
-watch(choices, (list) => {
-  picked.value ??= list.find((choice) => !choice.disabled)?.kind;
-});
-
-async function detect() {
-  try {
-    detected.value = await tippi.models.detect();
-  } finally {
-    detecting.value = false;
-  }
-}
-
-onMounted(async () => {
-  const [, composio, roleList] = await Promise.all([
-    loadSources(),
-    tippi.connectors.composio(),
-    tippi.roles.list(),
-    detect(),
-  ]);
+async function load() {
+  const [composio, roleList] = await Promise.all([tippi.connectors.composio(), tippi.roles.list()]);
   hasComposioKey.value = composio.hasKey;
   roles.value = roleList;
   pickedRoles.value = roleList.filter((role) => role.lead).map((role) => role.id);
-});
+}
+const connected = useEngineConnected();
+// A phone may have opened this without a connection. Once there are roles, the user's picks stay.
+if (onPhone) watch(connected, (isConnected) => isConnected && !roles.value.length && load());
+onMounted(load);
 </script>
 
 <template>
@@ -187,47 +108,7 @@ onMounted(async () => {
     </div>
 
     <main class="flex min-h-0 flex-1 overflow-y-auto px-6 pb-8 max-md:px-3.5">
-      <div v-if="step === 'model'" key="model" class="tp-stagger m-auto flex w-110 max-w-full flex-col gap-6">
-        <WelcomeHeading step="Step 1 of 4" title="Welcome to tippi" lead="Connect the model your agents will run on.">
-          <div class="mb-1.5 flex size-10 items-center justify-center rounded-[9px] border border-(--tile-border) bg-(--tile)">
-            <TippiLogo class="size-[20.8px] text-(--logo)" />
-          </div>
-        </WelcomeHeading>
-        <div class="flex flex-col gap-4">
-          <fieldset class="grid grid-cols-2 gap-2 max-md:grid-cols-1">
-            <legend class="sr-only">Subscription or model on {{ thisComputer }}</legend>
-            <ChoiceCard
-              v-for="choice in choices"
-              :key="choice.kind"
-              group="model"
-              :name="choice.name"
-              :command="choice.command"
-              :status="choice.status"
-              :checked="picked === choice.kind"
-              :disabled="choice.disabled"
-              @pick="picked = choice.kind"
-            />
-          </fieldset>
-          <div class="flex items-center gap-3 text-[12px] text-(--text-3)">
-            <span class="h-px flex-1 bg-(--border)" />or use an API key<span class="h-px flex-1 bg-(--border)" />
-          </div>
-          <ApiKeyForm @added="keyAdded" />
-        </div>
-        <div class="flex flex-col gap-2.5">
-          <div class="flex items-start gap-2 rounded-md bg-(--raised) px-2.5 py-2 text-[12px] leading-[18px] text-(--text-2)">
-            <UIcon name="i-tabler-info-circle" class="mt-0.5 size-3.5 shrink-0 text-(--text-3)" />
-            <span>You can give each agent backup models later. If this one is down or hits its limit, agents switch to a backup on their own.</span>
-          </div>
-          <UButton
-            :label="modelCta"
-            size="md"
-            block
-            :loading="busy"
-            :disabled="!pickedChoice && sources.length === 0"
-            @click="continueFromModel"
-          />
-        </div>
-      </div>
+      <WelcomeModel v-if="step === 'model'" @done="modelDone" />
 
       <div v-else-if="step === 'agents'" key="agents" class="tp-stagger m-auto flex w-220 max-w-full flex-col gap-6">
         <WelcomeHeading

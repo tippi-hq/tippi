@@ -46,6 +46,8 @@ import {
   type SetComposioKey,
   type SetPermissionMode,
   type ShowCodes,
+  type SignInKind,
+  SignInStatus,
   Task,
   type TaskState,
   TeamSettings,
@@ -142,6 +144,12 @@ export class TippiClient {
       this.#request(z.array(AvailableModel), 'GET', `/v1/models/sources/${sourceId}/models`),
     detect: () => this.#request(z.array(DetectedSource), 'GET', '/v1/models/detect'),
     codex: () => this.#request(CodexStatus, 'GET', '/v1/models/codex'),
+    signIn: (kind: SignInKind) =>
+      this.#request(SignInStatus, 'POST', '/v1/models/sign-in', { kind }),
+    signInStatus: (kind: SignInKind) =>
+      this.#request(SignInStatus, 'GET', `/v1/models/sign-in/${kind}`),
+    cancelSignIn: (kind: SignInKind) =>
+      this.#request(NoContent, 'DELETE', `/v1/models/sign-in/${kind}`),
     downloadCodex: () => this.#request(CodexStatus, 'POST', '/v1/models/codex/download'),
   };
 

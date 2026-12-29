@@ -10,7 +10,6 @@ import { AgentStore } from '../src/agents/agent-store.js';
 import { loadRoles } from '../src/agents/roles.js';
 import { ChatStore, titleFrom } from '../src/chat/chat-store.js';
 import { ChatNamer, titleFromAnswer } from '../src/chat/chat-title.js';
-import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { systemClock } from '../src/clock.js';
 import type { Db } from '../src/db/database.js';
 import { transaction } from '../src/db/transaction.js';
@@ -18,6 +17,7 @@ import { EngineEvents } from '../src/events.js';
 import { newId } from '../src/ids.js';
 import { ProjectStore } from '../src/projects/project-store.js';
 import { interpretWhen } from '../src/schedules/interpret.js';
+import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
@@ -156,7 +156,7 @@ describe.each(DATABASE_KINDS)('chat titles (%s)', (kind) => {
             : models.target(tenantId, choice),
       },
       ...sandboxDeps(systemClock),
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       chat,
     };
   };

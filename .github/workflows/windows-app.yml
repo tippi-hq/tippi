@@ -13,6 +13,7 @@ on:
       - apps/engine/src/browser/**
       - apps/engine/src/untar.ts
       - apps/engine/test/windows-chrome.test.ts
+      - apps/engine/test/windows-cli-install.test.ts
       - apps/engine/test/update-*
       - apps/engine/test/windows-sandbox.test.ts
       - apps/linux/test/fake-engine.js
@@ -73,6 +74,11 @@ jobs:
           pnpm --filter @tippi/engine exec vitest run test/windows-sandbox.test.ts
         env:
           TIPPI_SANDBOX_HELPER: ${{ github.workspace }}\apps\windows\sandbox\bin\Release\net472\tippi-sandbox.exe
+      - name: The coding agents tippi installs start in the sandbox
+        run: pnpm --filter @tippi/engine exec vitest run test/windows-cli-install.test.ts
+        env:
+          TIPPI_SANDBOX_HELPER: ${{ github.workspace }}\apps\windows\sandbox\bin\Release\net472\tippi-sandbox.exe
+          TIPPI_TEST_INSTALLERS: 1
       - name: Agents can browse in the Chrome tippi installs
         run: |
           # As for a new user of a PC that never had Chrome. GitHub's machines have one.

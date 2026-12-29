@@ -12,7 +12,6 @@ import { agentsNamed, assignTool, nameFrom } from '../src/chat/assign-tool.js';
 import { ChatAssignments } from '../src/chat/assignments.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
-import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
@@ -25,6 +24,7 @@ import { LaneWorker } from '../src/queue/worker.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { defineTool, SELF_GROUP } from '../src/tools/tool.js';
+import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
 import { testProjects } from './projects-harness.js';
@@ -164,7 +164,7 @@ describe.each(DATABASE_KINDS)('assigning a chat (%s)', (kind) => {
     sandboxing = sandboxDeps(clock);
     const files = new ProjectFiles(tmpdir());
     const models = mockModels(({ modelId }) => modelFor(modelId), [], [CLAUDE_CODE.sourceId]);
-    const codex = new CodexInstall(join(tmpdir(), 'tippi-codex'));
+    const codex = offlineCodex();
     const tools = toolCatalog([
       assignTool({
         db,

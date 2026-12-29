@@ -23,7 +23,6 @@ import { Approvals, approvalDecided } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ReplyMessages } from '../src/chat/reply-messages.js';
-import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { transaction } from '../src/db/transaction.js';
@@ -46,6 +45,7 @@ import { toolCatalog } from '../src/tools/catalog.js';
 import { ToolOutput, toolContextOf } from '../src/tools/run-tool.js';
 import { commandAnswers } from '../src/tools/shell.js';
 import { defineTool } from '../src/tools/tool.js';
+import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
 import { testProjects } from './projects-harness.js';
@@ -321,7 +321,7 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
         ...permissionTools(harness.db),
       ]),
       grants,
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       ...sandboxDeps(systemClock),
       namer: { name: async () => {}, stop: async () => {} },
       files: new ProjectFiles(tmpdir()),

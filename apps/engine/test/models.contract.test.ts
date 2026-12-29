@@ -59,6 +59,30 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
     expect(await models.listSources(TENANT)).toEqual([]);
   });
 
+  it('saves nothing when it is cancelled while the key is being checked', async () => {
+    const stop = new AbortController();
+    const adding = models.addSource(TENANT, key(), stop.signal);
+    stop.abort();
+    await expect(adding).rejects.toThrow('aborted');
+    expect(await models.listSources(TENANT)).toEqual([]);
+  });
+
+  it('saves nothing when it is cancelled while the key is being sealed', async () => {
+    const stop = new AbortController();
+    const stored = memoryKeychain();
+    const keychain = {
+      ...stored,
+      get: async (account: string) => {
+        stop.abort();
+        return stored.get(account);
+      },
+    };
+    const store = new ModelStore(db, new Vault(db, keychain, 'install', systemClock), systemClock);
+    await expect(store.addSource(TENANT, key(), stop.signal)).rejects.toThrow('aborted');
+    expect(await store.listSources(TENANT)).toEqual([]);
+    expect(await db.kysely.selectFrom('secrets').selectAll().execute()).toEqual([]);
+  });
+
   it('starts new agents on the chosen model until its source is removed', async () => {
     await models.addSource(TENANT, key());
     const chosen = await models.addSource(TENANT, key({ defaultModelId: 'small' }));

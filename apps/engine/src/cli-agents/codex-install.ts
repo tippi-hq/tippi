@@ -1,217 +1,142 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { access, constants, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { CodexStatus } from '@tippi/protocol';
-import { COMPUTER, TAR } from '../platform.js';
 import { which } from './cli-agents.js';
+import { installCli, installFailed } from './cli-sign-in.js';
+import type { CodexDownload } from './codex-download.js';
+import { followInstall, installerDownload, type OnInstall } from './install-progress.js';
 
-/** A Codex CLI build to download: the npm tarball and the lockfile's hash of it. */
-export interface CodexRelease {
-  version: string;
-  url: string;
-  integrity: string;
-  /** Where the binary sits inside the unpacked tarball. */
-  binary: readonly string[];
-}
-
-/** The version codex-acp is made for. A test keeps it, and each hash, in step with pnpm-lock.yaml. */
-export const CODEX_VERSION = '0.177.4';
-
-/** Each system tippi runs on: OpenAI's name for it, the binary there and the tarball's hash. */
-export const CODEX_BUILDS: Record<string, { target: string; binary: string; integrity: string }> = {
-  'darwin-arm64': {
-    target: 'aarch64-apple-darwin',
-    binary: 'codex',
-    integrity:
-      'sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==',
-  },
-  'linux-x64': {
-    target: 'x86_64-unknown-linux-musl',
-    binary: 'codex',
-    integrity:
-      'sha512-DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw==',
-  },
-  'linux-arm64': {
-    target: 'aarch64-unknown-linux-musl',
-    binary: 'codex',
-    integrity:
-      'sha512-vjnkpPe0ZsQRgJSin3gjQ7pxkwXwjNKl6JCVna1aATurelz76ezktRGvjhkZY+T8GK/bGsjFiBgVAtOXt1nM1Q==',
-  },
-  'win32-x64': {
-    target: 'x86_64-pc-windows-msvc',
-    binary: 'codex.exe',
-    integrity:
-      'sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==',
-  },
-};
-
-/** The build for this machine, if tippi has one to download. */
-export function codexRelease(system = `${process.platform}-${process.arch}`): CodexRelease | null {
-  const build = CODEX_BUILDS[system];
-  if (!build) return null;
-  return {
-    version: CODEX_VERSION,
-    url: `https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-${system}.tgz`,
-    integrity: build.integrity,
-    binary: ['vendor', build.target, 'bin', build.binary],
-  };
-}
-
-export class CodexDownloadError extends Error {
-  constructor(reason: string, options?: { cause?: unknown }) {
-    super(`Couldn’t download Codex: ${reason}`, options);
-    this.name = 'CodexDownloadError';
-  }
-}
-
-export interface DownloadProgress {
-  receivedBytes: number;
-  totalBytes: number | null;
-}
+/** The version codex-acp is made for. A test keeps it in step with pnpm-lock.yaml. */
+const CODEX_VERSION = '0.177.4';
 
 const run = promisify(execFile);
 
+export interface CodexInstallOptions {
+  fetchUrl?: typeof fetch;
+  version?: string;
+  /** Used in place of OpenAI's installer, on Windows. */
+  download?: CodexDownload | undefined;
+}
+
 /**
- * Finds the Codex CLI, or downloads it once into `dir`. Codex is 350 MB, so the app doesn't
- * ship it: most people who use Codex already have it, and the rest download it on first use.
+ * Finds the Codex CLI, or installs it with OpenAI's installer. The app doesn't ship it: it is
+ * over 400 MB, and most people who use Codex already have it.
  */
 export class CodexInstall {
-  #download: Promise<string> | undefined;
-  #progress: DownloadProgress = { receivedBytes: 0, totalBytes: null };
-  #listeners = new Set<(progress: DownloadProgress) => void>();
+  readonly #stop = new AbortController();
+  #installing = 0;
   #failure: string | undefined;
+  /** The last download, done or not. */
+  #downloaded: Promise<void> = Promise.resolve();
+  readonly #fetchUrl: typeof fetch;
+  readonly #version: string;
+  readonly #download: CodexDownload | undefined;
 
-  constructor(
-    private readonly dir: string,
-    private readonly release: CodexRelease | null = codexRelease(),
-    private readonly fetchUrl: typeof fetch = fetch,
-  ) {}
+  constructor({ fetchUrl = fetch, version = CODEX_VERSION, download }: CodexInstallOptions = {}) {
+    this.#fetchUrl = fetchUrl;
+    this.#version = version;
+    this.#download = download;
+  }
 
   async status(): Promise<CodexStatus> {
-    if (this.#download) return { state: 'downloading', ...this.#progress };
+    if (this.#installing) return { state: 'downloading', receivedBytes: 0, totalBytes: null };
     if (await this.#installed()) return { state: 'ready' };
     if (this.#failure) return { state: 'failed', error: this.#failure };
     return { state: 'missing' };
   }
 
   /**
-   * Starts the download in the background if Codex isn't here, and says where it stands. A
-   * failed download is reported by `status`, so this never rejects.
+   * Starts the install in the background if Codex isn't here, and says where it stands. A
+   * failed install is reported by `status`, so this never rejects.
    */
   async prepare(): Promise<CodexStatus> {
-    if (!this.#download) {
-      if (await this.#installed()) return { state: 'ready' };
-      this.#join().catch(() => undefined);
-    }
+    if (!this.#installing && !(await this.#installed())) this.#install().catch(() => undefined);
     return this.status();
   }
 
-  /** The Codex binary to run, downloaded first if needed. */
-  async path(onProgress?: (progress: DownloadProgress) => void): Promise<string> {
-    if (!this.#download) {
-      const installed = await this.#installed();
-      if (installed) return installed;
-    }
-    return this.#join(onProgress);
+  /** The Codex binary to run, installed first if needed. */
+  async path(onInstall: OnInstall = () => undefined, signal?: AbortSignal): Promise<string> {
+    const installed = await this.#installed();
+    if (installed) return installed;
+    const download = this.#download?.inProgress ?? installerDownload('codex');
+    return followInstall(download, onInstall, () => this.#install(signal));
   }
 
-  /** One download serves every caller. It starts before the first await, so `status` sees it. */
-  async #join(onProgress?: (progress: DownloadProgress) => void): Promise<string> {
-    if (onProgress) this.#listeners.add(onProgress);
-    try {
-      this.#download ??= this.#fetch().finally(() => {
-        this.#download = undefined;
-      });
-      return await this.#download;
-    } finally {
-      if (onProgress) this.#listeners.delete(onProgress);
-    }
+  /** Stops the installs still running. */
+  close(): void {
+    this.#stop.abort();
   }
 
-  async #installed(): Promise<string | undefined> {
-    const own = await which('codex');
-    if (own && (await isAtLeast(own, CODEX_VERSION))) return own;
-    if (!this.release) return undefined;
-    const downloaded = join(this.dir, this.release.version, ...this.release.binary);
-    try {
-      await access(downloaded, constants.X_OK);
-      return downloaded;
-    } catch {
-      return undefined;
-    }
-  }
-
-  async #fetch(): Promise<string> {
-    const { release } = this;
+  /**
+   * Safe to run twice at once: OpenAI's installer holds a lock and downloads take turns, so the
+   * second finds the first one's work done. Counted before the first await, so `status` sees it.
+   */
+  async #install(signal?: AbortSignal): Promise<string> {
+    this.#installing++;
     this.#failure = undefined;
-    this.#progress = { receivedBytes: 0, totalBytes: null };
-    await mkdir(this.dir, { recursive: true });
-    const work = await mkdtemp(join(this.dir, '.download-'));
+    const stop = signal ? AbortSignal.any([signal, this.#stop.signal]) : this.#stop.signal;
     try {
-      if (!release) {
-        throw new CodexDownloadError(`OpenAI has no build for this ${COMPUTER} that tippi can use`);
-      }
-      const archive = join(work, 'codex.tgz');
-      await this.#save(release, archive);
-      // The hash matched the lockfile's, so the archive is the one we pinned.
-      await run(TAR, ['-xzf', archive, '-C', work]);
-      const target = join(this.dir, release.version);
-      await rm(target, { recursive: true, force: true });
-      await rename(join(work, 'package'), target);
-      await this.#removeAllBut([release.version, basename(work)]);
-      return join(target, ...release.binary);
-    } catch (error) {
-      const failure =
-        error instanceof CodexDownloadError
-          ? error
-          : new CodexDownloadError('check your internet connection and try again', {
-              cause: error,
-            });
-      this.#failure = failure.message;
-      throw failure;
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
-  }
-
-  async #save(release: CodexRelease, archive: string): Promise<void> {
-    const response = await this.fetchUrl(release.url);
-    if (!response.ok || !response.body) {
-      throw new CodexDownloadError(`the server answered ${response.status}`);
-    }
-    const length = Number(response.headers.get('content-length'));
-    this.#progress.totalBytes = length > 0 ? length : null;
-    const hash = createHash('sha512');
-    const progress = this.#progress;
-    const listeners = this.#listeners;
-    await pipeline(
-      Readable.fromWeb(response.body),
-      new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          hash.update(chunk);
-          progress.receivedBytes += chunk.length;
-          for (const listener of listeners) listener({ ...progress });
-          done(null, chunk);
+      if (this.#download) return await this.#runDownload(this.#download, stop);
+      return await installCli('codex', {
+        signal: stop,
+        fetchUrl: this.#fetchUrl,
+        find: () => this.#installed(),
+        env: {
+          CODEX_RELEASE: this.#version,
+          CODEX_NON_INTERACTIVE: '1',
+          // With ~/.local/bin on it, and no older Codex, it leaves the user's shell profile alone.
+          PATH: [userBin(), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
         },
-      }),
-      createWriteStream(archive),
-    );
-    if (`sha512-${hash.digest('base64')}` !== release.integrity) {
-      throw new CodexDownloadError('the file was damaged on the way. Try again');
+      });
+    } catch (error) {
+      stop.throwIfAborted();
+      this.#failure = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      this.#installing--;
     }
   }
 
-  /** Older versions, pinned by earlier engines, and downloads cut short are 350 MB each. */
-  async #removeAllBut(keep: readonly string[]): Promise<void> {
-    for (const entry of await readdir(this.dir)) {
-      if (!keep.includes(entry)) await rm(join(this.dir, entry), { recursive: true, force: true });
+  async #runDownload(download: CodexDownload, signal: AbortSignal): Promise<string> {
+    const next = this.#downloaded.then(async () => {
+      if (!(await this.#installed())) await download.run(this.#fetchUrl, signal);
+    });
+    this.#downloaded = next.catch(() => undefined);
+    try {
+      // Its turn may be minutes away, so a caller that cancels doesn't wait for it.
+      await Promise.race([next, aborted(signal)]);
+      const installed = await this.#installed();
+      if (!installed) throw new Error('The download holds no Codex that runs');
+      return installed;
+    } catch (error) {
+      signal.throwIfAborted();
+      throw installFailed('codex', error);
     }
   }
+
+  /** The first new enough: an old one on PATH mustn't hide the one we installed. */
+  async #installed(): Promise<string | undefined> {
+    const own = this.#download?.path ?? join(userBin(), 'codex');
+    for (const codex of [await which('codex'), own]) {
+      if (codex && (await isAtLeast(codex, this.#version))) return codex;
+    }
+    return undefined;
+  }
+}
+
+/** Rejects when `signal` aborts, with its reason. */
+function aborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
+/** Where OpenAI's installer puts the command. */
+function userBin(): string {
+  return join(homedir(), '.local', 'bin');
 }
 
 /** Whether `codex --version` is at least `minimum`. Older ones may not speak codex-acp's protocol. */

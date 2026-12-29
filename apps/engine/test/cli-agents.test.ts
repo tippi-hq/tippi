@@ -10,13 +10,13 @@ import { nestedUnder, type StepUpdate } from '../src/agents/steps.js';
 import type { AcpAgent } from '../src/cli-agents/acp-agent.js';
 import { permissionFor, runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import { launchSpec } from '../src/cli-agents/cli-agents.js';
-import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { KeptAgents } from '../src/cli-agents/kept-agents.js';
 import { GRANT_SERVER_NAME, ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { newId } from '../src/ids.js';
 import { codingTool } from '../src/tools/coding.js';
 import { defineTool } from '../src/tools/tool.js';
+import { offlineCodex } from './codex-harness.js';
 import { sandboxDeps, unsandboxed } from './sandbox-harness.js';
 
 // These start a stand-in CLI that is a script, which tippi never runs on Windows.
@@ -50,7 +50,7 @@ describe.skipIf(process.platform === 'win32')('Claude Code over ACP', () => {
       sandbox: unsandboxed,
       ownTools: true,
       mcpServers: [],
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       signal: new AbortController().signal,
       onText: (delta) => deltas.push(delta),
       onStep: (step) => steps.push(structuredClone(step)),
@@ -95,7 +95,7 @@ describe.skipIf(process.platform === 'win32')('Claude Code over ACP', () => {
       sandbox: unsandboxed,
       ownTools: true,
       mcpServers: [],
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       signal: new AbortController().signal,
       onText: () => {},
       onStep: () => {},
@@ -122,7 +122,7 @@ describe.skipIf(process.platform === 'win32')('Claude Code over ACP', () => {
       ownTools: earlier?.ownTools ?? true,
       mcpServers: [],
       keep: { open: earlier?.open, lends: earlier?.lends ?? '', onReuse: () => (reused += 1) },
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       signal: new AbortController().signal,
       onText: () => {},
       onStep: () => {},
@@ -180,7 +180,7 @@ describe.skipIf(process.platform === 'win32')('Claude Code over ACP', () => {
       sandbox: unsandboxed,
       ownTools: true,
       mcpServers: [],
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       signal: stop.signal,
       onText: () => stop.abort(),
       onStep: (step) => steps.push(step),
@@ -193,7 +193,7 @@ describe.skipIf(process.platform === 'win32')('Claude Code over ACP', () => {
 
   it('shows the coding agent’s run, its words included, under the coding_agent call', async () => {
     const tool = codingTool({
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       ...sandboxDeps(systemClock),
       subscriptions: async () => ['claude-code'],
     });
@@ -280,7 +280,7 @@ describe.skipIf(process.platform === 'win32')('a CLI agent that is slow to start
       sandbox: unsandboxed,
       ownTools: false,
       mcpServers: [],
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       signal: stop.signal,
       onText: () => {},
       onStep: () => {},

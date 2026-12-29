@@ -87,10 +87,18 @@ export class ModelStore {
     return rows.map(sourceFromRow);
   }
 
-  /** Add a source after checking it works: the key is accepted, the server answers. */
-  async addSource(tenantId: string, input: AddModelSource): Promise<ModelSource> {
+  /**
+   * Add a source after checking it works: the key is accepted, the server answers. Aborting
+   * `signal` before it is saved saves nothing.
+   */
+  async addSource(
+    tenantId: string,
+    input: AddModelSource,
+    signal?: AbortSignal,
+  ): Promise<ModelSource> {
     const { apiKey, baseUrl } = connectionOf(input);
     const offered = await listModels(input.kind, baseUrl, apiKey);
+    signal?.throwIfAborted();
     const defaultModelId = 'apiKey' in input ? input.defaultModelId : undefined;
     if (defaultModelId && !offered.some((model) => model.id === defaultModelId)) {
       throw new UnknownModelError(defaultModelId);
@@ -123,6 +131,8 @@ export class ModelStore {
           )
           .execute();
       }
+      // Sealing the key can wait on the keychain. Throwing here rolls everything back.
+      signal?.throwIfAborted();
     });
     return {
       id,

@@ -19,7 +19,7 @@ import {
   sandboxPolicy,
 } from './policy.js';
 import { processEnv } from './process-env.js';
-import { killGroup, OWN_GROUP } from './process-groups.js';
+import { KILL_GRACE_MS, killGroup, OWN_GROUP, ours, running, stopGroup } from './process-groups.js';
 
 /** No sandbox can run here, so nothing runs: commands never run unsandboxed (WS-3). */
 export class SandboxError extends Error {
@@ -81,11 +81,12 @@ export interface Launch {
   started?(child: ChildProcess, busy?: () => boolean): void;
 }
 
+/** Where sign-ins run, which belong to no project. Not an ID a project can have. */
+const SIGN_IN = 'sign-in';
+
 const OUTPUT_TAIL = 16_000;
 /** How long after a command exits its last output may still arrive. */
 const OUTPUT_GRACE_MS = 1000;
-/** How long a cancelled command has to stop before it is killed. */
-const KILL_GRACE_MS = 2000;
 /** How deep to look for git repositories whose hooks and config stay read-only. */
 const REPOSITORY_DEPTH = 4;
 /** Folders the user added, such as `~/code`, hold their repositories deeper. */
@@ -134,6 +135,8 @@ export class Sandbox {
 
   /** A project's folder on this machine (WS-2). */
   root(projectId: string): string {
+    if (projectId === SIGN_IN)
+      return join(this.deps.folders.tippiHome, 'scratch', SIGN_IN, 'folder');
     return projectDir(this.deps.folders.projects, projectId);
   }
 
@@ -183,7 +186,9 @@ export class Sandbox {
     const cache = join(scratch, 'cache');
     const gitTemplate = join(cache, 'git-template');
     await Promise.all(
-      [root, temp, cache, gitTemplate].map((dir) => mkdir(dir, { recursive: true })),
+      [folders.projects, root, temp, cache, gitTemplate].map((dir) =>
+        mkdir(dir, { recursive: true }),
+      ),
     );
     const added = await this.deps.addedFolders(projectId);
     const tippiFolder = join(root, '.tippi');
@@ -229,6 +234,18 @@ export class Sandbox {
         ...env,
       },
     };
+  }
+
+  /** One of Antigravity's sign-in commands, sandboxed as its runs are, but outside every project. */
+  async launchAntigravitySignIn(
+    argv: readonly string[],
+    readable: readonly string[],
+  ): Promise<Launch & { cwd: string }> {
+    // Its sign-in goes in here. From inside, a new user's home folder can't get a new folder.
+    await mkdir(join(this.deps.folders.home, '.gemini'), { recursive: true });
+    const profile: SandboxProfile = { kind: 'cli', cli: 'antigravity' };
+    const launch = await this.launch(SIGN_IN, profile, argv, {}, readable);
+    return { ...launch, cwd: this.root(SIGN_IN) };
   }
 
   /** Starts a coding CLI's runs in this project's sandbox, with its own sign-in reachable. */
@@ -389,11 +406,8 @@ export class Sandbox {
       child.stderr.on('data', collect('stderr'));
       const cancel = () => {
         if (group === undefined) return;
-        killGroup(group, 'SIGTERM');
         // A command that ignores SIGTERM must not hold up the run.
-        setTimeout(() => {
-          if (ours(group, child)) killGroup(group, 'SIGKILL');
-        }, KILL_GRACE_MS).unref();
+        stopGroup(group, child);
       };
       options.signal.addEventListener('abort', cancel, { once: true });
       child.once('error', (error) => {
@@ -617,30 +631,6 @@ function seconds(elapsed: string): number {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function running(child: ChildProcess): boolean {
-  return child.exitCode === null && child.signalCode === null;
-}
-
-/**
- * Whether a process group is still the one our command started. Once its leader has exited, a
- * process with the group's ID is someone else's: only a leader's ID becomes a group's ID.
- */
-function ours(group: number, leader: ChildProcess): boolean {
-  if (running(leader)) return true;
-  return !signalable(group) && signalable(-group);
-}
-
-/** Whether a process (or, negative, a process group) exists. */
-function signalable(id: number): boolean {
-  try {
-    process.kill(id, 0);
-    return true;
-  } catch (error) {
-    // EPERM: it exists, but belongs to someone else.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
 }
 
 /**

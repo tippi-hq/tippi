@@ -7,9 +7,11 @@ import {
   type DetectedSource,
   LocalSourceKind,
   type ModelSource,
+  type SignInKind,
   SOURCE_NAMES,
   SubscriptionSourceKind,
 } from '@tippi/protocol';
+import { ACCOUNT_NAMES } from '~/composables/useSignIn';
 
 type Subscription = (typeof SubscriptionSourceKind.options)[number];
 type Local = (typeof LocalSourceKind.options)[number];
@@ -25,9 +27,12 @@ const { roleOf, load: loadRoles } = useRoles();
 const { sources, modelsBySource, refresh: loadModels } = useModelChoices();
 const detected = ref<DetectedSource[]>([]);
 const usage = ref<Record<string, AgentUsage>>({});
+/** False until the first look for the subscriptions' tools ends. */
+const looked = ref(false);
+const { kind: settingUp, view: setup, signIn, running, leave, cancel } = useSignIn();
 const keyOpen = ref(false);
 const busy = ref(false);
-/** The app doesn't ship the Codex CLI: tippi downloads it if the user's own is missing or old. */
+/** The app doesn't ship the Codex CLI: tippi installs it if the user's own is missing or old. */
 const codex = ref<CodexStatus>();
 let left = false;
 
@@ -38,40 +43,40 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'n
 const subscriptions = computed(() =>
   SubscriptionSourceKind.options.map((kind) => {
     const source = added(kind);
+    const tool = found(kind);
+    const progress = settingUp.value === kind ? setup.value : undefined;
     let status = `Not found on ${thisComputer}`;
-    if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
-    else if (found(kind)) status = `Found on ${thisComputer}`;
-    const download = kind === 'codex' && source ? codexDownload(codex.value) : undefined;
-    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, canAdd: !source && !!found(kind), download };
+    if (progress) status = progress.title;
+    else if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
+    else if (tool?.ready) status = `Found on ${thisComputer}`;
+    // Codex is only found once it is signed in.
+    else if (tool || kind === 'codex') status = `Not signed in on ${thisComputer}`;
+    const install = kind === 'codex' && source ? codexInstall(codex.value) : undefined;
+    const action = tool?.ready ? 'Use' : 'Set up';
+    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, progress, action, install };
   }),
 );
 
-const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
 function codexLine(status: CodexStatus | undefined): string | undefined {
   switch (status?.state) {
     case 'downloading':
-      return status.totalBytes
-        ? `Downloading Codex… ${megabytes(status.receivedBytes)} of ${megabytes(status.totalBytes)} MB`
-        : `Downloading Codex… ${megabytes(status.receivedBytes)} MB`;
+      return 'Installing Codex… This can take a few minutes';
     case 'missing':
-      return 'Codex downloads the first time it’s used';
+      return 'Codex installs the first time it’s used';
     case 'failed':
       return status.error;
     default:
       return undefined;
   }
 }
-/** The progress bar while Codex downloads (null when its size is unknown), or the button to start it. */
-function codexDownload(status: CodexStatus | undefined) {
-  if (status?.state === 'downloading') {
-    return { progress: status.totalBytes ? (status.receivedBytes / status.totalBytes) * 100 : null };
-  }
-  if (status?.state === 'missing') return { action: 'Download' };
-  if (status?.state === 'failed') return { action: 'Retry' };
-  return undefined;
+/** Whether Codex is being installed, or the button to start it. */
+function codexInstall(status: CodexStatus | undefined) {
+  if (status?.state === 'missing') return { running: false, action: 'Install' };
+  if (status?.state === 'failed') return { running: false, action: 'Retry' };
+  return status?.state === 'downloading' ? { running: true } : undefined;
 }
 
-/** Ask the engine about Codex until any download ends. */
+/** Ask the engine about Codex until any install ends. */
 async function followCodex(started?: Promise<CodexStatus>) {
   try {
     codex.value = await (started ?? tippi.models.codex());
@@ -83,6 +88,8 @@ async function followCodex(started?: Promise<CodexStatus>) {
 }
 onUnmounted(() => {
   left = true;
+  // It goes on without this screen, which finds it again when the user is back.
+  leave();
 });
 const keys = computed(() => sources.value.filter((source) => ApiKeySourceKind.safeParse(source.kind).success));
 const locals = computed(() =>
@@ -126,9 +133,29 @@ const sourceActions = (source: ModelSource): DropdownMenuItem[] => [
   { label: 'Remove', icon: 'i-tabler-trash', color: 'error', onSelect: () => remove(source) },
 ];
 
-async function addSubscription(kind: Subscription) {
-  await run(() => tippi.models.addSource({ kind }));
-  if (kind === 'codex') await followCodex();
+/** Installs the subscription's tool and signs in, whichever is still needed, then adds it. */
+async function setUp(kind: SignInKind) {
+  try {
+    if (await signIn(kind)) await loadModels();
+    if (kind === 'codex' && added(kind)) await followCodex();
+  } catch (error) {
+    toast.add({ title: `Could not set up ${ACCOUNT_NAMES[kind]}`, description: errorMessage(error), color: 'error' });
+  }
+  // The tool may be here now, even if the sign-in failed or was cancelled.
+  if (!left) await run(look);
+}
+
+async function look() {
+  detected.value = await tippi.models.detect();
+  looked.value = true;
+}
+
+async function stopSetup() {
+  try {
+    await cancel();
+  } catch (error) {
+    toast.add({ title: 'Could not cancel', description: errorMessage(error), color: 'error' });
+  }
 }
 
 function toggleLocal(kind: Local, on: boolean) {
@@ -139,7 +166,9 @@ function toggleLocal(kind: Local, on: boolean) {
 
 onMounted(async () => {
   try {
-    [detected.value] = await Promise.all([tippi.models.detect(), loadModels(), refreshAgents(), loadRoles()]);
+    const unfinished = await running(SubscriptionSourceKind.options);
+    if (unfinished) setUp(unfinished);
+    await Promise.all([look(), loadModels(), refreshAgents(), loadRoles()]);
     const entries = await Promise.all(agents.value.map(async (agent) => [agent.id, await tippi.agents.usage(agent.id)] as const));
     usage.value = Object.fromEntries(entries);
     if (added('codex')) await followCodex();
@@ -171,11 +200,24 @@ onMounted(async () => {
           {{ each.name }}
           <span class="ms-1 font-mono text-[11px] font-normal text-(--text-3) select-text">{{ each.command }}</span>
         </template>
-        <UButton v-if="each.canAdd" label="Use" color="neutral" variant="soft" :loading="busy" @click="addSubscription(each.kind)" />
-        <UProgress v-if="each.download && 'progress' in each.download" :model-value="each.download.progress" size="xs" class="w-24" aria-label="Codex download" />
+        <template v-if="each.progress">
+          <ULink v-if="each.progress.url" :to="each.progress.url" target="_blank" class="text-[12px] text-(--text-2) hover:text-(--text)">Page didn’t open?</ULink>
+          <UProgress :model-value="each.progress.progress" size="xs" class="w-24" :aria-label="`Setting up ${each.name}`" />
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="stopSetup" />
+        </template>
         <UButton
-          v-if="each.download && 'action' in each.download"
-          :label="each.download.action"
+          v-else-if="looked && !each.source"
+          :label="each.action"
+          color="neutral"
+          variant="soft"
+          :disabled="busy || !!settingUp"
+          :aria-label="`${each.action} ${each.name}`"
+          @click="setUp(each.kind)"
+        />
+        <UProgress v-if="each.install?.running" :model-value="null" size="xs" class="w-24" aria-label="Installing Codex" />
+        <UButton
+          v-if="each.install?.action"
+          :label="each.install.action"
           color="neutral"
           variant="soft"
           @click="followCodex(tippi.models.downloadCodex())"

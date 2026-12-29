@@ -212,8 +212,8 @@ const HOME_REVEALED = ['.ssh/known_hosts', '.ssh/known_hosts2', '.ssh/config'];
  * is only state: never its settings, hooks, plugins, memories or anything else that names a
  * command or instructs it, since the user's own runs of that CLI aren't sandboxed. On macOS only
  * `state` is writable in a `writable` folder; bubblewrap can't say that, so on Linux the folder
- * is writable except `readOnly`; Windows is the same. Claude Code and Antigravity keep their sign-in in the login
- * Keychain, which every command can read (`HOME_LOGINS`).
+ * is writable except `readOnly`; Windows is the same. On a Mac, Claude Code and Antigravity
+ * keep their sign-in in the login Keychain, which every command can read (`HOME_LOGINS`).
  */
 const CLI_HOME: Record<
   CliAgentKind,

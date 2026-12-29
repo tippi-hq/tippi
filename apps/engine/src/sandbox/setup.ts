@@ -40,9 +40,13 @@ export function createSandbox(config: EngineConfig, db: Db, events: EngineEvents
       user: userInfo().username,
       tippiHome: config.home,
       projects: config.projects,
-      // The engine's code, and the Codex it downloads with the helpers Codex runs (rg).
-      // Certificate files the proxy settings name, too.
-      engineFiles: [...engineFiles(), join(config.home, 'tools'), ...certificates],
+      // The engine's code, and the certificate files the proxy settings name. On Windows, also the
+      // certificates below, and the Codex it downloads with the helpers Codex runs (rg).
+      engineFiles: [
+        ...engineFiles(),
+        ...certificates,
+        ...(process.platform === 'win32' ? [join(config.home, 'tools')] : []),
+      ],
       // Read once: the user's git and ssh configs rarely change while the app runs.
       userFiles: () =>
         (included ??= Promise.all([gitConfigFiles(config.userHome), developerToolCache()]).then(

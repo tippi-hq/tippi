@@ -12,5 +12,8 @@ export const thisComputer = `${onPhone ? 'your' : 'this'} ${platformWords(onPhon
 /** Whether a path is one of the chat screens. They read themselves again, and say when they can't. */
 export const isChatScreen = (path: string) => /^\/($|chats?($|\/))/.test(path);
 
+/** Whether a screen stays open when a phone reconnects. Starting onboarding over would end its sign-in. */
+export const staysOpen = (path: string) => path === '/welcome' || isChatScreen(path);
+
 /** Opens the phone app's own list of paired computers and servers, to switch, pair and unpair. */
 export const openMachines = () => app?.postMessage(JSON.stringify({ type: 'machines' }));

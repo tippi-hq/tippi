@@ -10,6 +10,7 @@ import { ChatStore } from './chat/chat-store.js';
 import { CHAT_TASK, ChatService, chatHandlers } from './chat/chat-task.js';
 import { ChatNamer } from './chat/chat-title.js';
 import { RecentChats } from './chat/recent-chats.js';
+import { CodexDownload } from './cli-agents/codex-download.js';
 import { CodexInstall } from './cli-agents/codex-install.js';
 import { KeptAgents } from './cli-agents/kept-agents.js';
 import { ToolGrants } from './cli-agents/tool-grants.js';
@@ -23,6 +24,7 @@ import { log } from './log.js';
 import { type Embedder, localEmbedder } from './memory/embedder.js';
 import { MemoryStore } from './memory/memory-store.js';
 import { ModelStore } from './models/model-store.js';
+import { SignIns } from './models/sign-ins.js';
 import { Notifier } from './notifications/notifier.js';
 import { PdfPasswords, pdfTools } from './pdf/tools.js';
 import { permissionTools } from './permissions/tools.js';
@@ -38,7 +40,7 @@ import { addedFolders, SYSTEM_FOLDERS } from './projects/added-folders.js';
 import { Artifacts } from './projects/artifacts.js';
 import { ProjectFiles } from './projects/files.js';
 import { ProjectLifecycle } from './projects/lifecycle.js';
-import { moveProjectFolders, removeOldSandbox } from './projects/migrate.js';
+import { moveProjectFolders, removeOldFiles } from './projects/migrate.js';
 import { moveOldArtifacts } from './projects/old-artifacts.js';
 import { ProjectStore } from './projects/project-store.js';
 import { projectTools } from './projects/tools.js';
@@ -99,6 +101,7 @@ interface EngineParts {
   grants: ToolGrants;
   kept: KeptAgents;
   codex: CodexInstall;
+  signIns: SignIns;
   port: { value: number };
   files: ProjectFiles;
   artifacts: Artifacts;
@@ -168,8 +171,10 @@ export class Engine {
   readonly grants: ToolGrants;
   /** CLI agents left open between a chat's replies. */
   readonly kept: KeptAgents;
-  /** The Codex CLI, downloaded on first use (MOD-2). */
+  /** The Codex CLI, installed on first use (MOD-2). */
   readonly codex: CodexInstall;
+  /** Sign-ins to subscriptions and OpenRouter, from the first run (J1). */
+  readonly signIns: SignIns;
   /** Project folders on this machine (WS-2). */
   readonly files: ProjectFiles;
   /** What agents made for the user, per chat, with every version (WS-8). */
@@ -232,6 +237,7 @@ export class Engine {
     this.grants = parts.grants;
     this.kept = parts.kept;
     this.codex = parts.codex;
+    this.signIns = parts.signIns;
     this.files = parts.files;
     this.artifacts = parts.artifacts;
     this.sandbox = parts.sandbox;
@@ -329,15 +335,19 @@ export class Engine {
       options.embedder ?? localEmbedder(join(config.home, 'models'), clock),
     );
     await moveProjectFolders(config.home, config.projects);
-    removeOldSandbox(config.home).catch((error: unknown) =>
-      log.warn('sandbox.old_files_left', { error: String(error) }),
+    removeOldFiles(config.home).catch((error: unknown) =>
+      log.warn('engine.old_files_left', { error: String(error) }),
     );
     const files = new ProjectFiles(config.projects);
     const artifacts = new Artifacts(db, clock, files);
     await moveOldArtifacts(db, files);
     const grants = new ToolGrants(() => `http://127.0.0.1:${port.value}`);
     const kept = new KeptAgents();
-    const codex = options.codex ?? new CodexInstall(join(config.home, 'tools', 'codex'));
+    const download =
+      process.platform === 'win32'
+        ? new CodexDownload(join(config.home, 'tools', 'codex'))
+        : undefined;
+    const codex = options.codex ?? new CodexInstall({ download });
     const sandbox = createSandbox(config, db, events);
     sandbox
       .stopLeftovers()
@@ -488,6 +498,7 @@ export class Engine {
       grants,
       kept,
       codex,
+      signIns: new SignIns({ tenantId: install.tenantId, models, codex, sandbox }),
       port,
       files,
       artifacts,
@@ -580,6 +591,8 @@ export class Engine {
     clearInterval(this.#zoneWatch);
     await this.chatService.close();
     this.updater.stop();
+    this.signIns.close();
+    this.codex.close();
     this.phones.stop();
     this.uploads.stop();
     this.phoneNews.stop();

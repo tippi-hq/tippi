@@ -1,5 +1,4 @@
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message, RunPart, ScheduleRule } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
@@ -11,7 +10,6 @@ import { Approvals } from '../src/chat/approvals.js';
 import { ChatStore } from '../src/chat/chat-store.js';
 import { CHAT_TASK, type ChatDeps, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { deleteChat } from '../src/chat/delete-chat.js';
-import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { KeptAgents } from '../src/cli-agents/kept-agents.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { type Tx, transaction } from '../src/db/transaction.js';
@@ -37,6 +35,7 @@ import { scheduleTools } from '../src/schedules/tools.js';
 import type { TaskHandlers } from '../src/tasks/runner.js';
 import { setTeamSettings } from '../src/team/settings.js';
 import { toolCatalog } from '../src/tools/catalog.js';
+import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { createHarness, type Harness } from './harness.js';
 import { testProjects } from './projects-harness.js';
@@ -182,7 +181,7 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
         scheduleTools({ db, clock, jobs, scheduler, chat, agents, projects, tasks }),
       ),
       grants: new ToolGrants(() => 'http://127.0.0.1:1'),
-      codex: new CodexInstall(join(tmpdir(), 'tippi-codex')),
+      codex: offlineCodex(),
       ...sandboxDeps(clock),
       namer: { name: async () => {}, stop: async () => {} },
       files: new ProjectFiles(tmpdir()),

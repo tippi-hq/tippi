@@ -45,8 +45,11 @@ async function chatOfJob(path: string): Promise<string> {
 const READ_AGAIN =
   /^\/v1\/(sessions|agents|tasks|scheduled-jobs|preferences|permissions|projects(\?|$))/;
 const EVENTS = '/v1/events';
-/** What agents know about the user can be deleted on the computer, and a phone wouldn't hear of it. */
-const NOT_KEPT = /^\/v1\/memories/;
+/**
+ * What agents know about the user can be deleted on the computer, and a phone wouldn't hear of it.
+ * An old sign-in would pass for the one under way.
+ */
+const NOT_KEPT = /^\/v1\/(memories|models\/sign-in)/;
 
 /** Whether the page shows anything from before the connection, and has to read it again. */
 let isStale = false;

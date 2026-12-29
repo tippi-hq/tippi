@@ -66,7 +66,7 @@ Claude Code and Codex start in it and reach their services. Their file sign-ins 
 - **PowerShell only, no Git Bash:** Git Bash's processes share memory under a name only the person logged in may create. Opening that to commands would connect them to the user's own Git Bash windows. Git hooks written for `sh`, and `git` over SSH, don't work in commands for the same reason. `git` over HTTPS does.
 - **Windows' own secure connections don't work** with a restricted token. `git`, Node, Python and Git's `curl` bring their own. `Invoke-WebRequest` and Windows' own `curl.exe` don't.
 - **`dotnet` doesn't work:** it makes a named lock in a place only the person logged in may.
-- **Logins in Windows' Credential Manager** belong to the user's account, so tools that keep theirs there are signed out in commands.
+- **Logins in Windows' Credential Manager** belong to the user's account, so tools that keep theirs there are signed out in commands. Antigravity is one, so tippi signs in to it from inside the sandbox, where it uses a file instead (`~/.gemini/antigravity-cli/antigravity-oauth-token`), which only its own runs can reach.
 - **Files moved in from elsewhere** on the same drive keep their old permissions, so commands may not be able to read them. Copied files are fine.
 - **Repositories a command makes** belong to a sandbox account, so the user's own git asks before it trusts one (`safe.directory`).
 - The first command in a big folder is slow: Windows writes the new permissions to every file in it, once.

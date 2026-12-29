@@ -90,6 +90,14 @@ describe('saved answers', () => {
     expect(saved.size).toBe(0);
   });
 
+  it('never takes an old sign-in for the one under way', async () => {
+    engine.mockResolvedValueOnce(json({ state: 'ready', sourceId: 'old' }));
+    await ask('/v1/models/sign-in/codex');
+    connected = false;
+    engine.mockImplementation(lost);
+    await expect(ask('/v1/models/sign-in/codex')).rejects.toThrow('lost');
+  });
+
   it('leaves live events and a request that was given up on alone', async () => {
     const events = new Response('{}', { headers: { 'content-type': 'application/json' } });
     engine.mockResolvedValueOnce(events);

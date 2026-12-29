@@ -77,21 +77,47 @@ export const DetectedSource = z.object({
   kind: z.union([LocalSourceKind, SubscriptionSourceKind]),
   baseUrl: z.string().nullable(),
   models: z.array(AvailableModel),
+  /**
+   * Usable now: a subscription is signed in, a local server is running. An answer a phone kept from
+   * before this field was there has only such sources.
+   */
+  ready: z.boolean().default(true),
 });
 export type DetectedSource = z.infer<typeof DetectedSource>;
 
 /**
  * The Codex CLI that Codex subscriptions run on. tippi uses the user's own `codex` when it is
- * new enough, and otherwise downloads it on first use instead of shipping it in the app.
+ * new enough, and otherwise installs it on first use instead of shipping it in the app.
  */
 export const CodexStatus = z.discriminatedUnion('state', [
   z.object({ state: z.literal('ready') }),
   z.object({ state: z.literal('missing') }),
   z.object({
     state: z.literal('downloading'),
+    /** Always 0, and the total null: OpenAI's installer doesn't say. Kept for apps that read them. */
     receivedBytes: z.number().int().nonnegative(),
     totalBytes: z.number().int().positive().nullable(),
   }),
   z.object({ state: z.literal('failed'), error: z.string() }),
 ]);
 export type CodexStatus = z.infer<typeof CodexStatus>;
+
+/** What the user can sign in to from tippi: a subscription, through its own CLI, or OpenRouter. */
+export const SignInKind = z.union([SubscriptionSourceKind, z.literal('openrouter')]);
+export type SignInKind = z.infer<typeof SignInKind>;
+
+export const StartSignIn = z.object({ kind: SignInKind });
+export type StartSignIn = z.infer<typeof StartSignIn>;
+
+/** Where a sign-in stands. A subscription's CLI is installed first if this Mac lacks it (MOD-2). */
+export const SignInStatus = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('idle') }),
+  z.object({ state: z.literal('starting') }),
+  /** `progress` is from 0 to 1, or null while the engine can't tell. */
+  z.object({ state: z.literal('installing'), progress: z.number().min(0).max(1).nullable() }),
+  /** Waiting for the user in the browser. `url` is the page, once known. */
+  z.object({ state: z.literal('signing-in'), url: z.url({ protocol: /^https$/ }).nullable() }),
+  z.object({ state: z.literal('ready'), sourceId: Id }),
+  z.object({ state: z.literal('failed'), error: z.string() }),
+]);
+export type SignInStatus = z.infer<typeof SignInStatus>;

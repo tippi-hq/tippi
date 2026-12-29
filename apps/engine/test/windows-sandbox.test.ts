@@ -15,12 +15,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CliAgentKind } from '../src/cli-agents/cli-agents.js';
+import { loadConfig } from '../src/config.js';
 import { EngineEvents } from '../src/events.js';
 import { windowsCertificates } from '../src/sandbox/certificates.js';
 import { userPath } from '../src/sandbox/process-env.js';
 import { Sandbox } from '../src/sandbox/sandbox.js';
-import { detectBackend } from '../src/sandbox/setup.js';
+import { createSandbox, detectBackend } from '../src/sandbox/setup.js';
 import { shellCommand } from '../src/sandbox/shell-command.js';
+import { freshDatabase } from './databases.js';
 
 /**
  * A line for Windows' own shell. Without quotes, which it reads its own way: a line meant to be
@@ -358,6 +360,33 @@ describe.runIf(process.env.TIPPI_SANDBOX_HELPER)('the Windows sandbox', () => {
     const file = readFileSync(set.GIT_SSL_CAINFO ?? '', 'utf8');
     expect(file.match(/BEGIN CERTIFICATE/g)?.length).toBeGreaterThan(100);
   });
+
+  it('lets commands read those certificates, and the Codex tippi downloads', async () => {
+    const { home, project, file } = setup();
+    const tippiHome = join(home, 'AppData', 'Local', 'tippi');
+    const config = {
+      ...loadConfig({ TIPPI_HOME: tippiHome }),
+      userHome: home,
+      projects: join(home, 'tippi'),
+    };
+    const helper = file('AppData/Local/tippi/tools/codex/1/vendor/path/rg.txt', 'helper');
+    const db = await freshDatabase('sqlite');
+    try {
+      const sandbox = createSandbox(config, db, new EngineEvents());
+      const run = (line: string) =>
+        sandbox.run('W1', { argv: cmd(line), cwd: project, signal: AbortSignal.timeout(60_000) });
+      expect(await run('type %GIT_SSL_CAINFO%')).toMatchObject({
+        exitCode: 0,
+        output: expect.stringContaining('END CERTIFICATE'),
+      });
+      expect((await run(`type ${helper}`)).output).toBe('helper');
+      expect((await run(`echo hi> ${helper}`)).exitCode).not.toBe(0);
+      expect((await run(`type ${tippiHome}\\engine.db`)).exitCode).not.toBe(0);
+    } finally {
+      await db.close();
+    }
+    // The first run opens the repository's whole `node_modules` to the sandbox, file by file.
+  }, 60_000);
 
   it('refuses to run while a path it protects is a link', async () => {
     const { home, project, says } = setup();

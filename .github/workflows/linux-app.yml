@@ -1,6 +1,7 @@
 name: linux-app
 
 # The Linux app: its own tests, the AppImage, and that AppImage on each family of systems.
+# A change to only the protocol or the lockfile waits for the daily release, which runs all of this.
 on:
   push:
     branches: [main]
@@ -13,8 +14,6 @@ on:
       - apps/engine/test/linux-chrome.test.ts
       - apps/engine/test/update-*
       - apps/linux/**
-      - packages/protocol/**
-      - pnpm-lock.yaml
   pull_request:
     paths: *paths
   # From the release workflow, which builds and tests the commit it ships.
@@ -32,6 +31,11 @@ on:
       # Why the build can't wait for the user, if it can't.
       urgent:
         type: string
+
+# A new push to a pull request stops the run it replaces. Every other run is in a group of its own.
+concurrency:
+  group: linux-app-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

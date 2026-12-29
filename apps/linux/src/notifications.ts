@@ -7,7 +7,7 @@ import { APP_FOLDER, APP_ID } from './paths.js';
 
 const NAME = 'org.freedesktop.Notifications';
 const PATH = '/org/freedesktop/Notifications';
-const URGENCY = { normal: 1, critical: 2 };
+const URGENCY = { low: 0, normal: 1, critical: 2 };
 
 interface Shown {
   serverId: number;
@@ -78,8 +78,10 @@ export class Notifications {
   async #post(notice: Extract<DesktopNotice, { event: 'notify' }>): Promise<void> {
     if (this.#viewing === notice.sessionId && this.window.inFront()) return;
     const urgent = notice.urgency === 'time-sensitive';
+    // The desktop decides what to do with low urgency: most show no banner for it, a few still do.
+    const urgency = notice.quiet ? URGENCY.low : urgent ? URGENCY.critical : URGENCY.normal;
     const hints: Record<string, GLib.Variant> = {
-      urgency: GLib.Variant.new_byte(urgent ? URGENCY.critical : URGENCY.normal),
+      urgency: GLib.Variant.new_byte(urgency),
       'desktop-entry': GLib.Variant.new_string(APP_ID),
       ...(notice.sound
         ? { 'sound-name': GLib.Variant.new_string('message-new-instant') }

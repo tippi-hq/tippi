@@ -375,12 +375,14 @@ export class ChatStore {
       attachments: JSON.stringify(message.attachments),
       status: message.status,
       send_id: message.sendId ?? null,
+      news_at: null,
       created_at: now,
       updated_at: now,
     };
     await tx.db.insertInto('messages').values(row).execute();
     const effect = message.author === 'user' ? 'read' : message.quiet ? 'quiet' : 'news';
     await this.#touch(tx, message.tenantId, message.sessionId, now, effect);
+    if (effect === 'news') await this.#markNews(tx, message.tenantId, row.id);
     if (message.author === 'user') {
       await tx.db
         .updateTable('sessions')
@@ -431,6 +433,7 @@ export class ChatStore {
     if (!updated) return;
     if (before?.status === 'streaming' && change.status && FINISHED.includes(change.status)) {
       await this.#touch(tx, tenantId, updated.sessionId, now, 'news');
+      await this.#markNews(tx, tenantId, id);
       await this.#publishSessionOf(tx, tenantId, updated.sessionId);
     }
     this.#publish(tx, tenantId, updated);
@@ -542,14 +545,14 @@ export class ChatStore {
     // Never back: news may already sit a millisecond ahead of the clock (below).
     const latest = sql<number>`case when updated_at > ${now} then updated_at else ${now} end`;
     const change = {
-      read: { updated_at: now, seen_at: now },
+      read: { updated_at: latest, seen_at: latest },
       quiet: {
         updated_at: latest,
         seen_at: sql<number>`case when seen_at >= updated_at then ${latest} else seen_at end`,
       },
       // Unseen news must pass what the user saw, even within the same millisecond.
       news: {
-        updated_at: sql<number>`case when seen_at >= ${now} then seen_at + 1 else ${now} end`,
+        updated_at: sql<number>`case when seen_at >= ${latest} then seen_at + 1 else ${latest} end`,
       },
     }[effect];
     await tx.db
@@ -557,6 +560,21 @@ export class ChatStore {
       .set(change)
       .where('tenant_id', '=', tenantId)
       .where('id', '=', sessionId)
+      .execute();
+  }
+
+  /** The message is what its chat was just touched for: unseen until the user sees that. */
+  async #markNews(tx: Tx, tenantId: string, id: string): Promise<void> {
+    await tx.db
+      .updateTable('messages')
+      .set((eb) => ({
+        news_at: eb
+          .selectFrom('sessions')
+          .select('sessions.updated_at')
+          .whereRef('sessions.id', '=', 'messages.session_id'),
+      }))
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
       .execute();
   }
 

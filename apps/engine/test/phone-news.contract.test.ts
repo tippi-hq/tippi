@@ -20,7 +20,10 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const ALL = { approval: true, error: true, finished: true, scheduled: true };
 
-const notice = (id: string, type: NotificationType = 'approval'): DesktopNotice => ({
+const notice = (
+  id: string,
+  type: NotificationType = 'approval',
+): Extract<DesktopNotice, { event: 'notify' }> => ({
   event: 'notify',
   id,
   type,
@@ -30,6 +33,7 @@ const notice = (id: string, type: NotificationType = 'approval'): DesktopNotice 
   title: 'Ada',
   body: 'Needs you',
   sound: false,
+  quiet: false,
 });
 const over = (id: string): DesktopNotice => ({ event: 'withdraw', id });
 
@@ -39,6 +43,10 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
   let news: PhoneNews;
   let isAtComputer: boolean;
   let isUnread: boolean;
+  /** The types of the updates in the chat that the user has yet to see. */
+  let updates: NotificationType[];
+  /** Happens while the database is asked for those. */
+  let meanwhile: (() => Promise<void>) | undefined;
   let watching: Set<string>;
   let answer: WakeResult | 'unreachable';
   /** What the relay answers instead, once it does. */
@@ -66,6 +74,8 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     await store.setWakeKey(PHONE, KEY);
     isAtComputer = false;
     isUnread = true;
+    updates = ['finished', 'scheduled'];
+    meanwhile = undefined;
     watching = new Set();
     answer = 'sent';
     pending = undefined;
@@ -82,6 +92,11 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
       isAtComputer: async () => isAtComputer,
       isWatching: (phone) => watching.has(phone),
       isUnread: async () => isUnread,
+      hasUpdates: async (_, types) => {
+        const found = updates.some((type) => types[type]);
+        await meanwhile?.();
+        return found;
+      },
     });
   });
   afterEach(async () => {
@@ -146,14 +161,109 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     expect(await withdrawn()).toEqual([]);
   });
 
+  it('replaces a chat’s updates with the later ones, also once the phone has shown them', async () => {
+    const about = `chat:${CHAT}`;
+    await news.take(notice(about, 'scheduled'));
+    const [first] = await show();
+    await news.take({ ...notice(about, 'scheduled'), body: '2 new updates', quiet: true });
+    expect((await news.news(PHONE)).notices).toMatchObject([
+      { id: first, body: '2 new updates', quiet: true },
+    ]);
+  });
+
+  it('still tells of an update that came between the phone’s asking and its answer', async () => {
+    const about = `chat:${CHAT}`;
+    await news.take(notice(about, 'scheduled'));
+    const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+    await news.take({ ...notice(about, 'scheduled'), body: '2 new updates' });
+    // Asked again before the first answer arrives, and this time what it is told gets lost.
+    await news.news(PHONE);
+    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+    expect((await news.news(PHONE)).notices).toMatchObject([{ id: first, body: '2 new updates' }]);
+    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+    expect((await news.news(PHONE)).notices).toEqual([]);
+  });
+
+  it('takes back one the phone may show, though a later one replaced it', async () => {
+    await news.take(notice('approval:1'));
+    const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+    await news.take(notice('approval:1'));
+    await news.take(over('approval:1'));
+    expect(await news.news(PHONE)).toEqual({ notices: [], withdrawn: [first] });
+  });
+
+  it.each(['before', 'after'])(
+    'alerts for the first update after the chat was read, if the phone says %s the next that it showed the one before',
+    async (when) => {
+      const update = notice(`chat:${CHAT}`, 'scheduled');
+      await news.take(update);
+      const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+      // The chat is read, and the next update alerts anew.
+      await news.take({ ...update, body: 'Second' });
+      const tell = () => news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+      if (when === 'before') tell();
+      await news.take({ ...update, body: '2 new updates', quiet: true });
+      if (when === 'after') tell();
+      expect((await news.news(PHONE)).notices).toMatchObject([
+        { id: first, body: '2 new updates', quiet: false },
+      ]);
+      tell();
+      expect((await news.news(PHONE)).notices).toEqual([]);
+    },
+  );
+
+  it('keeps an update that comes while it looks whether the one before was read', async () => {
+    const update = notice(`chat:${CHAT}`, 'scheduled');
+    await news.take(update);
+    updates = [];
+    meanwhile = async () => {
+      meanwhile = undefined;
+      await news.take({ ...update, body: 'Second' });
+    };
+    await news.news(PHONE);
+    updates = ['scheduled'];
+    expect((await news.news(PHONE)).notices).toMatchObject([{ body: 'Second' }]);
+  });
+
+  it('says it by the types that each phone wants', async () => {
+    await store.pair(OTHER, new Uint8Array(32));
+    await store.setWakeKey(OTHER, 'o'.repeat(43));
+    await store.setNotify(PHONE, { types: { ...ALL, finished: false } });
+    const all = notice(`chat:${CHAT}`, 'scheduled');
+    await news.take(all, async (types) => ({ ...all, body: types.finished ? '2' : '1' }));
+    expect((await news.news(PHONE)).notices).toMatchObject([{ body: '1' }]);
+    expect((await news.news(OTHER)).notices).toMatchObject([{ body: '2' }]);
+  });
+
   it('leaves out what was read after the phone was woken', async () => {
-    await news.take(notice('task:1', 'finished'));
+    await news.take(notice('task:1', 'error'));
+    await news.take(notice(`chat:${CHAT}`, 'finished'));
     await vi.waitFor(async () => {
       await pass(2 * SECOND);
       expect(woken).toEqual([KEY]);
     });
+    // Read, then marked unread by a run that found nothing new: no update is left to tell.
+    updates = [];
+    expect(await ids()).toEqual(['task:1']);
     isUnread = false;
     expect(await ids()).toEqual([]);
+  });
+
+  it('leaves out what was read, though an update the phone doesn’t want came since', async () => {
+    await store.setNotify(PHONE, { types: { ...ALL, scheduled: false } });
+    await news.take(notice(`chat:${CHAT}`, 'finished'));
+    updates = ['scheduled'];
+    expect(await ids()).toEqual([]);
+  });
+
+  it('still alerts when the next update replaced a first one the phone never got', async () => {
+    const about = `chat:${CHAT}`;
+    const next = { ...notice(about, 'scheduled'), body: '2 new updates', quiet: true };
+    await news.take(notice(about, 'scheduled'));
+    await news.take(next);
+    expect((await news.news(PHONE)).notices).toMatchObject([{ body: next.body, quiet: false }]);
+    await news.take(next);
+    expect((await news.news(PHONE)).notices).toMatchObject([{ body: next.body, quiet: true }]);
   });
 
   it('doesn’t wake a phone for what was over at once', async () => {

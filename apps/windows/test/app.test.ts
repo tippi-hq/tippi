@@ -298,25 +298,42 @@ describe('project files', () => {
 });
 
 describe('notifications', () => {
-  // What Windows still shows from tippi, by its notification's name.
-  const shown = () =>
+  const history = (call: string) =>
     powershell(`
       [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-      ([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('dev.tippi.tippi')).Tag`);
+      [Windows.UI.Notifications.ToastNotificationManager]::History.${call}`);
+  // What Windows still shows from tippi, by its notification's name.
+  const shown = (what = '.Tag') => history(`GetHistory('dev.tippi.tippi')${what}`);
+  // Windows keeps them after the app is gone, for the next test to find.
+  afterEach(() => history("Clear('dev.tippi.tippi')"));
+
+  const notice = {
+    event: 'notify',
+    id: 'approval:1',
+    type: 'approval',
+    urgency: 'time-sensitive',
+    sessionId: CHAT,
+    focusId: null,
+    title: 'Ada needs you',
+    body: 'Send <b>it</b>?',
+    sound: false,
+    quiet: false,
+  };
+
+  it('stay one, with the new text, when a quiet one replaces it', async () => {
+    await desktop.start();
+    const update = { ...notice, id: `chat:${CHAT}`, urgency: 'normal' };
+    await desktop.line(update);
+    await vi.waitFor(() => expect(shown()).toBe(`chat:${CHAT}`), wait);
+    await desktop.line({ ...update, body: '2 new updates', quiet: true });
+    const text = () => shown(' | ForEach-Object { $_.Content.GetXml() }');
+    await vi.waitFor(() => expect(text()).toContain('2 new updates'), wait);
+    expect(shown()).toBe(`chat:${CHAT}`);
+  });
 
   it('show on the desktop, and go when the engine withdraws them', async () => {
     await desktop.start();
-    await desktop.line({
-      event: 'notify',
-      id: 'approval:1',
-      type: 'approval',
-      urgency: 'time-sensitive',
-      sessionId: CHAT,
-      focusId: null,
-      title: 'Ada needs you',
-      body: 'Send <b>it</b>?',
-      sound: false,
-    });
+    await desktop.line(notice);
     await vi.waitFor(() => expect(shown()).toBe('approval:1'), wait);
     await desktop.line({ event: 'withdraw', id: 'approval:1' });
     await vi.waitFor(() => expect(shown()).toBe(''), wait);

@@ -369,9 +369,10 @@ Each journey lists its acceptance criteria.
   - the same UI is available in any browser at a local address protected by a token
 - **APP-1a (Notifications):** one framework: agents and the engine raise events, and each goes to every channel the user has on. Channels are the computer's own notifications and phone push (APP-2), which arrives with the phone apps.
   - Event types, each on or off: approval needed (also an agent's question), error, task finished (top-level tasks only, including an agent's own updates). Also scheduled run finished. Suggestions come with their feature.
-  - Approvals and errors are time-sensitive, finished tasks normal. The OS Focus settings decide what breaks through. tippi has no quiet hours or digests of its own.
+  - Approvals and errors are time-sensitive, finished tasks normal. The OS Focus settings decide what breaks through. tippi has no quiet hours of its own, and no digests across chats.
   - Every notification opens its chat at the event. Approvals are answered in the chat, never from the banner.
-  - One event, one notification: once resolved (decided, answered, or its chat opened), it is withdrawn.
+  - Approvals, questions and errors: one event, one notification, which always alerts. Once resolved (decided, answered, or its chat opened), it is withdrawn.
+  - Finished tasks and scheduled runs: one notification per chat, summing up what came since the user last opened it: how many updates, the latest, and some before it. Only the first alerts; later ones change it quietly, until the chat is opened. A scheduled run that found nothing new posts its result and marks its chat unread, but doesn't notify. *(Added 2026-12-28, TP-345.)*
   - Mac: grouped per chat, delivered while the window is closed, sound on or off, none for the chat on screen. macOS permission is asked after the user's first message, not in onboarding.
 - **APP-2 (Phone: iPhone and Android):** *(Changed 2026-12-22.)*
   - Native shells around the same web UI, which the phone loads from the newest engine it is paired with and keeps for offline use. iOS 17 and Android 10 or later. Released straight to the App Store and Google Play, from a separate public repo.

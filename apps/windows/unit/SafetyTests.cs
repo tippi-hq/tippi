@@ -45,6 +45,18 @@ public class SafetyTests
     }
 
     [TestMethod]
+    [DataRow("false", false)]
+    [DataRow("true", true)]
+    public void OnlyAQuietNotificationHasNoPopup(string quiet, bool suppressed)
+    {
+        JsonObject line = Json.Object(Json.Read($$"""
+            {"event":"notify","id":"a","type":"scheduled","urgency":"normal","quiet":{{quiet}},"sessionId":"S",
+             "focusId":null,"title":"Ada","body":"2 new updates","sound":false}
+            """));
+        Assert.AreEqual(suppressed, Notifications.Toast(line).SuppressPopup);
+    }
+
+    [TestMethod]
     public void TheNewestEngineRunsUnlessItFailedOrNeedsANewerApp()
     {
         string home = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());

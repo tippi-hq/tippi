@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Message, RunPart, ScheduleRule } from '@tippi/protocol';
+import type { DesktopNotice, Message, RunPart, ScheduleRule } from '@tippi/protocol';
+import { DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,6 +14,7 @@ import { deleteChat } from '../src/chat/delete-chat.js';
 import { KeptAgents } from '../src/cli-agents/kept-agents.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { type Tx, transaction } from '../src/db/transaction.js';
+import { Notifier } from '../src/notifications/notifier.js';
 import { lockChat, recordAnswer } from '../src/permissions/chat-permissions.js';
 import { setPermissionSettings } from '../src/permissions/modes.js';
 import { Artifacts } from '../src/projects/artifacts.js';
@@ -33,6 +35,7 @@ import {
 import { Scheduler } from '../src/schedules/scheduler.js';
 import { scheduleTools } from '../src/schedules/tools.js';
 import type { TaskHandlers } from '../src/tasks/runner.js';
+import { isFinal } from '../src/tasks/task-store.js';
 import { setTeamSettings } from '../src/team/settings.js';
 import { toolCatalog } from '../src/tools/catalog.js';
 import { offlineCodex } from './codex-harness.js';
@@ -56,6 +59,18 @@ const finish = (reason: 'stop' | 'tool-calls') => ({
   finishReason: { unified: reason, raw: undefined },
   usage,
 });
+const call = (toolName: string, input: unknown) =>
+  simulateReadableStream({
+    chunks: [
+      {
+        type: 'tool-call' as const,
+        toolCallId: 'call-1',
+        toolName,
+        input: JSON.stringify(input),
+      },
+      finish('tool-calls'),
+    ],
+  });
 const text = (delta: string) =>
   simulateReadableStream({
     chunks: [
@@ -77,6 +92,10 @@ type ModelPrompt = Parameters<MockLanguageModelV4['doStream']>[0]['prompt'];
 interface ModelState {
   mode: 'ok' | 'broken' | 'hang';
   schedule: unknown;
+  /** What a run posts, instead of "Done.". */
+  says?: string;
+  /** A run says that it found nothing new before it posts. */
+  nothingNew?: boolean;
   /** Runs before each model call, as a tool would have between calls. */
   beforeCall?: () => Promise<void>;
   /** What each model call was sent, when a test reads it. */
@@ -102,21 +121,14 @@ function jobModel(state: ModelState) {
         };
       }
       const all = JSON.stringify(prompt);
-      if (all.includes('Scheduled run of the job')) return { stream: text('Done.') };
+      if (all.includes('Scheduled run of the job')) {
+        if (state.nothingNew && prompt.at(-1)?.role !== 'tool') {
+          return { stream: call('nothing_new', {}) };
+        }
+        return { stream: text(state.says ?? 'Done.') };
+      }
       if (prompt.some((message) => message.role === 'tool')) return { stream: text('Set up.') };
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            {
-              type: 'tool-call' as const,
-              toolCallId: 'call-1',
-              toolName: 'schedule_job',
-              input: JSON.stringify(state.schedule),
-            },
-            finish('tool-calls'),
-          ],
-        }),
-      };
+      return { stream: call('schedule_job', state.schedule) };
     },
   });
 }
@@ -139,8 +151,11 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
 
   beforeEach(async () => {
     state.mode = 'ok';
+    state.schedule = {};
     state.beforeCall = undefined;
     state.prompts = undefined;
+    state.says = undefined;
+    state.nothingNew = undefined;
     clock = movableClock();
     const handlers = new Map<string, TaskHandlers>();
     let fire: Runs['fire'] | undefined;
@@ -1301,5 +1316,234 @@ describe.each(DATABASE_KINDS)('scheduled jobs (%s)', (kind) => {
       context,
     );
     expect((await jobs.get(TENANT, job.id))?.scopeCap?.mode).toBe('manual');
+  });
+
+  describe('notifications', () => {
+    type Notify = Extract<DesktopNotice, { event: 'notify' }>;
+    let notifier: Notifier;
+    let posted: Notify[];
+    /** The tasks whose end went out, which the notifier hears of only after the database has it. */
+    let ended: Set<string>;
+    let stop: () => void;
+    let max: Hired;
+
+    beforeEach(async () => {
+      // Ten past the hour, so no hourly run comes due by itself while a test is at work.
+      clock.advance(HOUR - (clock.now() % HOUR) + HOUR / 6);
+      posted = [];
+      ended = new Set();
+      const { db, events } = harness;
+      notifier = new Notifier({ db, clock, events, agents, chat, approvals });
+      stop = notifier.start(TENANT, (notice) => {
+        if (notice.event === 'notify') posted.push(notice);
+      });
+      events.subscribe(({ event }) => {
+        if (event.type === 'task' && isFinal(event.task)) ended.add(event.task.id);
+      });
+      max = await hire();
+    });
+
+    afterEach(async () => {
+      stop();
+      await notifier.settled();
+    });
+
+    const hourly = (sessionId = max.session.id) =>
+      createJob(max, { kind: 'cron', cron: '0 * * * *' }, { sessionId });
+    const newChat = (title: string) =>
+      transaction(harness.db, (tx) =>
+        chat.createSession(tx, {
+          tenantId: TENANT,
+          projectId: max.session.projectId,
+          agentId: max.agent.id,
+          title,
+        }),
+      );
+    /** Lets the jobs' next runs come due and end, and returns what was posted for them. */
+    const nextRun = async (change: Partial<ModelState> = {}, runsDue = 1): Promise<Notify[]> => {
+      Object.assign(state, { mode: 'ok', nothingNew: undefined, says: undefined }, change);
+      const before = posted.length;
+      const endedBefore = ended.size;
+      await advance(HOUR);
+      await expect.poll(() => ended.size, { timeout: 5000 }).toBe(endedBefore + runsDue);
+      await notifier.settled();
+      return posted.slice(before);
+    };
+
+    /** The user writes, and the agent answers. */
+    const reply = async (content: string) => {
+      const sent = await service.send(TENANT, max.session.id, { content, attachments: [] });
+      await expect.poll(() => ended.has(sent.reply.taskId ?? ''), { timeout: 5000 }).toBe(true);
+      await notifier.settled();
+    };
+    const turnOffFinished = () => {
+      const { types } = DEFAULT_NOTIFICATION_SETTINGS;
+      const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, types: { ...types, finished: false } };
+      return notifier.setSettings(TENANT, settings);
+    };
+
+    it('sums up the unread runs of a chat in one notification, and alerts for the first', async () => {
+      await hourly();
+      expect(await nextRun({ says: 'First email from Acme' })).toEqual([
+        expect.objectContaining({
+          id: `chat:${max.session.id}`,
+          type: 'scheduled',
+          body: 'First email from Acme',
+          quiet: false,
+        }),
+      ]);
+      for (const says of ['Second', 'Third', 'Fourth']) await nextRun({ says });
+      const [fifth] = await nextRun({ says: 'Two new emails\n\nNeither is urgent.' });
+      const [latest] = (await runPosts(max.session.id)).slice(-1);
+      expect(fifth).toMatchObject({
+        id: `chat:${max.session.id}`,
+        focusId: latest?.id,
+        quiet: true,
+      });
+      expect(fifth?.body.split('\n')).toEqual([
+        '5 new updates',
+        'Latest: Two new emails',
+        expect.stringMatching(/^Earlier: Fourth \(.+\)$/),
+        expect.stringMatching(/^Earlier: Third \(.+\)$/),
+      ]);
+      expect(posted.map(({ quiet }) => quiet)).toEqual([false, true, true, true, true]);
+    });
+
+    it('starts again from one, with an alert, once the chat was opened', async () => {
+      await hourly();
+      await nextRun({ says: 'First' });
+      await nextRun({ says: 'Second' });
+      await chat.markSeen(TENANT, max.session.id);
+      expect(await nextRun({ says: 'Third' })).toMatchObject([{ body: 'Third', quiet: false }]);
+      expect(await nextRun({ says: 'Fourth' })).toMatchObject([
+        { body: expect.stringMatching(/^2 new updates\nLatest: Fourth\nEarlier: Third/) },
+      ]);
+    });
+
+    it('still knows what is unread after the engine restarts', async () => {
+      await notifier.setSettings(TENANT, { ...DEFAULT_NOTIFICATION_SETTINGS, sound: true });
+      await hourly();
+      expect(await nextRun({ says: 'First' })).toMatchObject([{ sound: true, quiet: false }]);
+      posted = [];
+      const { db, events } = harness;
+      const restarted = new Notifier({ db, clock, events, agents, chat, approvals });
+      const after: DesktopNotice[] = [];
+      const stopRestarted = restarted.start(TENANT, (notice) => after.push(notice));
+      await nextRun({ says: 'Second' });
+      stopRestarted();
+      await restarted.settled();
+      expect(after.filter(({ event }) => event === 'notify')).toMatchObject([
+        { body: expect.stringContaining('2 new updates'), sound: false, quiet: true },
+      ]);
+    });
+
+    it('posts a run that found nothing new and marks its chat unread, without notifying', async () => {
+      await hourly();
+      expect(await nextRun({ says: 'No new emails.', nothingNew: true })).toEqual([]);
+      const [post] = await runPosts(max.session.id);
+      expect(post).toMatchObject({ content: 'No new emails.', status: 'complete' });
+      expect((await chat.getSession(TENANT, max.session.id))?.unread).toBe(true);
+      // Nor does it count: the first with news alerts, and the next makes two.
+      expect(await nextRun({ says: 'First' })).toMatchObject([{ body: 'First', quiet: false }]);
+      expect(await nextRun({ nothingNew: true })).toEqual([]);
+      const [second] = await nextRun({ says: 'Second' });
+      expect(second?.body).toMatch(/^2 new updates\nLatest: Second\nEarlier: First/);
+    });
+
+    it('sums up a teammate’s answer rather than the reply that waited for it', async () => {
+      await hourly();
+      await nextRun({ says: 'First' });
+      const [second] = await runTasks().then((tasks) => tasks.slice(-1));
+      await transaction(harness.db, (tx) =>
+        chat.insertMessage(tx, {
+          tenantId: TENANT,
+          sessionId: max.session.id,
+          author: 'agent',
+          agentId: max.agent.id,
+          taskId: second?.id ?? null,
+          replyTo: null,
+          content: 'Bea says: it shipped',
+          attachments: [],
+          status: 'complete',
+        }),
+      );
+      const [notice] = await nextRun({ says: 'Second' });
+      expect(notice?.body).toMatch(/^2 new updates\nLatest: Second\nEarlier: Bea says: it shipped/);
+    });
+
+    it('starts again from one when the user writes, also after the clock was set back', async () => {
+      await turnOffFinished();
+      await hourly();
+      await nextRun({ says: 'First' });
+      // News can put a chat ahead of the clock: by a moment, or more once the clock is set back.
+      const ahead = clock.now() + 3 * HOUR;
+      await harness.db.kysely
+        .updateTable('sessions')
+        .set({ updated_at: ahead })
+        .where('id', '=', max.session.id)
+        .execute();
+      await harness.db.kysely
+        .updateTable('messages')
+        .set({ news_at: ahead })
+        .where('news_at', 'is not', null)
+        .execute();
+      await nextRun({ says: 'Second' });
+      await reply('Thanks');
+      expect(await nextRun({ says: 'Third' })).toMatchObject([{ body: 'Third', quiet: false }]);
+    });
+
+    it('alerts for every failed run, apart from the updates', async () => {
+      const job = await hourly();
+      await nextRun({ says: 'First' });
+      const failures: Notify[] = [];
+      for (let count = 0; count < 3; count++) {
+        // Paused while it runs, a job's failed run isn't tried again: it failed for good.
+        state.beforeCall = async () => {
+          await harness.db.kysely
+            .updateTable('scheduled_jobs')
+            .set({ status: 'paused' })
+            .where('id', '=', job.id)
+            .execute();
+        };
+        failures.push(...(await nextRun({ mode: 'broken' })));
+        state.beforeCall = undefined;
+        await harness.db.kysely
+          .updateTable('scheduled_jobs')
+          .set({ status: 'active' })
+          .where('id', '=', job.id)
+          .execute();
+      }
+      expect(failures).toMatchObject(
+        Array(3).fill({ type: 'error', urgency: 'time-sensitive', quiet: false }),
+      );
+      const ids = failures.map(({ id }) => id);
+      expect(new Set(ids).size).toBe(3);
+      // A run that works again leaves them alone, and doesn't count them.
+      const [next] = await nextRun({ says: 'Second' });
+      expect(ids).not.toContain(next?.id);
+      expect(next).toMatchObject({ body: expect.stringContaining('2 new updates'), quiet: true });
+    });
+
+    it('keeps the updates of each chat apart', async () => {
+      const other = await newChat('Other');
+      await hourly();
+      await hourly(other.id);
+      const first = await nextRun({}, 2);
+      expect(new Set(first.map(({ id }) => id))).toEqual(
+        new Set([`chat:${max.session.id}`, `chat:${other.id}`]),
+      );
+      expect(first.map(({ quiet }) => quiet)).toEqual([false, false]);
+    });
+
+    it('counts replies too, unless the user turned those off', async () => {
+      await turnOffFinished();
+      await reply('Hi');
+      expect(posted).toEqual([]);
+      await hourly();
+      expect(await nextRun({ says: 'First' })).toMatchObject([{ body: 'First', quiet: false }]);
+      await notifier.setSettings(TENANT, DEFAULT_NOTIFICATION_SETTINGS);
+      const [second] = await nextRun({ says: 'Second' });
+      expect(second?.body).toContain('3 new updates');
+    });
   });
 });

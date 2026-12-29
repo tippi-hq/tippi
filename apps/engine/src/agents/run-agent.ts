@@ -19,8 +19,9 @@ import { releaseGate } from '../tasks/release-gate.js';
 import type { TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
-import type { ToolCatalog } from '../tools/catalog.js';
+import { type ToolCatalog, uniqueTools } from '../tools/catalog.js';
 import { SEES_IMAGES } from '../tools/run-tool.js';
+import type { EngineTool } from '../tools/tool.js';
 import { modelChain } from './model-chain.js';
 import { ModelFailure } from './model-failure.js';
 import type { OnStep } from './steps.js';
@@ -48,11 +49,15 @@ export interface RunAgentOptions {
   messages: ModelMessage[];
   /** Without tools, e.g. for a decision. Default: the task's tools. */
   withTools?: boolean;
+  /** Tools for this kind of task alone, beside those its scope grants. */
+  ownTools?: readonly EngineTool[];
   onDelta?(delta: string): void;
   /** Each agent-loop turn's text, replayed ones included. */
   onTurn?(turnNumber: number, text: string): void;
-  /** Its thoughts, plan and tool calls as they happen. */
+  /** Its thoughts, plan and tool calls as they happen, those replayed from the journal included. */
   onStep?: OnStep;
+  /** A model starts on the reply: the first, or another once that failed. */
+  onModel?(): void;
   /** A CLI agent starts waiting inside its run for the user's decision. */
   onHold?(): Promise<void>;
   /** A CLI agent waited inside its run for the user's decision, and carries on now. */
@@ -77,7 +82,10 @@ export async function runAgent(
   options: RunAgentOptions,
 ): Promise<string> {
   const { task } = context;
-  const allTools = options.withTools === false ? [] : await deps.tools(task);
+  const allTools =
+    options.withTools === false
+      ? []
+      : uniqueTools([...(options.ownTools ?? []), ...(await deps.tools(task))]);
   const news = await teamNews(deps.db, task.tenantId, task.projectId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});
@@ -120,6 +128,7 @@ export async function runAgent(
   };
 
   const runOn = async (target: ModelTarget, taken: MediaTaken): Promise<string> => {
+    options.onModel?.();
     // Local models mostly read text only, and an image or PDF would fail the whole reply.
     const textOnly = LocalSourceKind.safeParse(target.kind).success;
     const media = textOnly ? 'none' : taken;

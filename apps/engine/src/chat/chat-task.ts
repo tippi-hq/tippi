@@ -49,6 +49,8 @@ const REPLY_ENDING = 'reply-ending';
 const ARTIFACTS_CHECKED = 'artifacts-checked';
 /** The message the reply ended in: after an approval, a later one than the first. */
 const REPLY_MESSAGE = 'reply-message';
+/** The tool a scheduled run says with that it found nothing new, and the step that records it. */
+export const NOTHING_NEW = 'nothing_new';
 
 /** Archived chats take no new work; what was already running finishes. */
 export const ARCHIVED = 'This chat is archived';
@@ -439,7 +441,15 @@ export async function releaseReply(deps: ChatDeps, context: StageContext): Promi
     const reply = await deps.chat.getMessage(task.tenantId, replyId);
     return { kind: 'fail', reason: reply?.content || 'The reply failed.' };
   }
-  const result = ending === 'question' ? { replyId, question: true } : { replyId };
+  // A teammate's answer posted above is news, whatever the agent found before it came.
+  const nothingNew =
+    requests.outcomes.length === 0 &&
+    recordedStep(context.journal, 'work', NOTHING_NEW, z.boolean()) === true;
+  const result = {
+    replyId,
+    ...(ending === 'question' && { question: true }),
+    ...(nothingNew && { nothingNew }),
+  };
   return { kind: 'done', result, note: 'Reply posted' };
 }
 
@@ -448,6 +458,7 @@ export interface ReplyPromptResult {
   message: Message;
   instructions: string;
   messages: ModelMessage[];
+  ownTools?: RunAgentOptions['ownTools'];
   cliResume?: RunAgentOptions['cliResume'];
 }
 
@@ -531,12 +542,20 @@ export async function writeReply(
   const replies = await ReplyMessages.open(deps, context, message, replyId);
   let content: string | undefined;
   let ending: ReplyEnding = 'answer';
+  let nothingNew = false;
   try {
     const text = await runAgent(deps, context, agent, {
       ...options,
+      // What a model that failed said doesn't hold for the one that wrote the reply.
+      onModel: () => {
+        nothingNew = false;
+      },
       onDelta: (delta) => replies.delta(delta),
       onTurn: (number, turnText) => replies.turn(number, turnText),
-      onStep: (step) => replies.step(step),
+      onStep: (step) => {
+        if (step.type === 'tool' && step.tool === NOTHING_NEW) nothingNew = step.state === 'done';
+        replies.step(step);
+      },
       onHold: () => replies.hold(),
       onDecided: () => replies.next(),
     });
@@ -560,5 +579,6 @@ export async function writeReply(
   await replies.stopLeftovers();
   await context.step(REPLY_MESSAGE, z.string(), async () => replies.id);
   await context.step(REPLY_ENDING, ReplyEnding, async () => ending);
+  await context.step(NOTHING_NEW, z.boolean(), async () => nothingNew);
   return { kind: 'advance', note: `Wrote a reply using ${replies.toolCalls} tool calls` };
 }

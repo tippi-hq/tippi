@@ -378,6 +378,18 @@ describe('engine API v1', () => {
     expect(badServer.statusCode).toBe(400);
   });
 
+  it('takes a connector’s sign-in back from the browser, which has no session', async () => {
+    const back = (query: string) =>
+      inject('GET', `/connectors/sign-in${query}`, { host: `localhost:${PORT}` });
+    const unknown = await back('?state=%3Cscript%3E&code=stolen');
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.headers['content-type']).toContain('text/html');
+    expect(unknown.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(unknown.body).toContain('The sign-in didn’t work');
+    expect(unknown.body).not.toContain('script>');
+    expect((await back('')).body).toContain('The sign-in didn’t work');
+  });
+
   it('starts installing Codex when it is added, and says so', async () => {
     expect((await inject('GET', '/v1/models/codex')).json()).toEqual({ state: 'missing' });
     const added = await inject('POST', '/v1/models/sources', auth, { kind: 'codex' });

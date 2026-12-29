@@ -18,6 +18,7 @@ import { PreferencesController } from './preferences.controller.js';
 import { ProjectsController } from './projects.controller.js';
 import { SandboxController } from './sandbox.controller.js';
 import { ScheduledJobsController } from './scheduled-jobs.controller.js';
+import { SignInController } from './sign-in.controller.js';
 import { TasksController } from './tasks.controller.js';
 import { UpdatesController } from './updates.controller.js';
 import { UploadsController } from './uploads.controller.js';
@@ -41,6 +42,7 @@ export function appModule(engine: Engine): DynamicModule {
       SandboxController,
       MemoryController,
       ConnectorsController,
+      SignInController,
       NotificationsController,
       PreferencesController,
       PhoneNotificationsController,

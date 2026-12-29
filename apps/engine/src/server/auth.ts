@@ -16,7 +16,10 @@ export interface RequestFacts {
 export type AuthDecision =
   { kind: 'allow' } | { kind: 'bootstrap' } | { kind: 'deny'; status: 401 | 403; reason: string };
 
-/** Paths served without the token: the static UI shell holds no data but the theme's name. */
+/**
+ * Paths served without the token: the static UI shell holds no data but the theme's name, and a
+ * connector's sign-in comes back with a secret of its own.
+ */
 function isPublicAsset(method: string, path: string): boolean {
   return method === 'GET' && !path.startsWith('/v1/');
 }

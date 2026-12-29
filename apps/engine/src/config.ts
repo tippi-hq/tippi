@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { COMPOSIO_URL } from './connectors/composio.js';
+import { REGISTRY_URL } from './connectors/registry.js';
 
 const Env = z.object({
   HOME: z.string().min(1).optional(),
@@ -16,6 +17,7 @@ const Env = z.object({
   TIPPI_ROLES_DIR: z.string().min(1).optional(),
   TIPPI_PARENT_PID: z.coerce.number().int().positive().optional(),
   TIPPI_COMPOSIO_URL: z.url().default(COMPOSIO_URL),
+  TIPPI_REGISTRY_URL: z.url().default(REGISTRY_URL),
   // The app passes the release it runs; an engine started any other way is not a release.
   TIPPI_VERSION: z.string().min(1).default('dev'),
   TIPPI_BUILD: z.coerce.number().int().nonnegative().default(0),
@@ -48,6 +50,8 @@ export interface EngineConfig {
   parentPid: number | undefined;
   /** Composio's API; the relay will take its place by default (CON-1). */
   composioUrl: string;
+  /** The tippi Registry's list of ready-made connectors (CON-6). */
+  registryUrl: string;
   /** This engine's release, and the app's when the app started it. */
   release: { version: string; build: number; shellBuild: number | undefined };
   /** The updater started the app: whichever app this is now, the install wasn't cut short. */
@@ -93,6 +97,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
     rolesDir: vars.TIPPI_ROLES_DIR ?? fileURLToPath(new URL('../../../roles', import.meta.url)),
     parentPid: vars.TIPPI_PARENT_PID,
     composioUrl: vars.TIPPI_COMPOSIO_URL,
+    registryUrl: vars.TIPPI_REGISTRY_URL,
     pushUrl: vars.TIPPI_PUSH_URL,
     release: {
       version: vars.TIPPI_VERSION,

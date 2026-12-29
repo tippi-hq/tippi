@@ -6,8 +6,9 @@ import { ApprovalError } from '../chat/approvals.js';
 import { ChatError } from '../chat/chat-task.js';
 import { CliMissingError } from '../cli-agents/cli-agents.js';
 import { ComposioError } from '../connectors/composio.js';
-import { ConnectorError } from '../connectors/connectors.js';
+import { ConnectorError } from '../connectors/connector-error.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
+import { RegistryError } from '../connectors/registry.js';
 import { SourceAuthError } from '../models/discovery.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
 import { PhoneError } from '../phones/phone-error.js';
@@ -61,7 +62,7 @@ function statusFor(error: unknown): number | undefined {
   if (error instanceof ComposioError) {
     return error.status === 401 || error.status === 403 ? 400 : 502;
   }
-  if (error instanceof McpUnreachableError) return 502;
+  if (error instanceof McpUnreachableError || error instanceof RegistryError) return 502;
   if (error instanceof NotHandedOver) return 409;
   if (error instanceof PhoneError) return error.code === 'not-found' ? 404 : 502;
   if (error instanceof UploadError) return error.code === 'conflict' ? 409 : 413;

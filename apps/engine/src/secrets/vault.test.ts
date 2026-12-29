@@ -22,6 +22,13 @@ describe('vault', () => {
     expect(await new Vault(db, keychain, 'install', systemClock).get('t1', id)).toBe(
       'sk-ant-secret',
     );
+    // Since a restart, it hasn't read the master key yet.
+    const restarted = new Vault(db, keychain, 'install', systemClock);
+    await transaction(db, (tx) => restarted.replace(tx, 't1', id, 'sk-ant-newer'));
+    expect(await vault.get('t1', id)).toBe('sk-ant-newer');
+    await expect(
+      transaction(db, (tx) => vault.replace(tx, 't2', id, 'sk-ant-other')),
+    ).rejects.toThrow('not found');
     // Bound to its tenant: another tenant can't open it, nor can another master key.
     await expect(vault.get('t2', id)).rejects.toThrow();
     await expect(

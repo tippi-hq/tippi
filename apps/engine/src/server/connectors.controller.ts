@@ -15,9 +15,11 @@ import {
   AddMcpServer,
   type ComposioSetup,
   type Connector,
+  ConnectRegistry,
   type ConnectStarted,
   ConnectToolkit,
   Id,
+  type RegistryList,
   SetComposioKey,
   type Toolkit,
   UpdateConnector,
@@ -80,6 +82,24 @@ export class ConnectorsController {
   connect(@Body() body: unknown): Promise<ConnectStarted> {
     const { toolkit, projectId } = parseInput(ConnectToolkit, body);
     return this.engine.connectors.connect(this.engine.tenantId, toolkit, projectId);
+  }
+
+  @Get('registry')
+  registry(): Promise<RegistryList> {
+    return this.engine.connectors.registry();
+  }
+
+  @Post('registry/connect')
+  connectRegistry(@Body() body: unknown): Promise<Connector> {
+    return this.engine.connectors.connectRegistry(
+      this.engine.tenantId,
+      parseInput(ConnectRegistry, body),
+    );
+  }
+
+  @Post(':id/sign-in')
+  signIn(@Param('id') id: string): Promise<Connector> {
+    return this.engine.connectors.signIn(this.engine.tenantId, parseInput(Id, id));
   }
 
   @Post('mcp')

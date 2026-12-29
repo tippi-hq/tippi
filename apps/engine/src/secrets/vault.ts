@@ -53,6 +53,20 @@ export class Vault {
     return unseal(key, `${tenantId}:${id}`, row.ciphertext);
   }
 
+  /** Put a new value in place of an entry's old one. */
+  async replace(tx: Tx, tenantId: string, id: string, plaintext: string): Promise<void> {
+    const updated = await tx.db
+      .updateTable('secrets')
+      .set({
+        ciphertext: seal(await this.#sealingKey(tx), `${tenantId}:${id}`, plaintext),
+        updated_at: this.clock.now(),
+      })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (updated.numUpdatedRows === 0n) throw new Error(`Secret ${id} not found`);
+  }
+
   async delete(tx: Tx, tenantId: string, id: string): Promise<void> {
     await tx.db
       .deleteFrom('secrets')

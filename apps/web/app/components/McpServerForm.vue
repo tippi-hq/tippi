@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { AddMcpServer } from '@tippi/protocol';
+import type { AddMcpServer, Connector } from '@tippi/protocol';
 
 const platform = platformWords();
 /** Add any MCP server, by URL or by a command run on this Mac (CON-3). */
-const emit = defineEmits<{ added: [] }>();
+const emit = defineEmits<{ added: [Connector] }>();
 
 const tippi = useTippi();
 const toast = useToast();
@@ -54,9 +54,9 @@ function input(): AddMcpServer {
 async function add() {
   busy.value = true;
   try {
-    await tippi.connectors.addMcpServer(input());
+    const connector = await tippi.connectors.addMcpServer(input());
     Object.assign(form, { name: '', url: '', token: '', headers: '', command: '', args: '', env: '' });
-    emit('added');
+    emit('added', connector);
   } catch (error) {
     toast.add({ title: 'Could not add it', description: errorMessage(error), color: 'error' });
   } finally {
@@ -79,7 +79,7 @@ async function add() {
       <UFormField label="URL">
         <UInput v-model="form.url" placeholder="https://…/mcp" class="w-full" />
       </UFormField>
-      <UFormField label="Bearer token" hint="Optional">
+      <UFormField label="Bearer token" hint="Optional: without one, you sign in if the server asks">
         <UInput v-model="form.token" type="password" autocomplete="off" class="w-full" />
       </UFormField>
       <UFormField label="Other headers" hint="Optional, one “Name: value” per line">

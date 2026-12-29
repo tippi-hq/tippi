@@ -17,6 +17,8 @@ import { ToolGrants } from './cli-agents/tool-grants.js';
 import { type Clock, systemClock } from './clock.js';
 import type { EngineConfig } from './config.js';
 import { Connectors } from './connectors/connectors.js';
+import { SIGN_IN_PATH } from './connectors/mcp-servers.js';
+import { Registry } from './connectors/registry.js';
 import { type Db, openDatabase } from './db/database.js';
 import { EngineEvents } from './events.js';
 import { type Install, loadInstall } from './install.js';
@@ -366,6 +368,13 @@ export class Engine {
       clock,
       projects,
       composioUrl: config.composioUrl,
+      registry: new Registry({
+        url: config.registryUrl,
+        file: join(config.home, 'registry.json'),
+        clock,
+      }),
+      // By name, not address: some servers accept only that for an app on the user's computer.
+      signInReturnUrl: () => `http://localhost:${port.value}${SIGN_IN_PATH}`,
     });
     const zone = { value: systemTimeZone() };
     const jobs = new JobStore({ db, clock, queue, events, zone: () => zone.value });

@@ -12,7 +12,8 @@ import { CHAT_TASK, ChatService, chatHandlers } from '../src/chat/chat-task.js';
 import { ToolGrants } from '../src/cli-agents/tool-grants.js';
 import { systemClock } from '../src/clock.js';
 import { ComposioError } from '../src/connectors/composio.js';
-import { accountNames, Connectors, freeLabel } from '../src/connectors/connectors.js';
+import { accountNames, Connectors } from '../src/connectors/connectors.js';
+import { freeLabel } from '../src/connectors/rows.js';
 import { newId } from '../src/ids.js';
 import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
@@ -23,7 +24,13 @@ import type { StageHandlers } from '../src/tasks/runner.js';
 import { type ToolCatalog, toolCatalog } from '../src/tools/catalog.js';
 import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
-import { COMPOSIO_KEY, COMPOSIO_URL, fakeComposio, fakeMcpServer } from './fake-connectors.js';
+import {
+  COMPOSIO_KEY,
+  COMPOSIO_URL,
+  emptyRegistry,
+  fakeComposio,
+  fakeMcpServer,
+} from './fake-connectors.js';
 import { createHarness, type Harness } from './harness.js';
 import { testProjects } from './projects-harness.js';
 import { sandboxDeps } from './sandbox-harness.js';
@@ -113,6 +120,8 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       vault,
       clock: systemClock,
       composioUrl: COMPOSIO_URL,
+      registry: emptyRegistry,
+      signInReturnUrl: () => 'http://localhost:1/connectors/sign-in',
       fetch: composio.fetch,
     });
     tools = toolCatalog([], (tenantId, projectId, keys) =>
@@ -211,6 +220,8 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       vault: new Vault(harness.db, keychain, 'test', systemClock),
       clock: systemClock,
       composioUrl: COMPOSIO_URL,
+      registry: emptyRegistry,
+      signInReturnUrl: () => 'http://localhost:1/connectors/sign-in',
       fetch: composio.fetch,
     });
     await restarted.setComposioKey(TENANT, COMPOSIO_KEY);

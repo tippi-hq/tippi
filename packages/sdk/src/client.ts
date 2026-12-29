@@ -14,6 +14,7 @@ import {
   CodexStatus,
   ComposioSetup,
   Connector,
+  type ConnectRegistry,
   ConnectStarted,
   type ConnectToolkit,
   type DecideApproval,
@@ -38,6 +39,7 @@ import {
   PhonesStatus,
   Project,
   ProjectEntry,
+  RegistryList,
   RoleSummary,
   ScheduledJob,
   SearchHit,
@@ -323,6 +325,13 @@ export class TippiClient {
       this.#request(ConnectStarted, 'POST', '/v1/connectors/composio/connect', input),
     addMcpServer: (input: AddMcpServer) =>
       this.#request(Connector, 'POST', '/v1/connectors/mcp', input),
+    /** Ready-made MCP servers from the tippi Registry. */
+    registry: () => this.#request(RegistryList, 'GET', '/v1/connectors/registry'),
+    /** Pending when the server wants a sign-in: open its `signInUrl` in the browser. */
+    connectRegistry: (input: ConnectRegistry) =>
+      this.#request(Connector, 'POST', '/v1/connectors/registry/connect', input),
+    /** Sign in to an MCP server again, keeping the account. */
+    signIn: (id: string) => this.#request(Connector, 'POST', `/v1/connectors/${id}/sign-in`),
   };
 
   scheduledJobs = {

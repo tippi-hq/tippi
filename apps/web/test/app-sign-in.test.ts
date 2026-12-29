@@ -1,6 +1,6 @@
 import type { Connector } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appSignIn, signInWindow } from '../app/composables/appSignIn.js';
+import { appSignIn, mcpSignIn, signInWindow } from '../app/composables/appSignIn.js';
 
 vi.stubGlobal('errorMessage', (error: unknown) => (error instanceof Error ? error.message : ''));
 
@@ -38,7 +38,7 @@ function setup(existing: Connector[] = []) {
     connectors,
     browser,
     shown,
-    signIn: appSignIn(connectors, browser),
+    signIn: appSignIn(connectors, browser, connectors.connect),
   };
 }
 
@@ -48,7 +48,7 @@ afterEach(() => void vi.useRealTimers());
 describe('signing in to an app', () => {
   it('waits for the browser, then closes its window and gives the account', async () => {
     const { engine, browser, shown, signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(POLL_MS * 3);
     expect(shown.map((each) => each.url)).toEqual([URL]);
     expect(signIn.step.value).toBe('waiting');
@@ -62,7 +62,7 @@ describe('signing in to an app', () => {
 
   it('still connects when the user finishes and closes the window first', async () => {
     const { engine, shown, signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     shown[0]?.gone();
     expect(signIn.step.value).toBe('left');
@@ -71,9 +71,16 @@ describe('signing in to an app', () => {
     expect(await result).toMatchObject({ status: 'active' });
   });
 
+  it('connects an MCP server that wants no sign-in at once, without a window', async () => {
+    const { connectors, browser } = setup();
+    const signIn = appSignIn(connectors, browser, async () => mcpSignIn(connector('active')));
+    expect(await signIn.start()).toMatchObject({ status: 'active' });
+    expect(browser.open).not.toHaveBeenCalled();
+  });
+
   it('opens the same page again, and ignores the window it replaced', async () => {
     const { connectors, shown, signIn } = setup();
-    void signIn.start('gmail');
+    void signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     signIn.show();
     shown[0]?.gone();
@@ -84,7 +91,7 @@ describe('signing in to an app', () => {
 
   it('says so when the sign-in fails, and closes the window', async () => {
     const { engine, browser, signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     engine.status = 'failed';
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(await result).toBeUndefined();
@@ -94,7 +101,7 @@ describe('signing in to an app', () => {
 
   it('gives up after ten minutes', async () => {
     const { signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + POLL_MS);
     expect(await result).toBeUndefined();
     expect(signIn.step.value).toBe('failed');
@@ -103,7 +110,7 @@ describe('signing in to an app', () => {
   it('keeps asking when one check fails', async () => {
     const { engine, connectors, signIn } = setup();
     connectors.refresh.mockRejectedValueOnce(new Error('Composio is down'));
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(signIn.problem.value).toBe('Composio is down');
     expect(signIn.step.value).toBe('waiting');
@@ -116,7 +123,7 @@ describe('signing in to an app', () => {
   it('can be started again when the sign-in page could not be made', async () => {
     const { connectors, browser, signIn } = setup();
     connectors.connect.mockRejectedValueOnce(new Error('Composio: no such toolkit'));
-    expect(await signIn.start('gmail')).toBeUndefined();
+    expect(await signIn.start()).toBeUndefined();
     expect(signIn.step.value).toBe('ready');
     expect(signIn.problem.value).toBe('Composio: no such toolkit');
     expect(browser.open).not.toHaveBeenCalled();
@@ -124,7 +131,7 @@ describe('signing in to an app', () => {
 
   it('closes the window and takes the account back when cancelled', async () => {
     const { connectors, browser, signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     await signIn.cancel();
     await vi.advanceTimersByTimeAsync(POLL_MS);
@@ -135,7 +142,7 @@ describe('signing in to an app', () => {
 
   it('keeps an account the user finished connecting, even after giving up on it', async () => {
     const { engine, connectors, signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + POLL_MS);
     await result;
     engine.status = 'active';
@@ -145,16 +152,16 @@ describe('signing in to an app', () => {
 
   it('finds, on trying again, that the user had finished after all', async () => {
     const { engine, connectors, signIn } = setup();
-    void signIn.start('gmail');
+    void signIn.start();
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + POLL_MS);
     engine.status = 'active';
-    expect(await signIn.start('gmail')).toMatchObject({ status: 'active' });
+    expect(await signIn.start()).toMatchObject({ status: 'active' });
     expect(connectors.connect).toHaveBeenCalledOnce();
   });
 
   it('takes the account back even when Composio can’t say how it is', async () => {
     const { connectors, signIn } = setup();
-    void signIn.start('gmail');
+    void signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     connectors.refresh.mockRejectedValueOnce(new Error('Composio is down'));
     connectors.list.mockResolvedValueOnce([connector('pending')]);
@@ -164,7 +171,7 @@ describe('signing in to an app', () => {
 
   it('keeps an account tippi already knows is connected when Composio can’t say', async () => {
     const { connectors, signIn } = setup();
-    void signIn.start('gmail');
+    void signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     connectors.refresh.mockRejectedValueOnce(new Error('Composio is down'));
     connectors.list.mockResolvedValueOnce([connector('active')]);
@@ -175,7 +182,7 @@ describe('signing in to an app', () => {
   it('says nothing about a check that fails after cancelling', async () => {
     const { connectors, signIn } = setup();
     const check = Promise.withResolvers<Connector[]>();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     connectors.refresh.mockReturnValueOnce(check.promise);
     await vi.advanceTimersByTimeAsync(POLL_MS);
     const cancelled = signIn.cancel();
@@ -188,7 +195,7 @@ describe('signing in to an app', () => {
 
   it('keeps an account from before that it was trying again', async () => {
     const { connectors, signIn } = setup([connector('failed')]);
-    void signIn.start('gmail');
+    void signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     await signIn.cancel();
     expect(connectors.remove).not.toHaveBeenCalled();
@@ -196,11 +203,11 @@ describe('signing in to an app', () => {
 
   it('takes back a failed account when trying again fails too', async () => {
     const { engine, connectors, signIn } = setup();
-    void signIn.start('gmail');
+    void signIn.start();
     engine.status = 'failed';
     await vi.advanceTimersByTimeAsync(POLL_MS);
     connectors.connect.mockRejectedValueOnce(new Error('offline'));
-    await signIn.start('gmail');
+    await signIn.start();
     await signIn.cancel();
     expect(connectors.remove).toHaveBeenCalledExactlyOnceWith(connector('failed').id);
   });
@@ -209,7 +216,7 @@ describe('signing in to an app', () => {
     const { connectors, signIn } = setup();
     const removal = Promise.withResolvers<void>();
     connectors.remove.mockReturnValueOnce(removal.promise);
-    void signIn.start('gmail');
+    void signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     const done = vi.fn();
     const cancelled = signIn.cancel().then(done);
@@ -226,7 +233,7 @@ describe('signing in to an app', () => {
       const { connectors, browser, signIn } = setup();
       const asked = Promise.withResolvers<Awaited<ReturnType<typeof connectors.connect>>>();
       connectors.connect.mockReturnValueOnce(asked.promise);
-      const result = signIn.start('gmail');
+      const result = signIn.start();
       await vi.advanceTimersByTimeAsync(0);
       const ended = signIn[end]();
       asked.resolve({ connector: connector('pending'), redirectUrl: URL });
@@ -240,7 +247,7 @@ describe('signing in to an app', () => {
 
   it('leaves the window and the account alone when the user goes to another page', async () => {
     const { connectors, browser, signIn } = setup();
-    const result = signIn.start('gmail');
+    const result = signIn.start();
     await vi.advanceTimersByTimeAsync(0);
     await signIn.leave();
     await vi.advanceTimersByTimeAsync(POLL_MS);

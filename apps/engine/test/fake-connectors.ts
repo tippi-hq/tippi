@@ -1,4 +1,10 @@
-import { createServer, type IncomingHttpHeaders } from 'node:http';
+import { createHash } from 'node:crypto';
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -96,8 +102,23 @@ export function fakeComposio() {
   return { fetch, state };
 }
 
+/** A registry that offers nothing. */
+export const emptyRegistry = {
+  list: async () => ({ categories: [], connectors: [] }),
+  entry: async () => undefined,
+};
+
+/** Answers a request before the MCP server does; false leaves it to the server. */
+type AnswerFirst = (
+  request: IncomingMessage,
+  response: ServerResponse,
+  body: string,
+) => Promise<boolean> | boolean;
+
 /** A streamable-HTTP MCP server with one read-only tool and one that changes things. */
-export async function fakeMcpServer() {
+export async function fakeMcpServer(answer?: AnswerFirst) {
+  /** What it says of its tools: that looking a ticket up only reads, and that it has the other. */
+  const says = { lookupReads: true, canCreate: true };
   const seen: IncomingHttpHeaders[] = [];
   const server = createServer((request, response) => {
     let raw = '';
@@ -105,6 +126,7 @@ export async function fakeMcpServer() {
       raw += chunk.toString('utf8');
     });
     request.on('end', async () => {
+      if (await answer?.(request, response, raw)) return;
       seen.push(request.headers);
       const mcp = new Server({ name: 'tracker', version: '1' }, { capabilities: { tools: {} } });
       mcp.setRequestHandler(ListToolsRequestSchema, () => ({
@@ -113,13 +135,17 @@ export async function fakeMcpServer() {
             name: 'lookup',
             description: 'Look up a ticket',
             inputSchema: { type: 'object', properties: { id: { type: 'string' } } },
-            annotations: { readOnlyHint: true },
+            annotations: { readOnlyHint: says.lookupReads },
           },
-          {
-            name: 'create_ticket',
-            description: 'Create a ticket',
-            inputSchema: { type: 'object', properties: { title: { type: 'string' } } },
-          },
+          ...(says.canCreate
+            ? [
+                {
+                  name: 'create_ticket',
+                  description: 'Create a ticket',
+                  inputSchema: { type: 'object', properties: { title: { type: 'string' } } },
+                },
+              ]
+            : []),
         ],
       }));
       mcp.setRequestHandler(CallToolRequestSchema, (call) => ({
@@ -145,6 +171,85 @@ export async function fakeMcpServer() {
   return {
     url: `http://127.0.0.1:${port}/mcp`,
     seen,
+    says,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
+}
+
+/** An MCP server that answers only someone signed in, with its own OAuth server. */
+export async function fakeSignInServer() {
+  const state = {
+    /** The only access token it takes now. */
+    token: 'access-1',
+    /** Works once, as many servers have it. */
+    refreshToken: 'refresh-1',
+    refreshes: 0,
+    issuer: '',
+    /** The page is told this challenge when it asks for a token. */
+    challenge: '',
+    registered: [] as Record<string, unknown>[],
+    /** Whether anyone may see its tools, and only calling one takes a sign-in. */
+    listsToAnyone: false,
+    /** What else happens while tippi registers. */
+    onRegister: async () => {},
+    /** What else happens while it hands out a token. */
+    onToken: async () => {},
+  };
+  const answer: AnswerFirst = async (request, response, body) => {
+    const origin = `http://${request.headers.host}`;
+    const path = new URL(request.url ?? '/', origin).pathname;
+    const json = (value: unknown, status = 200) => {
+      response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      return true;
+    };
+    if (path === '/.well-known/oauth-protected-resource/mcp') {
+      return json({ resource: `${origin}/mcp`, authorization_servers: [origin] });
+    }
+    if (path === '/.well-known/oauth-authorization-server') {
+      return json({
+        issuer: state.issuer || origin,
+        authorization_endpoint: `${origin}/authorize`,
+        token_endpoint: `${origin}/token`,
+        registration_endpoint: `${origin}/register`,
+        response_types_supported: ['code'],
+        code_challenge_methods_supported: ['S256'],
+        token_endpoint_auth_methods_supported: ['none'],
+        authorization_response_iss_parameter_supported: true,
+      });
+    }
+    if (path === '/register') {
+      const client = JSON.parse(body);
+      state.registered.push(client);
+      await state.onRegister();
+      return json({ ...client, client_id: 'client-1' }, 201);
+    }
+    if (path === '/token') {
+      const form = new URLSearchParams(body);
+      await state.onToken();
+      if (form.get('grant_type') === 'refresh_token') {
+        if (form.get('refresh_token') !== state.refreshToken) {
+          return json({ error: 'invalid_grant' }, 400);
+        }
+        state.refreshes += 1;
+        state.token = `access-${state.refreshes + 1}`;
+        state.refreshToken = `refresh-${state.refreshes + 1}`;
+      } else {
+        const verifier = createHash('sha256').update(form.get('code_verifier') ?? '');
+        const isProven = verifier.digest('base64url') === state.challenge;
+        if (form.get('code') !== 'code-1' || !isProven) {
+          return json({ error: 'invalid_grant' }, 400);
+        }
+      }
+      return json({
+        access_token: state.token,
+        refresh_token: state.refreshToken,
+        token_type: 'Bearer',
+      });
+    }
+    if (request.headers.authorization === `Bearer ${state.token}`) return false;
+    if (state.listsToAnyone && !body.includes('"tools/call"')) return false;
+    response.writeHead(401, { 'www-authenticate': 'Bearer scope="read write"' }).end();
+    return true;
+  };
+  return { ...(await fakeMcpServer(answer)), state };
 }

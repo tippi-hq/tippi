@@ -1,25 +1,23 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui';
-import type { ComposioSetup, Connector, Toolkit } from '@tippi/protocol';
+import type { ComposioSetup, Connector, RegistryConnector, RegistryList, Toolkit } from '@tippi/protocol';
 
 const POLL_MS = 2000;
 const POLL_LIMIT_MS = 10 * 60 * 1000;
-/** How many apps "Add an app" shows until the user browses them all. */
-const FIRST_APPS = 6;
 /** Before there is a Composio key to ask, the page offers these, so it reads as it will. */
 const POPULAR: Toolkit[] = [
-  { slug: 'gmail', name: 'Gmail', description: 'Read, sort and draft email' },
-  { slug: 'googlecalendar', name: 'Google Calendar', description: 'Events and free time' },
-  { slug: 'googledrive', name: 'Google Drive', description: 'Docs, sheets and files' },
-  { slug: 'slack', name: 'Slack', description: 'Channels and messages' },
-  { slug: 'github', name: 'GitHub', description: 'Repos, issues and pull requests' },
-  { slug: 'notion', name: 'Notion', description: 'Pages and databases' },
-  { slug: 'jira', name: 'Jira', description: 'Issues, sprints, boards' },
-  { slug: 'linear', name: 'Linear', description: 'Issues and projects' },
-  { slug: 'figma', name: 'Figma', description: 'Files and comments' },
-  { slug: 'stripe', name: 'Stripe', description: 'Customers and invoices' },
-  { slug: 'airtable', name: 'Airtable', description: 'Bases and records' },
-  { slug: 'asana', name: 'Asana', description: 'Tasks and projects' },
+  { slug: 'gmail', name: 'Gmail', description: 'Read, sort and draft email', categories: ['collaboration-and-communication'] },
+  { slug: 'googlecalendar', name: 'Google Calendar', description: 'Events and free time', categories: ['scheduling-and-booking'] },
+  { slug: 'googledrive', name: 'Google Drive', description: 'Docs, sheets and files', categories: ['document-and-file-management'] },
+  { slug: 'slack', name: 'Slack', description: 'Channels and messages', categories: ['collaboration-and-communication'] },
+  { slug: 'github', name: 'GitHub', description: 'Repos, issues and pull requests', categories: ['developer-tools-and-devops'] },
+  { slug: 'notion', name: 'Notion', description: 'Pages and databases', categories: ['productivity-and-project-management'] },
+  { slug: 'jira', name: 'Jira', description: 'Issues, sprints, boards', categories: ['productivity-and-project-management'] },
+  { slug: 'linear', name: 'Linear', description: 'Issues and projects', categories: ['productivity-and-project-management'] },
+  { slug: 'figma', name: 'Figma', description: 'Files and comments', categories: ['design-and-creative-tools'] },
+  { slug: 'stripe', name: 'Stripe', description: 'Customers and invoices', categories: ['finance-and-accounting'] },
+  { slug: 'airtable', name: 'Airtable', description: 'Bases and records', categories: ['productivity-and-project-management'] },
+  { slug: 'asana', name: 'Asana', description: 'Tasks and projects', categories: ['productivity-and-project-management'] },
 ];
 
 const tippi = useTippi();
@@ -29,14 +27,18 @@ const { agents, refresh: refreshAgents } = useAgents();
 const connectors = ref<Connector[]>([]);
 const setup = ref<ComposioSetup>({ hasKey: false });
 const toolkits = ref<Toolkit[]>([]);
+const registry = ref<RegistryList>({ categories: [], connectors: [] });
 const search = ref('');
 const busy = ref(false);
 /** The app being signed in to. */
-const connecting = ref<Toolkit>();
+const connecting = shallowRef<AppToConnect>();
 const selectedId = ref<string>();
 const keyOpen = ref(false);
 const mcpOpen = ref(false);
-const browseAll = ref(false);
+/** The ready-made connector waiting for what the user has to enter. */
+const entering = ref<RegistryConnector>();
+/** Apart from `entering`, which the dialog still shows while it closes. */
+const enteringOpen = ref(false);
 /** The app the user tried to connect before there was a key: connected once the key is saved. */
 const waitingForKey = ref<Toolkit>();
 
@@ -50,10 +52,6 @@ const offered = computed(() =>
   setup.value.hasKey
     ? toolkits.value
     : POPULAR.filter((toolkit) => !term.value || toolkit.name.toLowerCase().includes(term.value)),
-);
-const available = computed(() => offered.value.filter((toolkit) => !connectedKeys.value.has(toolkit.slug)));
-const shownApps = computed(() =>
-  browseAll.value || term.value ? available.value : available.value.slice(0, FIRST_APPS),
 );
 const selected = computed(() => connectors.value.find((connector) => connector.id === selectedId.value));
 
@@ -74,7 +72,11 @@ function agentsWith(connector: Connector) {
 }
 
 function rowActions(connector: Connector): DropdownMenuItem[] {
+  const readyMade = registry.value.connectors.find((each) => registryKey(each) === connector.key);
   return [
+    ...(canSignIn(connector)
+      ? [{ label: 'Sign in', icon: 'i-tabler-login', onSelect: () => signIn(connector) }]
+      : []),
     { label: 'Details', icon: 'i-tabler-adjustments', onSelect: () => (selectedId.value = connector.id) },
     { label: 'Rename account', icon: 'i-tabler-pencil', onSelect: () => startRename(connector) },
     ...(connector.kind === 'composio'
@@ -85,6 +87,9 @@ function rowActions(connector: Connector): DropdownMenuItem[] {
             onSelect: () => connect({ slug: connector.key, name: connector.name, description: '' }),
           },
         ]
+      : []),
+    ...(readyMade
+      ? [{ label: 'Connect another account', icon: 'i-tabler-plus', onSelect: () => connectServer(readyMade) }]
       : []),
     { label: 'Disconnect', icon: 'i-tabler-plug-connected-x', color: 'error' as const, onSelect: () => remove(connector) },
   ];
@@ -108,12 +113,15 @@ const saveLabel = () =>
 
 async function run(action: () => Promise<unknown>, failure: string) {
   busy.value = true;
+  await attempt(action, failure);
+  busy.value = false;
+}
+
+async function attempt(action: () => Promise<unknown>, failure: string) {
   try {
     await action();
   } catch (error) {
     toast.add({ title: failure, description: errorMessage(error), color: 'error' });
-  } finally {
-    busy.value = false;
   }
 }
 
@@ -132,7 +140,49 @@ function connect(toolkit: Toolkit) {
     keyOpen.value = true;
     return;
   }
-  connecting.value = toolkit;
+  connecting.value = {
+    name: toolkit.name,
+    brand: appBrand(toolkit.slug),
+    via: 'Composio',
+    begin: () => tippi.connectors.connect({ toolkit: toolkit.slug }),
+  };
+}
+
+function connectServer(server: RegistryConnector) {
+  if (server.inputs?.length) {
+    entering.value = server;
+    enteringOpen.value = true;
+    return;
+  }
+  connecting.value = {
+    name: server.name,
+    brand: { logo: server.logo },
+    via: 'MCP',
+    begin: async () => mcpSignIn(await tippi.connectors.connectRegistry({ registryId: server.id })),
+  };
+}
+
+const connectWithInputs = (server: RegistryConnector, inputs: Record<string, string>) =>
+  run(async () => {
+    const connector = await tippi.connectors.connectRegistry({ registryId: server.id, inputs });
+    enteringOpen.value = false;
+    await connected(connector);
+  }, `Could not connect ${server.name}`);
+
+/** Sign in to an MCP server that is in the list already. */
+function signIn(connector: Connector) {
+  // One just added has its page open for it; trying again takes a new one.
+  let first = connector.signInUrl ? connector : undefined;
+  connecting.value = {
+    name: connector.name,
+    brand: connectorBrand(connector),
+    via: 'MCP',
+    begin: async () => {
+      const started = first ?? (await tippi.connectors.signIn(connector.id));
+      first = undefined;
+      return mcpSignIn(started);
+    },
+  };
 }
 
 function connected(connector: Connector) {
@@ -185,9 +235,10 @@ watch(keyOpen, (open) => {
   if (!open) waitingForKey.value = undefined;
 });
 
-function serverAdded() {
+async function serverAdded(connector: Connector) {
   mcpOpen.value = false;
-  return run(load, 'Could not load connectors');
+  await connected(connector);
+  if (connector.signInUrl) signIn(connector);
 }
 
 defineShortcuts({ '/': () => searchInput.value?.inputRef?.focus() });
@@ -198,12 +249,16 @@ watch(search, () => {
   if (setup.value.hasKey) searchTimer = setTimeout(() => run(findToolkits, 'Could not search'), 300);
 });
 
-onMounted(() =>
-  run(async () => {
+onMounted(() => {
+  // Apart from the rest: without the registry, or while it loads, everything else still works.
+  attempt(async () => {
+    registry.value = await tippi.connectors.registry();
+  }, 'Could not load the ready-made connectors');
+  return run(async () => {
     await Promise.all([load(), refreshAgents()]);
     pollPending();
-  }, 'Could not load connectors'),
-);
+  }, 'Could not load connectors');
+});
 </script>
 
 <template>
@@ -239,8 +294,7 @@ onMounted(() =>
           <div class="tp-stagger mx-auto flex w-full max-w-180 flex-col gap-5 px-8 pt-5 pb-14 max-md:px-3.5">
             <p class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 text-[12.5px] text-(--text-3)">
               <UIcon name="i-tabler-shield-check" class="size-3.5" />
-              <span v-if="setup.hasKey">Apps connect through Composio with your own key, straight from {{ thisComputer }}.</span>
-              <span v-else>Add your own Composio key to connect apps. The tippi relay isn’t available yet.</span>
+              <span>Apps via MCP connect straight from {{ thisComputer }}. Apps via Composio {{ setup.hasKey ? 'use' : 'need' }} your own key.</span>
               <button
                 type="button"
                 class="text-(--text-2) underline underline-offset-2 hover:text-(--text) hover:shadow-none active:scale-100"
@@ -295,44 +349,15 @@ onMounted(() =>
               </ul>
             </section>
 
-            <section aria-labelledby="add-heading">
-              <GroupHeader
-                title="Add an app"
-                heading-id="add-heading"
-                :folded="folded.has('add')"
-                @update:folded="() => fold('add')"
-              >
-                <button
-                  v-if="!browseAll && !term && available.length > FIRST_APPS"
-                  type="button"
-                  class="text-[12px] text-(--text-2) underline underline-offset-2 hover:text-(--text) hover:shadow-none active:scale-100"
-                  @click="browseAll = true"
-                >
-                  Browse all
-                </button>
-              </GroupHeader>
-              <template v-if="!folded.has('add')">
-                <p v-if="available.length === 0" class="mt-3 px-2.5 text-[12.5px] text-(--text-3)">
-                  {{ term ? `No apps match “${search.trim()}”.` : 'Every app here is connected.' }}
-                </p>
-                <div v-else class="mt-1.5 grid grid-cols-2 gap-2 max-md:grid-cols-1">
-                  <div
-                    v-for="toolkit in shownApps"
-                    :key="toolkit.slug"
-                    class="flex min-w-0 items-center gap-3 rounded-lg border border-(--border) px-3 py-2.5"
-                  >
-                    <span class="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-(--border) bg-(--raised)">
-                      <BrandLogo :brand="appBrand(toolkit.slug)" :name="toolkit.name" class="size-4.5 rounded-sm text-[10.5px]" />
-                    </span>
-                    <span class="flex min-w-0 flex-1 flex-col gap-px">
-                      <span class="truncate text-[13px] font-medium text-(--strong)">{{ toolkit.name }}</span>
-                      <span class="truncate text-[12px] text-(--text-3)" :title="toolkit.description">{{ toolkit.description }}</span>
-                    </span>
-                    <UButton label="Connect" color="neutral" variant="soft" size="xs" :disabled="busy" @click="connect(toolkit)" />
-                  </div>
-                </div>
-              </template>
-            </section>
+            <AppOffers
+              :registry="registry"
+              :toolkits="offered"
+              :connected-keys="connectedKeys"
+              :search="search"
+              :busy="busy"
+              @connect-server="connectServer"
+              @connect-app="connect"
+            />
           </div>
         </div>
       </div>
@@ -343,11 +368,12 @@ onMounted(() =>
         :class="onPhone ? 'phone-screen' : 'w-90 shrink-0 border-s border-(--border) max-md:hidden'"
         @close="selectedId = undefined"
         @remove="remove(selected)"
+        @sign-in="signIn(selected)"
       />
 
       <ConnectAppModal
         v-if="connecting"
-        :toolkit="connecting"
+        :app="connecting"
         @connected="connected"
         @cancelled="connectCancelled"
       />
@@ -374,6 +400,21 @@ onMounted(() =>
         <template #footer>
           <UButton label="Cancel" color="neutral" variant="ghost" @click="renaming = undefined" />
           <UButton label="Save" type="submit" form="account-label" :loading="busy" />
+        </template>
+      </UModal>
+      <UModal
+        v-model:open="enteringOpen"
+        :title="`Connect ${entering?.name}`"
+        :description="entering?.description"
+      >
+        <template #body>
+          <RegistryConnectForm
+            v-if="entering"
+            :key="entering.id"
+            :connector="entering"
+            :busy="busy"
+            @connect="(inputs) => entering && connectWithInputs(entering, inputs)"
+          />
         </template>
       </UModal>
       <UModal v-model:open="mcpOpen" title="Add an MCP server">

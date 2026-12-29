@@ -38,6 +38,12 @@ describe('logos', () => {
     });
   });
 
+  it('shows a ready-made connector by the logo the registry has for it', () => {
+    const logo = 'https://cdn.tippi.dev/registry/logos/linear.1.svg';
+    const brand = connectorBrand({ ...server('https://mcp.linear.app/mcp'), logo });
+    expect(logoUrl(brand, 'dark')).toBe(logo);
+  });
+
   it('shows a model source by its maker, and a self-hosted one by its own name', () => {
     expect(sourceBrand('codex', 'Codex')).toEqual({ domain: 'openai.com' });
     expect(sourceBrand('openai-compatible', 'My server')).toEqual({ name: 'My server' });

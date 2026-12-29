@@ -1,11 +1,33 @@
-import type { Connector, ConnectStarted } from '@tippi/protocol';
+import type { Connector } from '@tippi/protocol';
 import type { TippiClient } from '@tippi/sdk';
 import { ref } from 'vue';
+import type { Brand } from './logos.js';
 import { type ShellHandler, shellHandler } from './shell.js';
 
 const POLL_MS = 2000;
 /** As long as the engine keeps a sign-in open. */
 const LIMIT_MS = 10 * 60 * 1000;
+
+/** An account being connected, and the page to sign in on, if it needs one. */
+export interface StartedSignIn {
+  connector: Connector;
+  redirectUrl?: string;
+}
+
+/** An app to connect, by either route. */
+export interface AppToConnect {
+  name: string;
+  brand: Brand;
+  via: 'MCP' | 'Composio';
+  /** Asks the engine for the account; again, for a new page, when the user tries again. */
+  begin: () => Promise<StartedSignIn>;
+}
+
+/** An MCP server that takes anyone is connected at once, with no page to sign in on. */
+export const mcpSignIn = (connector: Connector): StartedSignIn => ({
+  connector,
+  redirectUrl: connector.signInUrl,
+});
 
 /** The browser window a sign-in happens in. */
 export interface SignInWindow {
@@ -31,6 +53,9 @@ export function signInWindow(
   };
 }
 
+/** An MCP server's page comes back to the engine's computer, so a phone leaves it to that one. */
+export const elsewhere: SignInWindow = { closes: false, open: () => {}, close: async () => {} };
+
 /**
  * - `ready`: the user hasn't been sent to the browser yet
  * - `opening`: asking for the sign-in page
@@ -43,21 +68,22 @@ export type SignInStep = 'ready' | 'opening' | 'waiting' | 'left' | 'failed' | '
 
 /** Signs in to one app: opens its page in the browser, and asks the engine until it is done. */
 export function appSignIn(
-  connectors: Pick<TippiClient['connectors'], 'connect' | 'list' | 'refresh' | 'remove'>,
+  connectors: Pick<TippiClient['connectors'], 'list' | 'refresh' | 'remove'>,
   browser: SignInWindow,
+  begin: AppToConnect['begin'],
 ) {
   const step = ref<SignInStep>('ready');
   const problem = ref<string>();
   let attempt = new AbortController();
-  let asked: Promise<ConnectStarted> | undefined;
-  let started: ConnectStarted | undefined;
+  let asked: Promise<StartedSignIn> | undefined;
+  let started: StartedSignIn | undefined;
   /** The accounts from before: the engine may try a failed one of those again. */
   let existing: ReadonlySet<string> | undefined;
   let windows = 0;
 
   /** Opens the sign-in page, again if the user lost it. */
   function show() {
-    if (!started) return;
+    if (!started?.redirectUrl) return;
     const { signal } = attempt;
     windows += 1;
     const opened = windows;
@@ -69,13 +95,13 @@ export function appSignIn(
   }
 
   /** The account as it is now, or as tippi last knew it when Composio can't say. */
-  async function current({ connector }: ConnectStarted): Promise<Connector | undefined> {
+  async function current({ connector }: StartedSignIn): Promise<Connector | undefined> {
     const all = await connectors.refresh().catch(() => connectors.list());
     return all.find((each) => each.id === connector.id);
   }
 
   /** Resolves to the connected account, or to nothing if the sign-in failed or was cancelled. */
-  async function start(toolkit: string): Promise<Connector | undefined> {
+  async function start(): Promise<Connector | undefined> {
     attempt = new AbortController();
     const { signal } = attempt;
     step.value = 'opening';
@@ -86,7 +112,7 @@ export function appSignIn(
       const last = started && (await current(started));
       if (signal.aborted) return undefined;
       if (last?.status === 'active') return last;
-      asked = connectors.connect({ toolkit });
+      asked = begin();
       started = await asked;
     } catch (error) {
       if (signal.aborted) return undefined;
@@ -95,6 +121,7 @@ export function appSignIn(
       return undefined;
     }
     if (signal.aborted) return undefined;
+    if (!started.redirectUrl) return started.connector;
     show();
     return finished(started.connector.id, signal);
   }

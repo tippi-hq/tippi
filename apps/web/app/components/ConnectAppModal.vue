@@ -1,24 +1,29 @@
 <script setup lang="ts">
-import type { Connector, Toolkit } from '@tippi/protocol';
+import type { Connector } from '@tippi/protocol';
 
 /** Signing in to an app (J8): says the browser takes over, waits there, and closes when it is done. */
-const props = defineProps<{ toolkit: Toolkit }>();
+const props = defineProps<{ app: AppToConnect }>();
 const emit = defineEmits<{ connected: [connector: Connector]; cancelled: [] }>();
 
 /** Long enough to read that it worked, as the user's eyes come back from the browser. */
 const DONE_MS = 1400;
 
 const toast = useToast();
-const browser = signInWindow();
-const { step, problem, start, show, cancel, leave } = appSignIn(useTippi().connectors, browser);
+const isMcp = props.app.via === 'MCP';
+const isElsewhere = isMcp && onPhone;
+const browser = isElsewhere ? elsewhere : signInWindow();
+const { step, problem, start, show, cancel, leave } = appSignIn(useTippi().connectors, browser, props.app.begin);
 const done = ref<Connector>();
 
 const waiting = computed(() => !done.value && (step.value === 'waiting' || step.value === 'left'));
 const words = computed(() => {
-  const { name } = props.toolkit;
+  const { name } = props.app;
   if (done.value) return { title: `${accountName(done.value)} is connected`, text: 'Next, choose which agents may use it.' };
   switch (step.value) {
     case 'waiting':
+      if (isElsewhere) {
+        return { title: `Finish signing in to ${name}`, text: 'Open Connectors in tippi on your computer, and sign in there.' };
+      }
       return {
         title: `Finish signing in to ${name}`,
         text: browser.closes
@@ -38,18 +43,22 @@ const words = computed(() => {
       return { title: `Connect ${name} to tippi`, text: undefined };
   }
 });
+const signInText = computed(() => {
+  const { name } = props.app;
+  // Only asking the server tells whether it wants a sign-in.
+  if (isElsewhere) return `If ${name} asks you to sign in, you do that on your computer.`;
+  const where = isMcp ? `If ${name} asks you to sign in, you do that` : `You sign in to ${name}`;
+  return browser.closes
+    ? `${where} in a browser window. It closes by itself when you’re done.`
+    : `${where} in your browser, then come back here.`;
+});
 const promises = computed(() => [
-  {
-    icon: 'i-tabler-browser',
-    text: browser.closes
-      ? `You sign in to ${props.toolkit.name} in a browser window. It closes by itself when you’re done.`
-      : `You sign in to ${props.toolkit.name} in your browser, then come back here.`,
-  },
+  { icon: 'i-tabler-browser', text: signInText.value },
   { icon: 'i-tabler-lock', text: 'tippi never sees your password, and you choose which agents get access.' },
 ]);
 
 async function open() {
-  done.value = await start(props.toolkit.slug);
+  done.value = await start();
   if (done.value) setTimeout(close, DONE_MS);
 }
 
@@ -63,7 +72,7 @@ async function close() {
   try {
     await cancel();
   } catch (error) {
-    toast.add({ title: `Could not cancel ${props.toolkit.name}`, description: errorMessage(error), color: 'error' });
+    toast.add({ title: `Could not cancel ${props.app.name}`, description: errorMessage(error), color: 'error' });
   }
   emit('cancelled');
 }
@@ -75,7 +84,7 @@ onBeforeUnmount(leave);
   <!-- A stray click outside must not end a sign-in that is under way in the browser. -->
   <UModal
     :open="true"
-    :title="`Connect ${toolkit.name}`"
+    :title="`Connect ${app.name}`"
     description="Sign in to the app in your browser."
     :dismissible="step === 'ready' || step === 'failed'"
     :ui="{ content: 'max-w-90 gap-0 overflow-hidden p-0' }"
@@ -85,8 +94,8 @@ onBeforeUnmount(leave);
       <!-- The app's own logo, blurred until only its colours are left. -->
       <div aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden mask-b-from-20%">
         <BrandLogo
-          :brand="appBrand(toolkit.slug)"
-          :name="toolkit.name"
+          :brand="app.brand"
+          :name="app.name"
           class="absolute -top-28 left-1/2 size-90 -translate-x-1/2 opacity-30 blur-3xl saturate-150"
         />
       </div>
@@ -97,7 +106,7 @@ onBeforeUnmount(leave);
           </span>
           <ConnectLink :state="done ? 'connected' : step === 'failed' ? 'broken' : step === 'waiting' ? 'live' : 'idle'" />
           <span class="flex size-14 items-center justify-center rounded-[14px] bg-(--panel) shadow-(--shadow-sm) ring ring-(--border)">
-            <BrandLogo :brand="appBrand(toolkit.slug)" :name="toolkit.name" class="size-7.5 rounded-md text-[15px]" />
+            <BrandLogo :brand="app.brand" :name="app.name" class="size-7.5 rounded-md text-[15px]" />
           </span>
         </div>
 
@@ -118,15 +127,15 @@ onBeforeUnmount(leave);
       </div>
 
       <div class="relative flex flex-col gap-1.5 px-6 pt-4 pb-5">
-        <UButton v-if="waiting" label="Open the page again" color="neutral" variant="soft" size="md" block @click="show" />
+        <UButton v-if="waiting && !isElsewhere" label="Open the page again" color="neutral" variant="soft" size="md" block @click="show" />
         <UButton
           v-else
-          :label="step === 'failed' ? 'Try again' : 'Continue in browser'"
+          :label="step === 'failed' ? 'Try again' : isMcp ? 'Continue' : 'Continue in browser'"
           size="md"
           block
           :loading="step === 'opening'"
-          :disabled="done !== undefined || step === 'cancelling'"
-          :class="{ invisible: done || step === 'cancelling' }"
+          :disabled="done !== undefined || waiting || step === 'cancelling'"
+          :class="{ invisible: done || waiting || step === 'cancelling' }"
           @click="open"
         />
         <UButton
@@ -139,7 +148,7 @@ onBeforeUnmount(leave);
           :class="{ invisible: done }"
           @click="close"
         />
-        <p class="mt-1.5 text-center text-[11.5px] text-(--text-3)">Through Composio, with your own key</p>
+        <p class="mt-1.5 text-center text-[11.5px] text-(--text-3)">{{ isMcp ? `Straight from ${thisComputer}, through MCP` : 'Through Composio, with your own key' }}</p>
       </div>
       <!-- Last, as the dialog puts the keyboard on its first button. -->
       <UButton

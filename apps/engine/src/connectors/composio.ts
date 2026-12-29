@@ -26,7 +26,12 @@ const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item) }
 const ToolkitItem = z.object({
   slug: z.string(),
   name: z.string(),
-  meta: z.object({ description: z.string().nullish() }).optional(),
+  meta: z
+    .object({
+      description: z.string().nullish(),
+      categories: z.array(z.object({ name: z.string() })).nullish(),
+    })
+    .optional(),
   composio_managed_auth_schemes: z.array(z.string()).optional(),
 });
 const AuthConfigItem = z.object({ id: z.string(), status: z.string() });
@@ -81,6 +86,7 @@ export class ComposioClient {
         slug: item.slug,
         name: item.name,
         description: item.meta?.description ?? '',
+        categories: item.meta?.categories?.map((category) => categoryId(category.name)),
       }));
   }
 
@@ -204,4 +210,13 @@ export class ComposioClient {
     }
     return parsed.data;
   }
+}
+
+/** The tippi Registry's ID for a category: it names them as Composio does. */
+function categoryId(name: string): string {
+  const words = name
+    .replaceAll('&', ' and ')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  return words.filter(Boolean).join('-');
 }

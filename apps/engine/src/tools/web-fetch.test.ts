@@ -10,6 +10,9 @@ describe('web_fetch guards', () => {
       '192.168.1.1',
       '169.254.169.254',
       '[::1]',
+      // As `URL` writes ::ffff:127.0.0.1 and ::ffff:169.254.169.254.
+      '[::ffff:7f00:1]',
+      '[::ffff:a9fe:a9fe]',
     ]) {
       await expect(assertPublicHost(host)).rejects.toThrow(/off limits/);
     }

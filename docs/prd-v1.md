@@ -305,7 +305,7 @@ Each journey lists its acceptance criteria.
 - **CON-3** Add any MCP server, by URL or by importing an MCP JSON config. It is never sent to the registry. Local servers run inside the project's sandbox. *(Changed 2026-12-22.)*
 - **CON-4** Every connector and plugin declares the permissions it uses. Accounts are added once and switched on per project, and an agent's access can be narrowed. The chat's permission mode decides what asks first (SAFE-5); connectors have no Allow, Ask or Off settings of their own. *(Changed 2026-12-22.)*
 - **CON-5** The app discloses that relay traffic isn't stored.
-- **CON-6** The tippi Registry is an open list of ready-made MCP connectors: a public repo with one small JSON file per connector, published to `cdn.tippi.dev`, so new ones appear without an app update. *(Added 2026-12-22.)*
+- **CON-6** The tippi Registry is an open list of ready-made MCP connectors: a public repo with one small JSON file per connector, published to `cdn.tippi.dev`, so new ones appear without an app update. The app offers the hosted ones whose sign-in it supports; ones that run on the computer come with the sandbox for local servers. *(Added 2026-12-22, changed 2026-12-28, TP-344.)*
 - **CON-7** Every hosted connector in the registry is checked nightly. One that keeps failing is marked "Having problems", and hidden after about 30 days. The user can report a problem without a GitHub account; the report holds nothing personal. *(Added 2026-12-22.)*
 
 ### Scheduled jobs

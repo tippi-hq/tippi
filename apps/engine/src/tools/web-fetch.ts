@@ -35,18 +35,27 @@ export class BlockedAddressError extends Error {
 }
 
 export async function assertPublicHost(host: string): Promise<void> {
+  if ((await blockedAddresses(host)).includes(true)) throw new BlockedAddressError(host);
+}
+
+/** Whether a host is only ever on this machine or its network: one public address, and it isn't. */
+export async function isLocalHost(host: string): Promise<boolean> {
+  return !(await blockedAddresses(host)).includes(false);
+}
+
+/** For each address of a host, whether it is off limits. */
+async function blockedAddresses(host: string): Promise<boolean[]> {
   const bare = host.replace(/^\[|\]$/g, '');
   const addresses = isIP(bare)
     ? [{ address: bare, family: isIP(bare) }]
     : await lookup(bare, { all: true });
-  for (const { address, family } of addresses) {
+  return addresses.map(({ address, family }) => {
     // IPv4-mapped IPv6 (::ffff:10.0.0.1) is checked as the IPv4 address it wraps.
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
-    const blockedHere = mapped
+    return mapped
       ? blocked.check(mapped, 'ipv4')
       : blocked.check(address, family === 6 ? 'ipv6' : 'ipv4');
-    if (blockedHere) throw new BlockedAddressError(host);
-  }
+  });
 }
 
 /** Crude HTML-to-text: enough for a model to read a page. */

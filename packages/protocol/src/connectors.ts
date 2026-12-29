@@ -30,7 +30,10 @@ export type ConnectorPermissions = z.infer<typeof ConnectorPermissions>;
 
 export const Connector = z.object({
   id: Id,
-  /** What an agent's `access.connectors` lists: the toolkit slug, or `mcp:<id>`. */
+  /**
+   * What an agent's `access.connectors` lists: the toolkit slug, `mcp:<registry ID>` for a server
+   * from the tippi Registry, or `mcp:<id>` for one the user added.
+   */
   key: z.string(),
   kind: ConnectorKind,
   name: z.string(),
@@ -40,6 +43,10 @@ export const Connector = z.object({
   /** What it reaches: the toolkit, the server URL, or the command it runs on this Mac. */
   detail: z.string(),
   permissions: ConnectorPermissions,
+  /** Its logo, when it came from the tippi Registry. */
+  logo: z.url().optional(),
+  /** While an MCP server's sign-in is open: the page that finishes it, in a browser here. */
+  signInUrl: z.url().optional(),
   createdAt: Timestamp,
 });
 export type Connector = z.infer<typeof Connector>;
@@ -57,6 +64,8 @@ export const Toolkit = z.object({
   slug: ToolkitSlug,
   name: z.string(),
   description: z.string(),
+  /** Category IDs, which the tippi Registry shares. */
+  categories: z.array(z.string()).optional(),
 });
 export type Toolkit = z.infer<typeof Toolkit>;
 
@@ -95,3 +104,51 @@ export const AddMcpServer = z.discriminatedUnion('transport', [
   }),
 ]);
 export type AddMcpServer = z.infer<typeof AddMcpServer>;
+
+const HttpsUrl = z.url({ protocol: /^https$/ });
+
+/** A ready-made MCP server from the tippi Registry (CON-6), as the user picks it. */
+export const RegistryConnector = z.object({
+  id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
+  name: ServerName,
+  description: z.string(),
+  category: z.string(),
+  logo: HttpsUrl,
+  /** The tool's own company publishes this server. */
+  official: z.boolean().optional(),
+  /** What the user enters, such as an API key, when the server has no sign-in of its own. */
+  inputs: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/),
+        label: z.string(),
+        helpUrl: HttpsUrl.optional(),
+        secret: z.boolean(),
+      }),
+    )
+    .optional(),
+  homepage: HttpsUrl.optional(),
+  support: HttpsUrl.optional(),
+});
+export type RegistryConnector = z.infer<typeof RegistryConnector>;
+
+export const RegistryList = z.object({
+  categories: z.array(z.object({ id: z.string(), name: z.string() })),
+  connectors: z.array(RegistryConnector),
+});
+export type RegistryList = z.infer<typeof RegistryList>;
+
+/** Connect a registry server. `inputs` go into its headers, so only what a header can carry. */
+export const ConnectRegistry = z.object({
+  registryId: RegistryConnector.shape.id,
+  inputs: z
+    .record(
+      z.string(),
+      z
+        .string()
+        .trim()
+        .regex(/^[\x20-\x7e]{1,4000}$/, 'expected plain text on one line'),
+    )
+    .optional(),
+});
+export type ConnectRegistry = z.infer<typeof ConnectRegistry>;

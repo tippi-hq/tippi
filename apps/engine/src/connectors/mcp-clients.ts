@@ -1,13 +1,22 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 
 /** Tools taken from one MCP server, so the model isn't flooded. */
 export const TOOLS_PER_SERVER = 40;
 const CALL_TIMEOUT_MS = 120_000;
+const SSE_CONNECT_TIMEOUT_MS = 30_000;
+
+/** The access token of a server the user signed in to. */
+export interface AccessToken {
+  current(): Promise<string>;
+  /** A new one in place of the one refused; undefined once the user must sign in again. */
+  renew(refused: string): Promise<string | undefined>;
+}
 
 /** How to reach a server. Header and environment values come from the vault. */
 export type McpTarget =
-  | { transport: 'http'; url: string; headers: Record<string, string> }
+  | { transport: 'http'; url: string; headers: Record<string, string>; token?: AccessToken }
   | { transport: 'stdio'; command: string; args: string[]; env: Record<string, string> };
 
 const McpToolInfo = z.object({
@@ -32,6 +41,20 @@ export class McpUnreachableError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'McpUnreachableError';
+  }
+}
+
+/** What a server says about its sign-in when it refuses a request. */
+export interface SignInChallenge {
+  resourceMetadataUrl?: URL;
+  scope?: string;
+}
+
+/** The server answers only someone signed in, or refused the key or token it was sent. */
+export class SignInNeededError extends Error {
+  constructor(readonly challenge: SignInChallenge) {
+    super('The MCP server wants a sign-in');
+    this.name = 'SignInNeededError';
   }
 }
 
@@ -69,14 +92,16 @@ export class McpClients {
   ): Promise<unknown> {
     let pending = this.#clients.get(serverId);
     if (!pending) {
-      pending = target().then(connect);
-      this.#clients.set(serverId, pending);
-      pending.then(
-        (client) => {
-          client.onclose = () => this.#clients.delete(serverId);
-        },
-        () => this.#clients.delete(serverId),
-      );
+      const opening = target().then(connect);
+      pending = opening;
+      this.#clients.set(serverId, opening);
+      // Another may have been opened in its place by the time this one has closed.
+      const forget = () => {
+        if (this.#clients.get(serverId) === opening) this.#clients.delete(serverId);
+      };
+      opening.then((client) => {
+        client.onclose = forget;
+      }, forget);
     }
     const client = await pending;
     const raw = await client.callTool({ name, arguments: input }, undefined, {
@@ -107,16 +132,35 @@ export class McpClients {
 async function connect(target: McpTarget): Promise<Client> {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const client = new Client({ name: 'tippi', version: '1' });
+  // Kept because the SSE transport reports only that its request failed.
+  let refusal: SignInNeededError | undefined;
   try {
     if (target.transport === 'http') {
-      const { StreamableHTTPClientTransport } = await import(
+      const url = new URL(target.url);
+      const options = {
+        requestInit: { headers: target.headers },
+        fetch: await signedFetch(target.token, (error) => {
+          refusal = error;
+        }),
+      };
+      const { StreamableHTTPClientTransport, StreamableHTTPError } = await import(
         '@modelcontextprotocol/sdk/client/streamableHttp.js'
       );
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(target.url), {
-          requestInit: { headers: target.headers },
-        }),
-      );
+      try {
+        await client.connect(new StreamableHTTPClientTransport(url, options));
+      } catch (error) {
+        // Servers of the older transport turn down the newer one's request, and mark their path.
+        const isOlder =
+          url.pathname.endsWith('/sse') &&
+          error instanceof StreamableHTTPError &&
+          [400, 404, 405].includes(error.code ?? 0);
+        if (!isOlder) throw error;
+        await client.close();
+        const { SSEClientTransport } = await import('@modelcontextprotocol/sdk/client/sse.js');
+        const connected = client.connect(new SSEClientTransport(url, options));
+        // The SDK's own time limit starts only once the server has said where to send requests.
+        await within(SSE_CONNECT_TIMEOUT_MS, connected);
+      }
     } else {
       const { StdioClientTransport, getDefaultEnvironment } = await import(
         '@modelcontextprotocol/sdk/client/stdio.js'
@@ -132,8 +176,48 @@ async function connect(target: McpTarget): Promise<Client> {
       );
     }
   } catch (error) {
+    // The SSE transport would go on trying.
+    await client.close();
+    if (refusal) throw refusal;
     const reason = error instanceof Error ? `: ${error.message}` : '';
     throw new McpUnreachableError(`Could not connect to the MCP server${reason}`, { cause: error });
   }
   return client;
+}
+
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('It took too long to answer')), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** Sends the access token, renews it once when refused, and says when a sign-in is needed. */
+async function signedFetch(
+  token: AccessToken | undefined,
+  onRefusal: (error: SignInNeededError) => void,
+): Promise<FetchLike> {
+  const { extractWWWAuthenticateParams } = await import('@modelcontextprotocol/sdk/client/auth.js');
+  return async (url, init) => {
+    const send = (value: string | undefined) => {
+      const headers = new Headers(init?.headers);
+      if (value) headers.set('authorization', `Bearer ${value}`);
+      return fetch(url, { ...init, headers });
+    };
+    const value = await token?.current();
+    let response = await send(value);
+    if (response.status !== 401) return response;
+    const renewed = value && (await token?.renew(value));
+    if (renewed) {
+      await response.body?.cancel();
+      response = await send(renewed);
+      if (response.status !== 401) return response;
+    }
+    const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
+    await response.body?.cancel();
+    const error = new SignInNeededError({ resourceMetadataUrl, scope });
+    onRefusal(error);
+    throw error;
+  };
 }

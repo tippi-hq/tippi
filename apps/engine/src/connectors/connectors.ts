@@ -3,7 +3,9 @@ import type {
   ComposioSetup,
   Connector,
   ConnectorStatus,
+  ConnectRegistry,
   ConnectStarted,
+  RegistryList,
   Toolkit,
 } from '@tippi/protocol';
 import { z } from 'zod';
@@ -18,39 +20,31 @@ import type { ProjectStore } from '../projects/project-store.js';
 import type { Vault } from '../secrets/vault.js';
 import type { EngineTool } from '../tools/tool.js';
 import { ComposioClient, ComposioError } from './composio.js';
+import { ConnectorError } from './connector-error.js';
 import {
   composioPermissions,
   connectorTools,
-  mcpPermissions,
   StoredPermissions,
+  type StoredTool,
 } from './connector-tools.js';
-import { McpClients, type McpTarget } from './mcp-clients.js';
-import { ComposioConfig, connectorFromRow, McpConfig } from './rows.js';
-
-/** How long a sign-in in progress is left to finish before a new one may take its place. */
-const SIGN_IN_WINDOW_MS = 10 * 60_000;
+import { McpServers, secretsOf } from './mcp-servers.js';
+import type { SignInAnswer } from './mcp-sign-in.js';
+import type { Registry } from './registry.js';
+import { ComposioConfig, connectorFromRow, freeLabel, rowToRetry } from './rows.js';
 
 const COMPOSIO_SETTING = 'composio';
 /** The key's vault entry, and this install's Composio user, kept when the key is replaced. */
 const ComposioSetting = z.object({ secretId: z.string(), userId: z.string() });
-const SecretValues = z.record(z.string(), z.string());
 const ENDED = new Set(['FAILED', 'EXPIRED', 'INACTIVE', 'REVOKED']);
-
-export class ConnectorError extends Error {
-  constructor(
-    message: string,
-    readonly code: 'not-found' | 'conflict' | 'invalid',
-  ) {
-    super(message);
-    this.name = 'ConnectorError';
-  }
-}
 
 export interface ConnectorDeps {
   db: Db;
-  vault: Pick<Vault, 'put' | 'get' | 'delete'>;
+  vault: Pick<Vault, 'put' | 'get' | 'replace' | 'delete'>;
   clock: Clock;
   projects: Pick<ProjectStore, 'enableConnector'>;
+  registry: Pick<Registry, 'list' | 'entry'>;
+  /** Where an MCP server's sign-in sends the browser back to. */
+  signInReturnUrl: () => string;
   /** Composio's API, or later the relay standing in for it (CON-1, CON-2). */
   composioUrl: string;
   /** Tests pass a fake Composio. */
@@ -76,15 +70,17 @@ export function accountNames(labels: readonly string[]): string[] {
 }
 
 /**
- * Connectors (J8): Composio toolkits signed in through Composio, and MCP servers added by URL
- * or command. Each declares its tools (CON-4); agents get the tools of the connectors in their
+ * Connectors (J8): Composio toolkits signed in through Composio, and MCP servers, ready-made or
+ * the user's own. Each declares its tools (CON-4); agents get the tools of the connectors in their
  * `access.connectors`, and only those, through the accounts switched on in their project. An
  * app can be connected more than once, as accounts told apart by a label (TP-280).
  */
 export class Connectors {
-  readonly #mcp = new McpClients();
+  readonly #mcp: McpServers;
 
-  constructor(private readonly deps: ConnectorDeps) {}
+  constructor(private readonly deps: ConnectorDeps) {
+    this.#mcp = new McpServers(deps);
+  }
 
   async composioSetup(tenantId: string): Promise<ComposioSetup> {
     return { hasKey: (await this.#composioSetting(tenantId)) !== undefined };
@@ -128,13 +124,7 @@ export class Connectors {
       .orderBy('created_at')
       .execute();
     const now = this.deps.clock.now();
-    // A sign-in that failed or was left is tried again in place, so tries don't pile up. One
-    // still in progress, perhaps in another window, keeps its row and gets to finish.
-    const retry = accounts.find(
-      (row) =>
-        row.status !== 'active' &&
-        (row.status !== 'pending' || now - row.updated_at > SIGN_IN_WINDOW_MS),
-    );
+    const retry = rowToRetry(accounts, now);
     const name = await client.toolkitName(toolkit);
     const link = await client.link(await client.authConfig(toolkit), userId);
     const row: ConnectorRow = {
@@ -196,6 +186,7 @@ export class Connectors {
 
   /** Check sign-ins in progress. A finished one declares its tools (CON-4). */
   async refresh(tenantId: string): Promise<Connector[]> {
+    await this.#mcp.dropLeftSignIns(tenantId);
     const pending = await this.#rows(tenantId)
       .where('kind', '=', 'composio')
       .where('status', '=', 'pending')
@@ -217,50 +208,37 @@ export class Connectors {
   }
 
   /**
-   * Add an MCP server and read its tools. Header and environment values go in the vault. It is
-   * switched on in every project, as no project has it yet.
+   * Add an MCP server and read its tools. It is switched on in every project, as no project has
+   * it yet. One that wants a sign-in is pending until the user finishes it.
    */
-  async addMcpServer(tenantId: string, input: AddMcpServer): Promise<Connector> {
-    const values = (input.transport === 'http' ? input.headers : input.env) ?? {};
-    const target: McpTarget =
-      input.transport === 'http'
-        ? { transport: 'http', url: input.url, headers: values }
-        : { transport: 'stdio', command: input.command, args: input.args ?? [], env: values };
-    const permissions = mcpPermissions(input.name, await this.#mcp.tools(target));
-    const id = newId();
-    const now = this.deps.clock.now();
-    return transaction(this.deps.db, async (tx) => {
-      const secretId =
-        Object.keys(values).length > 0
-          ? await this.deps.vault.put(tx, tenantId, JSON.stringify(values))
-          : null;
-      const row: ConnectorRow = {
-        id,
-        tenant_id: tenantId,
-        kind: 'mcp',
-        key: `mcp:${id}`,
-        name: input.name,
-        label: '',
-        status: 'active',
-        config: JSON.stringify(
-          target.transport === 'http'
-            ? { transport: 'http', url: target.url }
-            : { transport: 'stdio', command: target.command, args: target.args },
-        ),
-        secret_id: secretId,
-        permissions: JSON.stringify(permissions),
-        created_at: now,
-        updated_at: now,
-      };
-      await tx.db.insertInto('connectors').values(row).execute();
-      await this.deps.projects.enableConnector(tx, tenantId, row, undefined);
-      return connectorFromRow(row);
-    });
+  addMcpServer(tenantId: string, input: AddMcpServer): Promise<Connector> {
+    return this.#mcp.add(tenantId, input);
+  }
+
+  /** Ready-made MCP servers (CON-6). */
+  registry(): Promise<RegistryList> {
+    return this.deps.registry.list();
+  }
+
+  connectRegistry(tenantId: string, input: ConnectRegistry): Promise<Connector> {
+    return this.#mcp.connectRegistry(tenantId, input);
+  }
+
+  /** Sign in to an MCP server again, keeping the account. */
+  signIn(tenantId: string, id: string): Promise<Connector> {
+    return this.#mcp.signInAgain(tenantId, id);
+  }
+
+  finishSignIn(state: string, answer: SignInAnswer): Promise<boolean> {
+    return this.#mcp.finishSignIn(state, answer);
   }
 
   async list(tenantId: string): Promise<Connector[]> {
     const rows = await this.#rows(tenantId).orderBy('created_at').execute();
-    return rows.map(connectorFromRow);
+    return rows.map((row) => ({
+      ...connectorFromRow(row),
+      signInUrl: this.#mcp.signInUrl(row.id),
+    }));
   }
 
   /** Disconnect: the Composio account is deleted there too; an MCP server is closed. */
@@ -275,16 +253,20 @@ export class Connectors {
         if (!(error instanceof ComposioError && error.status === 404)) throw error;
       });
     }
-    if (row.kind === 'mcp') await this.#mcp.close(row.id);
     await transaction(this.deps.db, async (tx) => {
-      await tx.db
+      const deleted = await tx.db
         .deleteFrom('connectors')
         .where('tenant_id', '=', tenantId)
         .where('id', '=', id)
-        .execute();
+        .returningAll()
+        .executeTakeFirst();
       await tx.db.deleteFrom('project_connectors').where('connector_id', '=', id).execute();
-      if (row.secret_id) await this.deps.vault.delete(tx, tenantId, row.secret_id);
+      // As it was when deleted: a sign-in may have finished since it was read.
+      const secrets = deleted?.kind === 'mcp' ? secretsOf(deleted) : [];
+      for (const secret of secrets) await this.deps.vault.delete(tx, tenantId, secret);
     });
+    // Last, so that no call can connect to it again.
+    if (row.kind === 'mcp') await this.#mcp.disconnect(row.id);
   }
 
   /**
@@ -314,40 +296,40 @@ export class Connectors {
   }
 
   close(): Promise<void> {
-    return this.#mcp.closeAll();
+    return this.#mcp.close();
   }
 
   #toolsOf(tenantId: string, accounts: readonly ConnectorRow[]): EngineTool[] {
     const [row] = accounts;
     if (!row) return [];
-    const permissions = parseJson(StoredPermissions, row.permissions, 'connectors.permissions');
-    if (row.kind === 'composio') {
-      const names = accountNames(accounts.map((account) => account.label));
-      return connectorTools(
-        { group: `connector:${row.key}`, name: row.name, accounts: names },
-        permissions,
-        async (tool, input, signal, account) => {
-          const chosen = accounts[account === undefined ? 0 : names.indexOf(account)] ?? row;
-          const { accountId } = parseJson(ComposioConfig, chosen.config, 'connectors.config');
-          const { client, userId } = await this.#composio(tenantId);
-          const call = { userId, accountId, version: tool.version, input };
-          return client.execute(tool.remote, call, signal);
-        },
-      );
-    }
-    return connectorTools({ group: row.key, name: row.name }, permissions, (tool, input, signal) =>
-      this.#mcp.call(row.id, () => this.#mcpTarget(tenantId, row), tool.remote, input, signal),
+    const names = accountNames(accounts.map((account) => account.label));
+    const declared = accounts.map(
+      (account) =>
+        parseJson(StoredPermissions, account.permissions, 'connectors.permissions').tools,
     );
-  }
-
-  async #mcpTarget(tenantId: string, row: ConnectorRow): Promise<McpTarget> {
-    const config = parseJson(McpConfig, row.config, 'connectors.config');
-    const values = row.secret_id
-      ? parseJson(SecretValues, await this.deps.vault.get(tenantId, row.secret_id), 'secrets')
-      : {};
-    return config.transport === 'http'
-      ? { ...config, headers: values }
-      : { ...config, env: values };
+    // A server may offer one account more than another: together they have every tool. Where they
+    // disagree, one that says the tool makes changes counts, so that it can't go unasked.
+    const tools = new Map<string, StoredTool>();
+    for (const tool of declared.flat()) {
+      const known = tools.get(tool.name);
+      if (!known || (tool.changes && !known.changes)) tools.set(tool.name, tool);
+    }
+    const group = row.kind === 'mcp' ? row.key : `connector:${row.key}`;
+    return connectorTools(
+      { group, name: row.name, accounts: names },
+      { tools: [...tools.values()], scopes: [] },
+      async ({ name }, input, signal, account) => {
+        const index = account === undefined ? 0 : names.indexOf(account);
+        const chosen = accounts[index] ?? row;
+        const tool = declared[index]?.find((each) => each.name === name);
+        if (!tool) throw new Error(`${row.name}’s ${names[index]} can’t do this`);
+        if (chosen.kind === 'mcp') return this.#mcp.call(chosen, tool.remote, input, signal);
+        const { accountId } = parseJson(ComposioConfig, chosen.config, 'connectors.config');
+        const { client, userId } = await this.#composio(tenantId);
+        const call = { userId, accountId, version: tool.version, input };
+        return client.execute(tool.remote, call, signal);
+      },
+    );
   }
 
   #rows(tenantId: string) {
@@ -386,16 +368,4 @@ export class Connectors {
   #client(apiKey: string): ComposioClient {
     return new ComposioClient({ baseUrl: this.deps.composioUrl, apiKey, fetch: this.deps.fetch });
   }
-}
-
-/**
- * A new account's label: none for an app's first, then the first "Account N" not in use, so
- * agents can always tell accounts apart.
- */
-export function freeLabel(taken: readonly string[]): string {
-  if (taken.length === 0) return '';
-  const used = new Set(taken.map((label) => label.toLowerCase()));
-  let n = 2;
-  while (used.has(`account ${n}`)) n += 1;
-  return `Account ${n}`;
 }

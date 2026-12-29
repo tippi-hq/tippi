@@ -3,7 +3,7 @@ import type { Connector } from '@tippi/protocol';
 
 /** One connector: where it reaches, what it can do, and which agents may use it (CON-4). */
 const props = defineProps<{ connector: Connector }>();
-const emit = defineEmits<{ close: []; remove: [] }>();
+const emit = defineEmits<{ close: []; remove: []; signIn: [] }>();
 
 const tippi = useTippi();
 const toast = useToast();
@@ -82,8 +82,14 @@ watch(
 
     <div class="tp-stagger flex min-h-0 flex-1 flex-col gap-5.5 overflow-y-auto px-4 py-3.5">
       <p v-if="connector.status === 'pending'" class="text-[12.5px] leading-[18px] text-(--text-2)">
-        Finish signing in, in your browser.
+        <template v-if="connector.signInUrl && onPhone">Finish signing in on your computer: open Connectors in tippi there.</template>
+        <template v-else>Finish signing in, in your browser.</template>
       </p>
+
+      <div v-if="canSignIn(connector)" class="flex items-center justify-between gap-3 text-[12.5px] text-(--text-2)">
+        Agents can’t use it until you sign in.
+        <UButton label="Sign in" color="neutral" variant="soft" size="xs" @click="emit('signIn')" />
+      </div>
 
       <dl>
         <div v-for="fact in facts" :key="fact.label" class="flex min-h-6.5 items-center text-[12.5px]">

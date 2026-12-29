@@ -192,20 +192,25 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     expect(await news.news(PHONE)).toEqual({ notices: [], withdrawn: [first] });
   });
 
-  it('alerts for the first update after the chat was read, though another came before the phone asked', async () => {
-    const update = notice(`chat:${CHAT}`, 'scheduled');
-    await news.take(update);
-    const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
-    // The chat is read, and the next update alerts anew.
-    await news.take({ ...update, body: 'Second' });
-    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
-    await news.take({ ...update, body: '2 new updates', quiet: true });
-    expect((await news.news(PHONE)).notices).toMatchObject([
-      { id: first, body: '2 new updates', quiet: false },
-    ]);
-    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
-    expect((await news.news(PHONE)).notices).toEqual([]);
-  });
+  it.each(['before', 'after'])(
+    'alerts for the first update after the chat was read, if the phone says %s the next that it showed the one before',
+    async (when) => {
+      const update = notice(`chat:${CHAT}`, 'scheduled');
+      await news.take(update);
+      const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+      // The chat is read, and the next update alerts anew.
+      await news.take({ ...update, body: 'Second' });
+      const tell = () => news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+      if (when === 'before') tell();
+      await news.take({ ...update, body: '2 new updates', quiet: true });
+      if (when === 'after') tell();
+      expect((await news.news(PHONE)).notices).toMatchObject([
+        { id: first, body: '2 new updates', quiet: false },
+      ]);
+      tell();
+      expect((await news.news(PHONE)).notices).toEqual([]);
+    },
+  );
 
   it('keeps an update that comes while it looks whether the one before was read', async () => {
     const update = notice(`chat:${CHAT}`, 'scheduled');

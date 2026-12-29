@@ -88,8 +88,8 @@ export class PhoneNews {
         types: notify.types,
         at: this.deps.clock.now(),
         isSent: false,
-        isAsked,
-        isReplacement: isAsked,
+        isAsked: false,
+        isReplacement: isAsked || (before?.isReplacement ?? false),
       });
       for (const oldest of [...waiting.keys()].slice(0, -MOST)) waiting.delete(oldest);
       this.#soon(id, GATHER_MS);
@@ -116,7 +116,7 @@ export class PhoneNews {
       if (!waiting) continue;
       state.shown.set(id, waiting.about);
       // It may have shown only the one before. Telling it twice is better than not at all.
-      if (waiting.isReplacement) Object.assign(waiting, { isReplacement: false, isAsked: false });
+      if (waiting.isReplacement) waiting.isReplacement = false;
       else state.waiting.delete(id);
     }
     for (const id of withdrawn) state.withdrawn.delete(id);
@@ -147,10 +147,10 @@ export class PhoneNews {
 
   #withdraw(over: string): void {
     for (const state of this.#phones.values()) {
-      for (const [id, { about, isAsked }] of state.waiting) {
+      for (const [id, { about, isAsked, isReplacement }] of state.waiting) {
         if (about !== over) continue;
         state.waiting.delete(id);
-        if (isAsked) state.withdrawn.add(id);
+        if (isAsked || isReplacement) state.withdrawn.add(id);
       }
       for (const [id, about] of state.shown) {
         if (about !== over) continue;

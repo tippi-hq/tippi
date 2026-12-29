@@ -19,7 +19,7 @@ import { releaseGate } from '../tasks/release-gate.js';
 import type { TaskRunner } from '../tasks/runner.js';
 import { EscalationError, type StageContext } from '../tasks/stage-context.js';
 import { teamNews } from '../team/announcements.js';
-import type { ToolCatalog } from '../tools/catalog.js';
+import { type ToolCatalog, uniqueTools } from '../tools/catalog.js';
 import { SEES_IMAGES } from '../tools/run-tool.js';
 import type { EngineTool } from '../tools/tool.js';
 import { modelChain } from './model-chain.js';
@@ -83,7 +83,9 @@ export async function runAgent(
 ): Promise<string> {
   const { task } = context;
   const allTools =
-    options.withTools === false ? [] : [...(await deps.tools(task)), ...(options.ownTools ?? [])];
+    options.withTools === false
+      ? []
+      : uniqueTools([...(options.ownTools ?? []), ...(await deps.tools(task))]);
   const news = await teamNews(deps.db, task.tenantId, task.projectId, agent.id, deps.clock.now());
   const instructions = news ? `${options.instructions}\n\n${news}` : options.instructions;
   const onDelta = options.onDelta ?? (() => {});

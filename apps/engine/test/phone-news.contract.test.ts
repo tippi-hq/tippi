@@ -45,6 +45,8 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
   let isUnread: boolean;
   /** The types of the updates in the chat that the user has yet to see. */
   let updates: NotificationType[];
+  /** Happens while the database is asked for those. */
+  let meanwhile: (() => Promise<void>) | undefined;
   let watching: Set<string>;
   let answer: WakeResult | 'unreachable';
   /** What the relay answers instead, once it does. */
@@ -73,6 +75,7 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     isAtComputer = false;
     isUnread = true;
     updates = ['finished', 'scheduled'];
+    meanwhile = undefined;
     watching = new Set();
     answer = 'sent';
     pending = undefined;
@@ -89,7 +92,11 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
       isAtComputer: async () => isAtComputer,
       isWatching: (phone) => watching.has(phone),
       isUnread: async () => isUnread,
-      hasUpdates: async (_, types) => updates.some((type) => types[type]),
+      hasUpdates: async (_, types) => {
+        const found = updates.some((type) => types[type]);
+        await meanwhile?.();
+        return found;
+      },
     });
   });
   afterEach(async () => {
@@ -183,6 +190,34 @@ describe.each(DATABASE_KINDS)('news for phones (%s)', (kind) => {
     await news.take(notice('approval:1'));
     await news.take(over('approval:1'));
     expect(await news.news(PHONE)).toEqual({ notices: [], withdrawn: [first] });
+  });
+
+  it('alerts for the first update after the chat was read, though another came before the phone asked', async () => {
+    const update = notice(`chat:${CHAT}`, 'scheduled');
+    await news.take(update);
+    const [first] = (await news.news(PHONE)).notices.map(({ id }) => id);
+    // The chat is read, and the next update alerts anew.
+    await news.take({ ...update, body: 'Second' });
+    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+    await news.take({ ...update, body: '2 new updates', quiet: true });
+    expect((await news.news(PHONE)).notices).toMatchObject([
+      { id: first, body: '2 new updates', quiet: false },
+    ]);
+    news.told(PHONE, { shown: [String(first)], withdrawn: [] });
+    expect((await news.news(PHONE)).notices).toEqual([]);
+  });
+
+  it('keeps an update that comes while it looks whether the one before was read', async () => {
+    const update = notice(`chat:${CHAT}`, 'scheduled');
+    await news.take(update);
+    updates = [];
+    meanwhile = async () => {
+      meanwhile = undefined;
+      await news.take({ ...update, body: 'Second' });
+    };
+    await news.news(PHONE);
+    updates = ['scheduled'];
+    expect((await news.news(PHONE)).notices).toMatchObject([{ body: 'Second' }]);
   });
 
   it('says it by the types that each phone wants', async () => {

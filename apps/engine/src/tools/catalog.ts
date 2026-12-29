@@ -27,16 +27,16 @@ export function toolCatalog(
     const tools = builtIn.filter(
       (tool) => EVERY_AGENT.includes(tool.group) || scope.tools.includes(tool.group),
     );
-    const names = new Set(tools.map((tool) => tool.name));
     const fromConnectors = projectId
       ? await connectorTools(tenantId, projectId, scope.connectors)
       : [];
-    for (const tool of fromConnectors) {
-      // The first tool with a name keeps it: a connector can't shadow a built-in tool.
-      if (names.has(tool.name)) continue;
-      names.add(tool.name);
-      tools.push(tool);
-    }
-    return tools;
+    return uniqueTools([...tools, ...fromConnectors]);
   };
+}
+
+/** The first tool with a name keeps it: a connector, listed last, can't shadow a built-in tool. */
+export function uniqueTools(tools: readonly EngineTool[]): EngineTool[] {
+  const byName = new Map<string, EngineTool>();
+  for (const tool of tools) if (!byName.has(tool.name)) byName.set(tool.name, tool);
+  return [...byName.values()];
 }

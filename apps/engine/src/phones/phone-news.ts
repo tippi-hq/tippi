@@ -116,7 +116,7 @@ export class PhoneNews {
       if (!waiting) continue;
       state.shown.set(id, waiting.about);
       // It may have shown only the one before. Telling it twice is better than not at all.
-      if (waiting.isReplacement) waiting.isReplacement = false;
+      if (waiting.isReplacement) Object.assign(waiting, { isReplacement: false, isAsked: false });
       else state.waiting.delete(id);
     }
     for (const id of withdrawn) state.withdrawn.delete(id);
@@ -217,11 +217,13 @@ export class PhoneNews {
    * because nothing says when it is answered. Approvals and tasks that wait are withdrawn instead.
    */
   async #dropSeen(state: PhoneState): Promise<void> {
-    for (const [id, { about, notice, types }] of state.waiting) {
+    for (const [id, waiting] of state.waiting) {
+      const { about, notice, types } = waiting;
       const isSeen =
         (about.startsWith('task:') && !(await this.deps.isUnread(notice.sessionId))) ||
         (about.startsWith('chat:') && !(await this.deps.hasUpdates(notice.sessionId, types)));
-      if (isSeen) state.waiting.delete(id);
+      // Not one that took its place while the database answered.
+      if (isSeen && state.waiting.get(id) === waiting) state.waiting.delete(id);
     }
   }
 }

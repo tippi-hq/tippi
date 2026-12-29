@@ -47,6 +47,8 @@ const jobCards = computed(() =>
 const retryable = computed(
   () => !fromUser.value && props.message.taskId && !streaming.value && !run.value && !props.noRetry,
 );
+// Kept even while Retry can't show, so the chat doesn't move when a reply ends.
+const roomForRetry = computed(() => !!props.message.taskId && !run.value && props.message.status !== 'failed');
 </script>
 
 <template>
@@ -62,13 +64,13 @@ const retryable = computed(
 
   <div
     v-else
-    class="group relative flex flex-col gap-3 text-[13px] leading-5 text-(--text)"
-    :class="{ '-mt-5.25': afterHandover }"
+    class="reply group relative flex flex-col gap-3 text-[13px] leading-5 text-(--text)"
+    :class="{ '-mt-5.25': afterHandover, 'mb-2.5': roomForRetry }"
   >
     <!-- In the gap above the reply, so nothing moves. A touch screen can't point at it: it stays. -->
     <p
       v-if="authorName && !afterHandover"
-      class="pointer-events-none absolute start-0 bottom-full max-w-full truncate text-[12px] leading-4.5 text-(--text-3) opacity-0 transition-opacity select-none group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+      class="sent-by pointer-events-none absolute start-0 bottom-full max-w-full truncate text-[12px] leading-4.5 text-(--text-3) opacity-0 transition-opacity select-none group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
     >
       {{ authorName }} · {{ formatSent(message.createdAt, calendar) }}
     </p>
@@ -106,13 +108,26 @@ const retryable = computed(
     <p v-if="message.status === 'failed'" class="text-[12.5px] text-(--danger)">
       This reply failed. Retry it, or check the agent’s models.
     </p>
-    <!-- In the gap below, as who wrote it is in the one above, unless the reply failed. -->
+    <!-- In the gap below, as who wrote it is in the one above, unless the reply failed. Unseen, it takes no taps.
+         As wide as the reply, so the pointer can cross to it from anywhere. -->
     <div
       v-if="retryable"
       class="-ms-2 flex"
-      :class="message.status === 'failed' ? '-mt-1.5' : 'absolute start-0 top-full opacity-0 group-hover:opacity-100 focus-within:opacity-100'"
+      :class="message.status === 'failed' ? '-mt-1.5' : 'retry absolute inset-x-0 top-full pt-1 pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'"
     >
       <UButton label="Retry" icon="i-tabler-rotate" color="neutral" variant="ghost" size="xs" class="h-5" @click="$emit('retry')" />
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Between two replies, Retry and the next one's name share the gap: the name gives way. */
+.reply:has(> .retry:focus-within) + .reply > .sent-by {
+  opacity: 0;
+}
+@media (hover: hover) {
+  .reply:hover:has(> .retry) + .reply > .sent-by {
+    opacity: 0;
+  }
+}
+</style>

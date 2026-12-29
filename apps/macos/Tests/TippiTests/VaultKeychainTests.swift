@@ -9,7 +9,7 @@ import Testing
 @Suite(.serialized) struct VaultKeychainTests {
     @Test func storesAndReadsAKey() throws {
         let account = "vault-test-\(UUID().uuidString)"
-        defer { remove(VaultKeychain.service, account) }
+        defer { remove(KeychainStore.login.service, account) }
         #expect(try VaultKeychain.get(account: account) == nil)
         try VaultKeychain.set(account: account, value: "first")
         try VaultKeychain.set(account: account, value: "second")
@@ -18,11 +18,51 @@ import Testing
 
     @Test func trustsOnlyTheAppThatStoredIt() throws {
         let account = "vault-test-\(UUID().uuidString)"
-        defer { remove(VaultKeychain.service, account) }
+        defer { remove(KeychainStore.login.service, account) }
         try VaultKeychain.set(account: account, value: "key")
-        let trusted = try readers(VaultKeychain.service, account)
+        let trusted = try readers(KeychainStore.login.service, account)
         #expect(trusted?.count == 1)
         #expect(trusted?.contains("/usr/bin/security") == false)
+    }
+
+    @Test func aKeySavedOverSomeoneElsesItemTrustsOnlyTheApp() throws {
+        let (store, _, account) = places()
+        defer { remove(store.service, account) }
+        // `-A`: any program may read it.
+        #expect(try security([
+            "add-generic-password", "-A", "-s", store.service, "-a", account, "-w", "planted",
+        ]) == 0)
+        try store.set(account, "key")
+        #expect(try store.get(account) == "key")
+        let trusted = try readers(store.service, account)
+        #expect(trusted?.count == 1)
+        #expect(trusted?.contains("/usr/bin/security") == false)
+    }
+
+    /// Released apps move the key out of the login keychain (TP-343). Tests have no profile, so both
+    /// places are login keychain items here.
+    @Test func movesTheKeyOnceAndDeletesTheOldItem() throws {
+        let (old, new, account) = places()
+        defer { remove(old.service, account); remove(new.service, account) }
+        try old.set(account, "key")
+        #expect(try VaultKeychain.moving(account, from: old, to: new) == "key")
+        #expect(try new.get(account) == "key")
+        #expect(try old.get(account) == nil)
+        #expect(try VaultKeychain.moving(account, from: old, to: new) == "key")
+    }
+
+    @Test func aMovedKeyWinsOverAnOldOne() throws {
+        let (old, new, account) = places()
+        defer { remove(old.service, account); remove(new.service, account) }
+        try old.set(account, "old")
+        try new.set(account, "moved")
+        #expect(try VaultKeychain.moving(account, from: old, to: new) == "moved")
+        #expect(try old.get(account) == "old")
+    }
+
+    @Test func aKeyThatWasNeverSavedIsMissing() throws {
+        let (old, new, account) = places()
+        #expect(try VaultKeychain.moving(account, from: old, to: new) == nil)
     }
 
     /// How the engine stored its key before: open to anything that runs `security`. Shows the
@@ -36,6 +76,14 @@ import Testing
     }
 }
 
+private func places() -> (old: KeychainStore, new: KeychainStore, account: String) {
+    (
+        KeychainStore(service: "tippi-test-old", dataProtection: false),
+        KeychainStore(service: "tippi-test-new", dataProtection: false),
+        "vault-test-\(UUID().uuidString)"
+    )
+}
+
 /// The programs an item trusts to read its secret without asking; nil when any program may.
 private func readers(_ service: String, _ account: String) throws -> [String]? {
     var found: CFTypeRef?
@@ -45,20 +93,20 @@ private func readers(_ service: String, _ account: String) throws -> [String]? {
     ]
     let status = SecItemCopyMatching(query as CFDictionary, &found)
     guard status == errSecSuccess, let found, CFGetTypeID(found) == SecKeychainItemGetTypeID() else {
-        throw VaultKeychain.Failure(status: status)
+        throw KeychainStore.Failure(status: status)
     }
     var access: SecAccess?
     let item = unsafeBitCast(found, to: SecKeychainItem.self)
     guard SecKeychainItemCopyAccess(item, &access) == errSecSuccess, let access,
         let acls = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationDecrypt) as? [SecACL]
-    else { throw VaultKeychain.Failure(status: errSecNoAccessForItem) }
+    else { throw KeychainStore.Failure(status: errSecNoAccessForItem) }
     var paths: [String] = []
     for acl in acls {
         var apps: CFArray?
         var description: CFString?
         var prompt = SecKeychainPromptSelector()
         guard SecACLCopyContents(acl, &apps, &description, &prompt) == errSecSuccess else {
-            throw VaultKeychain.Failure(status: errSecNoAccessForItem)
+            throw KeychainStore.Failure(status: errSecNoAccessForItem)
         }
         guard let apps = apps as? [SecTrustedApplication] else { return nil }
         for app in apps {

@@ -45,6 +45,8 @@ TIPPI_SIGN_IDENTITY="Developer ID Application: BitQit Private Limited (2YQW256Z8
 ```
 
 The app is written to `apps/macos/build/tippi.app`. Engine logs go to `~/Library/Logs/tippi`.
+A local build keeps its data in `~/Library/Application Support/tippi-dev`, apart from an installed
+tippi's; set `TIPPI_HOME` to use another folder.
 Workspace folders are in `~/tippi`. Commands and coding agents run sandboxed to their workspace
 folder with macOS's own sandbox (Seatbelt), so there is nothing to download.
 

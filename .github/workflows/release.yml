@@ -220,11 +220,10 @@ jobs:
           TIPPI_MIN_SHELL_BUILD: ${{ steps.feed.outputs.min_shell }}
           TIPPI_UPDATES_URL: ${{ vars.UPDATES_BASE_URL }}
         run: |
-          # Optional: without the profile, notifications can't be time-sensitive.
-          if [ -n "$PROVISION_PROFILE" ]; then
-            export TIPPI_PROVISION_PROFILE="$RUNNER_TEMP/tippi.provisionprofile"
-            printf '%s' "$PROVISION_PROFILE" | base64 --decode > "$TIPPI_PROVISION_PROFILE"
-          fi
+          # An unset secret stops here, not in an app that can't read its master key.
+          : "${PROVISION_PROFILE:?the MACOS_PROVISION_PROFILE secret is not set}"
+          export TIPPI_PROVISION_PROFILE="$RUNNER_TEMP/tippi.provisionprofile"
+          printf '%s' "$PROVISION_PROFILE" | base64 --decode > "$TIPPI_PROVISION_PROFILE"
           apps/macos/scripts/bundle.sh
 
       # AGENTS.md > Build & packaging. Fix the cause; don't raise the budget without asking.

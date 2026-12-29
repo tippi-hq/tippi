@@ -96,7 +96,6 @@ export class Connectors {
     const existing = await this.#composioSetting(tenantId);
     const now = this.deps.clock.now();
     await transaction(this.deps.db, async (tx) => {
-      if (existing) await this.deps.vault.delete(tx, tenantId, existing.secretId);
       const value = JSON.stringify({
         secretId: await this.deps.vault.put(tx, tenantId, apiKey),
         userId: existing?.userId ?? `tippi-${newId()}`,
@@ -108,6 +107,9 @@ export class Connectors {
           conflict.columns(['tenant_id', 'key']).doUpdateSet({ value, updated_at: now }),
         )
         .execute();
+      // After the new one is saved: with no secret left, the vault would make a new master key,
+      // and this one would not open if the transaction rolled back.
+      if (existing) await this.deps.vault.delete(tx, tenantId, existing.secretId);
     });
   }
 

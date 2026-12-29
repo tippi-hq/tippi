@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import type { Kysely } from 'kysely';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
+import type { Database } from '../db/schema.js';
 import type { Tx } from '../db/transaction.js';
 import { newId } from '../ids.js';
 import type { Keychain } from './keychain.js';
@@ -13,7 +15,7 @@ const FORMAT = 'v1';
  */
 export class Vault {
   /** Read once, and shared by callers that ask meanwhile: each read may be a keychain prompt. */
-  #key: Promise<Buffer> | undefined;
+  #key: Promise<Buffer | undefined> | undefined;
 
   constructor(
     private readonly db: Db,
@@ -30,7 +32,7 @@ export class Vault {
       .values({
         id,
         tenant_id: tenantId,
-        ciphertext: await this.#seal(`${tenantId}:${id}`, plaintext),
+        ciphertext: seal(await this.#sealingKey(tx), `${tenantId}:${id}`, plaintext),
         created_at: now,
         updated_at: now,
       })
@@ -46,7 +48,9 @@ export class Vault {
       .where('id', '=', id)
       .executeTakeFirst();
     if (!row) throw new Error(`Secret ${id} not found`);
-    return this.#open(`${tenantId}:${id}`, row.ciphertext);
+    const key = await this.#storedKey(this.db.kysely);
+    if (!key) throw new Error('No master key that opens the saved secrets');
+    return unseal(key, `${tenantId}:${id}`, row.ciphertext);
   }
 
   async delete(tx: Tx, tenantId: string, id: string): Promise<void> {
@@ -57,52 +61,93 @@ export class Vault {
       .execute();
   }
 
-  async #masterKey(): Promise<Buffer> {
-    this.#key ??= this.#loadKey().catch((error: unknown) => {
-      this.#key = undefined;
-      throw error;
-    });
+  /** The master key to seal with: the stored one, or a new one if there is none to trust. */
+  async #sealingKey(tx: Tx): Promise<Buffer> {
+    for (;;) {
+      const stored = await this.#storedKey(tx.db);
+      if (stored) return stored;
+      // Unless another caller got here first: then wait for theirs.
+      if (!this.#key) {
+        const made = this.#makeKey();
+        this.#share(made);
+        return made;
+      }
+    }
+  }
+
+  /**
+   * The keychain's key, if it opens a saved secret. Any other is not ours to trust: every program
+   * the user runs can put one in the login keychain, then open what is sealed with it. A new key
+   * can take its place without losing anything, since it opened nothing.
+   */
+  async #storedKey(db: Kysely<Database>): Promise<Buffer | undefined> {
+    if (this.#key) return this.#key;
+    // Read before the shared load starts: a save waiting for that load holds SQLite's only
+    // connection, so the load itself must not need the database.
+    const secrets = await db
+      .selectFrom('secrets')
+      .select(['id', 'tenant_id', 'ciphertext'])
+      .execute();
+    if (!this.#key) this.#share(this.#loadKey(secrets));
     return this.#key;
   }
 
-  async #loadKey(): Promise<Buffer> {
+  /** Keeps a key for every caller, until it turns out there is none. */
+  #share(key: Promise<Buffer | undefined>): void {
+    const forget = () => {
+      this.#key = undefined;
+    };
+    this.#key = key;
+    key.then((found) => found ?? forget(), forget);
+  }
+
+  async #loadKey(secrets: SealedSecret[]): Promise<Buffer | undefined> {
+    if (secrets.length === 0) return undefined;
     const stored = await this.keychain.get(this.keychainAccount);
-    let key: Buffer;
-    if (stored) {
-      key = Buffer.from(stored, 'base64url');
-    } else {
-      key = randomBytes(32);
-      await this.keychain.set(this.keychainAccount, key.toString('base64url'));
-    }
-    if (key.length !== 32) throw new Error('Master key in the keychain is malformed');
+    if (stored === undefined) return undefined;
+    const key = Buffer.from(stored, 'base64url');
+    return secrets.some((secret) => opens(key, secret)) ? key : undefined;
+  }
+
+  async #makeKey(): Promise<Buffer> {
+    const key = randomBytes(32);
+    await this.keychain.set(this.keychainAccount, key.toString('base64url'));
     return key;
   }
+}
 
-  async #seal(context: string, plaintext: string): Promise<string> {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', await this.#masterKey(), iv);
-    cipher.setAAD(Buffer.from(context));
-    const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-    return [FORMAT, iv, cipher.getAuthTag(), body]
-      .map((part) => (typeof part === 'string' ? part : part.toString('base64url')))
-      .join('.');
-  }
+type SealedSecret = Pick<Database['secrets'], 'id' | 'tenant_id' | 'ciphertext'>;
 
-  async #open(context: string, sealed: string): Promise<string> {
-    const [format, iv, tag, body] = sealed.split('.');
-    if (format !== FORMAT || !iv || !tag || body === undefined) {
-      throw new Error('Unknown secret format');
-    }
-    const decipher = createDecipheriv(
-      'aes-256-gcm',
-      await this.#masterKey(),
-      Buffer.from(iv, 'base64url'),
-    );
-    decipher.setAAD(Buffer.from(context));
-    decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-    return Buffer.concat([
-      decipher.update(Buffer.from(body, 'base64url')),
-      decipher.final(),
-    ]).toString('utf8');
+function opens(key: Buffer, secret: SealedSecret): boolean {
+  try {
+    unseal(key, `${secret.tenant_id}:${secret.id}`, secret.ciphertext);
+    return true;
+  } catch {
+    // Sealed with another key: the answer, not a failure.
+    return false;
   }
+}
+
+function seal(key: Buffer, context: string, plaintext: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(context));
+  const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  return [FORMAT, iv, cipher.getAuthTag(), body]
+    .map((part) => (typeof part === 'string' ? part : part.toString('base64url')))
+    .join('.');
+}
+
+function unseal(key: Buffer, context: string, sealed: string): string {
+  const [format, iv, tag, body] = sealed.split('.');
+  if (format !== FORMAT || !iv || !tag || body === undefined) {
+    throw new Error('Unknown secret format');
+  }
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
+  decipher.setAAD(Buffer.from(context));
+  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(body, 'base64url')),
+    decipher.final(),
+  ]).toString('utf8');
 }

@@ -7,9 +7,9 @@
 #                         so never prompts for the keychain: right for local builds. Releases
 #                         pass "Developer ID Application: BitQit Private Limited (2YQW256Z8K)".
 #   TIPPI_NODE           Node binary to ship (default: the node on PATH)
-#   TIPPI_PROVISION_PROFILE  optional Developer ID provisioning profile with Time Sensitive
-#                         Notifications. With it, approvals and errors can break through Focus;
-#                         without it, they are ordinary notifications.
+#   TIPPI_PROVISION_PROFILE  Developer ID provisioning profile with Time Sensitive Notifications,
+#                         which a release must have. With it, the app reads its master key without
+#                         a password prompt, and approvals and errors can break through Focus.
 #   TIPPI_BUILD          the release's build number, one more per release (default 0: not a release)
 #   TIPPI_MIN_SHELL_BUILD the oldest app this build's engine runs in (default TIPPI_BUILD)
 #   TIPPI_UPDATES_URL    the update feed's base URL. Without it the app never updates itself.
@@ -26,6 +26,13 @@ BUILD=${TIPPI_BUILD:-0}
 MIN_SHELL_BUILD=${TIPPI_MIN_SHELL_BUILD:-$BUILD}
 UPDATES_URL=${TIPPI_UPDATES_URL:-}
 FEED_URL=${UPDATES_URL:+${UPDATES_URL%/}/stable/appcast.xml}
+
+# Without its profile an app can't see the master key an earlier release saved: it would make a
+# new one, and the user's saved secrets would no longer open.
+if [ "$BUILD" != 0 ] && [ -z "${TIPPI_PROVISION_PROFILE:-}" ]; then
+  echo "a release (TIPPI_BUILD=$BUILD) needs TIPPI_PROVISION_PROFILE" >&2
+  exit 1
+fi
 
 # Releases get the hardened runtime and a secure timestamp, which notarization requires. Ad hoc
 # builds get neither: the hardened runtime's library validation needs a Team ID, which an ad hoc

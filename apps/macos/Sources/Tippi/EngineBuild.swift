@@ -21,6 +21,15 @@ struct EngineBuild {
     /// Whether it ever ran past its first moments.
     var started: Bool { FileManager.default.fileExists(atPath: root.appending(path: Self.startedMarker).path) }
 
+    /// Where the engine keeps its data: `TIPPI_HOME` (`override`), or tippi's own folder. A local
+    /// build, whose build number is 0, has one apart from the installed app's, so it never opens
+    /// that app's chats or makes its master key (TP-343).
+    static func home(override: String?, shellBuild: Int) -> URL {
+        // An empty path would mean whatever folder the app was started from.
+        if let override, !override.isEmpty { return URL(filePath: override) }
+        return URL.applicationSupportDirectory.appending(path: shellBuild == 0 ? "tippi-dev" : "tippi")
+    }
+
     /// The newest engine this app can run: the app's own, or a downloaded one that is newer, needs
     /// no newer app and has not failed to start (on disk, or in `failed` this session).
     static func newest(bundled: URL, home: URL, shellBuild: Int, failed: Set<Int>) throws -> EngineBuild {

@@ -72,9 +72,9 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
     const stored = memoryKeychain();
     const keychain = {
       ...stored,
-      get: async (account: string) => {
+      set: async (account: string, value: string) => {
         stop.abort();
-        return stored.get(account);
+        await stored.set(account, value);
       },
     };
     const store = new ModelStore(db, new Vault(db, keychain, 'install', systemClock), systemClock);

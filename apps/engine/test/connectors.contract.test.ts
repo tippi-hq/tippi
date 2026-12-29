@@ -17,7 +17,7 @@ import { newId } from '../src/ids.js';
 import { Artifacts } from '../src/projects/artifacts.js';
 import { ProjectFiles } from '../src/projects/files.js';
 import { ProjectStore } from '../src/projects/project-store.js';
-import { memoryKeychain } from '../src/secrets/keychain.js';
+import { type Keychain, memoryKeychain } from '../src/secrets/keychain.js';
 import { Vault } from '../src/secrets/vault.js';
 import type { StageHandlers } from '../src/tasks/runner.js';
 import { type ToolCatalog, toolCatalog } from '../src/tools/catalog.js';
@@ -88,6 +88,7 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
   let approvals: Approvals;
   let service: ChatService;
   let connectors: Connectors;
+  let keychain: Keychain;
   let projects: ProjectStore;
   let tools: ToolCatalog;
   let composio: ReturnType<typeof fakeComposio>;
@@ -103,7 +104,8 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
       (taskKind) => (taskKind === CHAT_TASK ? handlers : undefined),
       { approval: approvalDecided(approvals) },
     );
-    const vault = new Vault(harness.db, memoryKeychain(), 'test', systemClock);
+    keychain = memoryKeychain();
+    const vault = new Vault(harness.db, keychain, 'test', systemClock);
     projects = testProjects(harness.db, { clock: systemClock, events: harness.events });
     connectors = new Connectors({
       db: harness.db,
@@ -198,6 +200,23 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     );
     expect(JSON.stringify(rows)).not.toContain(COMPOSIO_KEY);
     expect(composio.state.keys.at(-1)).toBe(COMPOSIO_KEY);
+  });
+
+  it('keeps the master key when the only secret is replaced, in case saving fails', async () => {
+    await connectors.setComposioKey(TENANT, COMPOSIO_KEY);
+    const masterKey = await keychain.get('test');
+    const restarted = new Connectors({
+      db: harness.db,
+      projects,
+      vault: new Vault(harness.db, keychain, 'test', systemClock),
+      clock: systemClock,
+      composioUrl: COMPOSIO_URL,
+      fetch: composio.fetch,
+    });
+    await restarted.setComposioKey(TENANT, COMPOSIO_KEY);
+    expect(await keychain.get('test')).toBe(masterKey);
+    expect(await harness.db.kysely.selectFrom('secrets').select('id').execute()).toHaveLength(1);
+    await restarted.close();
   });
 
   it('connects a toolkit through a sign-in link and declares its tools', async () => {

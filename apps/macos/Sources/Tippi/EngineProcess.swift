@@ -92,8 +92,7 @@ final class EngineProcess {
         guard let resources = Bundle.main.resourceURL else { throw ShellError.missingResources }
         let info = Bundle.main.infoDictionary ?? [:]
         let shellBuild = Int(info["CFBundleVersion"] as? String ?? "") ?? 0
-        let home = Self.environment["TIPPI_HOME"].map { URL(filePath: $0) }
-            ?? URL.applicationSupportDirectory.appending(path: "tippi")
+        let home = EngineBuild.home(override: Self.environment["TIPPI_HOME"], shellBuild: shellBuild)
         let build = try EngineBuild.newest(
             bundled: resources, home: home, shellBuild: shellBuild, failed: failedBuilds
         )
@@ -105,13 +104,14 @@ final class EngineProcess {
             engine.appending(path: "app/dist/main.js").path,
         ]
         var environment = Self.environment
+        environment["TIPPI_HOME"] = home.path
         environment["TIPPI_WEB_DIR"] = build.root.appending(path: "web").path
         environment["TIPPI_ROLES_DIR"] = build.root.appending(path: "roles").path
         environment["TIPPI_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         environment["TIPPI_VERSION"] = build.version
         environment["TIPPI_BUILD"] = String(build.build)
         environment["TIPPI_SHELL_BUILD"] = String(shellBuild)
-        // The engine asks this app for its master key, which only this app can read.
+        // The engine asks this app for its master key.
         environment["TIPPI_KEYCHAIN"] = "app"
         if let feed = info["TippiUpdatesURL"] as? String, !feed.isEmpty {
             environment["TIPPI_UPDATES_URL"] = feed
@@ -196,7 +196,7 @@ final class EngineProcess {
     }
 
     /// Reads or stores the engine's master key, off the main thread: the keychain may ask the
-    /// user first (an ad hoc build trusts only the build that made the item).
+    /// user first (for a key another ad hoc build made, or to move one to where it never asks).
     private func answer(_ request: KeychainRequest) {
         Task.detached { [weak self] in
             let value: String?

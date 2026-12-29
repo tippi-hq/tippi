@@ -52,8 +52,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm
@@ -89,7 +89,7 @@ jobs:
         env:
           TIPPI_BUILD: ${{ inputs.build || 0 }}
           TIPPI_UPDATES_URL: ${{ inputs.version && vars.UPDATES_BASE_URL }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tippi-${{ matrix.arch }}.AppImage
           path: apps/linux/build/tippi-${{ matrix.arch }}.AppImage
@@ -102,7 +102,7 @@ jobs:
         run: |
           node apps/engine/scripts/pack-update.mjs "$SHELL_FILE" apps/linux/build/AppDir/app \
             "apps/linux/build/tippi-${{ matrix.arch }}.AppImage" apps/linux/build/update
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.version
         with:
           name: update-${{ matrix.system }}
@@ -151,8 +151,8 @@ jobs:
           test -z "$(systemctl list-timers --all --no-legend "tippi-wake-$UID.timer")"
           ! helper '1; touch /tmp/ran'
           test ! -e /tmp/ran
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm
@@ -185,7 +185,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: tippi-${{ matrix.arch }}.AppImage
           path: build

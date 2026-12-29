@@ -1,11 +1,17 @@
 # tippi
 
 Open-source platform for hiring AI agents that work like a good intern: they own a job, use your
-tools, ask before anything risky, and keep working while you're away. Runs on your Mac with no
-account.
+tools, ask before anything risky, and keep working while you're away. Runs on your own computer with
+no account.
+
+| System | |
+| --- | --- |
+| macOS | [Download](https://github.com/tippi-hq/tippi/releases/latest) |
+| Linux | [Download](https://github.com/tippi-hq/tippi/releases/latest) (AppImage, x86-64 and ARM) |
+| Windows 10 and 11 | Not released yet |
 
 Status: early development. See [`docs/prd-v1.md`](docs/prd-v1.md) for scope and
-[`AGENTS.md`](AGENTS.md) for how to contribute.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) for how to contribute.
 
 ## Develop
 
@@ -36,7 +42,9 @@ TIPPI_PORT=4100 TIPPI_TOKEN=<any 32+ characters> pnpm --filter @tippi/engine sta
 TIPPI_TOKEN=<the same token> pnpm --filter @tippi/web dev
 ```
 
-Build the Mac app (Xcode 27 or later):
+### The Mac app
+
+With Xcode 27 or later:
 
 ```sh
 apps/macos/scripts/bundle.sh          # ad hoc signed, for this Mac
@@ -49,6 +57,13 @@ A local build keeps its data in `~/Library/Application Support/tippi-dev`, apart
 tippi's; set `TIPPI_HOME` to use another folder.
 Workspace folders are in `~/tippi`. Commands and coding agents run sandboxed to their workspace
 folder with macOS's own sandbox (Seatbelt), so there is nothing to download.
+
+### The Linux and Windows apps
+
+- Linux: [`linux-app.yml`](.github/workflows/linux-app.yml) lists the system packages to install. Then
+  run `pnpm build` and `apps/linux/scripts/appimage.sh`.
+- Windows: [`windows-app.yml`](.github/workflows/windows-app.yml) has each step, from the icon to the
+  installer.
 
 ## License
 

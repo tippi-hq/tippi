@@ -32,6 +32,9 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   # On a small Linux runner, so a day without changes never starts a Mac.
   pick:

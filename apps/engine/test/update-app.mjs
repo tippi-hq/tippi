@@ -6,17 +6,18 @@
 //   update-key.mjs). Leaves tippi running.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, rmSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { removeFolder } from './run-folder.ts';
 
 const [system, stage, app, brokenApp, , ...start] = process.argv.slice(2);
 const root = resolve(import.meta.dirname, '../../..');
 const work = await mkdtemp(join(tmpdir(), 'tippi-update-'));
-process.once('exit', () => rmSync(work, { recursive: true, force: true }));
+process.once('exit', () => removeFolder(work));
 const port = 38_211;
 const token = randomBytes(32).toString('hex');
 let live = '';

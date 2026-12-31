@@ -396,8 +396,7 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     added: (home: string) => string[] = () => [],
   ) => {
     // Short, as is the socket's name below: macOS allows a socket's path about 104 characters.
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 's-')));
-    const home = join(dir, 'home');
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 's-')));
     for (const folder of ['.ssh', '.claude', '.codex', 'Documents']) {
       mkdirSync(join(home, folder), { recursive: true });
     }

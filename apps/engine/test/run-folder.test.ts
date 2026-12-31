@@ -21,6 +21,22 @@ describe('the temp folder of a test run (TP-347)', () => {
     removeFolder(folder);
     expect(existsSync(folder)).toBe(false);
     expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  // Windows has no read-only folders.
+  it.skipIf(process.platform === 'win32')('only warns when it can’t be deleted', () => {
+    const system = parent();
+    const folder = createRunFolder(system);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    chmodSync(system, 0o500);
+    try {
+      removeFolder(folder);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(folder), expect.any(Error));
+    } finally {
+      chmodSync(system, 0o700);
+      warn.mockRestore();
+    }
   });
 
   it('replaces what killed runs left, but not a run still going or anything else', () => {

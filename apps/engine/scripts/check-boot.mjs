@@ -1,6 +1,6 @@
 // Starts the built engine on a fresh home and fails if it is not ready within the target.
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,6 +11,7 @@ const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 
   env: { ...process.env, TIPPI_HOME: home },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
+child.once('exit', () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
 child.stdout.once('data', () => {
   const elapsed = Math.round(performance.now() - started);
   child.kill('SIGTERM');

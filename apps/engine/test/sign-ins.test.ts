@@ -154,7 +154,8 @@ chmod +x "$HOME/.local/bin/${binary}"
 
   it.each([
     ['claude-code', 'claude', '$HOME/.claude/downloads/claude-9.9.9-linux-x64', 340],
-    ['codex', 'codex', '$(mktemp -d)/codex-package.tar.gz', 185],
+    // By itself, mktemp ignores TMPDIR on a Mac.
+    ['codex', 'codex', '$(mktemp -d "$TMPDIR/tmp.XXXXXX")/codex-package.tar.gz', 185],
     ['antigravity', 'agy', '$HOME/.cache/antigravity/staging/agy.tar.gz', 125],
   ] as const)('shows how far the download of a missing %s is', async (kind, binary, file, size) => {
     const half = `#!/bin/bash

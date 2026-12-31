@@ -6,7 +6,7 @@
 //   update-key.mjs). Leaves tippi running.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, rmSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [system, stage, app, brokenApp, , ...start] = process.argv.slice(2);
 const root = resolve(import.meta.dirname, '../../..');
 const work = await mkdtemp(join(tmpdir(), 'tippi-update-'));
+process.once('exit', () => rmSync(work, { recursive: true, force: true }));
 const port = 38_211;
 const token = randomBytes(32).toString('hex');
 let live = '';
@@ -112,5 +113,4 @@ await release(5, 5, brokenApp);
 await install(5);
 await until('it stays on its app when the new one doesn’t work', rolledBack(5, 4));
 
-await rm(work, { recursive: true, force: true });
 process.exit(0);

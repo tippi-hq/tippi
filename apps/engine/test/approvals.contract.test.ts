@@ -1456,6 +1456,47 @@ describe.each(DATABASE_KINDS)('approvals in chat (%s)', (kind) => {
       expect(ordered).toEqual(['paper']);
     });
 
+    it('asks the user about a page step a crash cut off, though its tab is gone', async () => {
+      const { session, task, context } = await holdGate();
+      const order = { item: 'paper' };
+      // The engine died between the click and its result.
+      const { callId } = toolContextOf(context, 'turn-1');
+      await expect(
+        context.effect({
+          key: `call:${callId}`,
+          kind: 'place_order',
+          intent: { tool: 'place_order' },
+          schema: ToolOutput,
+          perform: async () => {
+            throw new Error('died');
+          },
+        }),
+      ).rejects.toThrow('died');
+      const restarted = createStageContext(
+        { db: harness.db, clock: systemClock, tasks: harness.tasks, gate: new StepGate() },
+        task,
+        'work',
+        2,
+        await readJournal(harness.db, TENANT, task.id),
+        new AbortController().signal,
+        { add: () => {} },
+      );
+      const replay = releaseGate({ db: harness.db, approvals }, restarted, session.agentId, {
+        kind: 'park',
+      });
+      const tabGone = async () => {
+        throw new Error('There is no page to act on');
+      };
+      const inClosedTab = {
+        ...placeOrder,
+        askFirst: { covers: () => [], ...placeOrder.askFirst, pin: tabGone, coversIn: tabGone },
+      };
+      await expect(
+        replay(inClosedTab, order, 'Order paper', toolContextOf(restarted, 'turn-1'), false),
+      ).rejects.toBeInstanceOf(EscalationError);
+      expect(ordered).toEqual([]);
+    });
+
     it('takes Deny on a page step as the answer for that call only', async () => {
       const { session, context } = await holdGate();
       const release = releaseGate({ db: harness.db, approvals }, context, session.agentId, {

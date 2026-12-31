@@ -388,6 +388,7 @@ export class Engine {
       events,
       chat,
       approvals,
+      tasks,
       files,
     });
     const pdfPasswords = new PdfPasswords();

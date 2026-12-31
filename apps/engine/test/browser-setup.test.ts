@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Approval, BrowsersLine } from '@tippi/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { downloadsIn, replyEndedBy } from '../src/browser/setup.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { downloadsIn } from '../src/browser/setup.js';
 import { Approvals } from '../src/chat/approvals.js';
+import { deleteChat } from '../src/chat/delete-chat.js';
 import { systemClock } from '../src/clock.js';
 import { loadConfig } from '../src/config.js';
 import { transaction } from '../src/db/transaction.js';
@@ -12,6 +13,11 @@ import { Engine } from '../src/engine.js';
 import { EngineEvents } from '../src/events.js';
 import { memoryKeychain } from '../src/secrets/keychain.js';
 import { fakeEmbedder } from './fake-embedder.js';
+
+vi.mock('../src/browser/launch.js', async () => {
+  const { fakeLaunch } = await import('./fake-chrome.js');
+  return { launchChrome: fakeLaunch().launch };
+});
 
 /** The browser wired into a real engine: approvals, tasks and the menu bar line (TP-301). */
 describe('the agents’ browser in the engine', () => {
@@ -56,6 +62,25 @@ describe('the agents’ browser in the engine', () => {
     );
   };
 
+  /** A chat with a page open, by a task that is still going. */
+  const browsing = async () => {
+    vi.spyOn(engine.browser.chrome, 'executable').mockResolvedValue('/chrome');
+    const { session } = await engine.agents.hire(engine.tenantId, { roleId: 'content-writer' });
+    const context = {
+      tenantId: engine.tenantId,
+      agentId: session.agentId,
+      taskId: 'task-1',
+      projectId: session.projectId,
+      sessionId: session.id,
+      callId: 'call-1',
+      signal: new AbortController().signal,
+    };
+    const run = (name: string, input: unknown) =>
+      engine.browser.tools.find((tool) => tool.name === name)?.run(input, context);
+    await run('browser_open', { url: 'https://shop.example/' });
+    return { session, run, tabs: () => engine.browser.browsers.tabsOf(session.id)?.tabs ?? [] };
+  };
+
   const statusOf = async (approval: Approval) =>
     (await engine.approvals.get(engine.tenantId, approval.id))?.status;
 
@@ -70,6 +95,56 @@ describe('the agents’ browser in the engine', () => {
     expect(await statusOf(asked)).toBe('pending');
     await engine.browser.start();
     await expect.poll(() => statusOf(asked)).toBe('approved');
+  });
+
+  it('closes a chat’s tabs when it is deleted', async () => {
+    const { session, tabs } = await browsing();
+    expect(tabs()).toHaveLength(1);
+    await deleteChat(engine, engine.tenantId, session.id);
+    await expect.poll(tabs).toEqual([]);
+  });
+
+  it('closes a chat’s tabs when it moves to another project, not when it is archived', async () => {
+    const { session, tabs } = await browsing();
+    const { tenantId } = engine;
+    await engine.chat.updateSession(tenantId, session.id, { archived: true });
+    await engine.chat.updateSession(tenantId, session.id, { archived: false });
+    expect(tabs()).toHaveLength(1);
+    const other = await engine.projects.create(tenantId, { name: 'Launch' });
+    await engine.lifecycle.moveChat(tenantId, session.id, other.id);
+    await expect.poll(tabs).toEqual([]);
+  });
+
+  it('counts a message in the chat as activity', async () => {
+    const { session } = await browsing();
+    const touch = vi.spyOn(engine.browser.browsers, 'touch');
+    await transaction(engine.db, (tx) =>
+      engine.chat.insertMessage(tx, {
+        tenantId: engine.tenantId,
+        sessionId: session.id,
+        author: 'user',
+        agentId: null,
+        taskId: null,
+        replyTo: null,
+        content: 'And the blue one?',
+        attachments: [],
+        status: 'complete',
+      }),
+    );
+    expect(touch).toHaveBeenCalledWith(session.id);
+  });
+
+  it('keeps the copy of a file to upload until the tab closes, for a later reply to send', async () => {
+    const { session, run, tabs } = await browsing();
+    await engine.files.write(session.projectId, 'cv.pdf', Buffer.from('cv'));
+    await run('browser_upload', { ref: 'e1', element: 'CV', paths: ['cv.pdf'] });
+    const [tab] = tabs();
+    if (!tab) throw new Error('no tab');
+    const copies = join(engine.config.home, 'browser', 'uploads', tab.id);
+    await engine.browser.browsers.taskEnded({ id: 'task-1', sessionId: session.id });
+    expect(existsSync(copies)).toBe(true);
+    await engine.browser.browsers.closeTab(tab);
+    await expect.poll(() => existsSync(copies)).toBe(false);
   });
 
   it('tells the menu bar which browsers run', async () => {
@@ -93,13 +168,5 @@ describe('downloadsIn', () => {
     mkdirSync(join(outside, 'ssh'));
     symlinkSync(join(outside, 'ssh'), join(linked, 'Downloads'));
     await expect(downloadsIn(linked)).rejects.toThrow('leads outside');
-  });
-});
-
-describe('replyEndedBy', () => {
-  it('closes a chat’s tabs when its reply ends, not when a task it delegated ends', () => {
-    expect(replyEndedBy({ id: 'reply', sessionId: 'chat', parentId: null })).toBe('chat');
-    expect(replyEndedBy({ id: 'child', sessionId: 'chat', parentId: 'reply' })).toBeUndefined();
-    expect(replyEndedBy({ id: 'job', sessionId: null, parentId: 'reply' })).toBe('job');
   });
 });

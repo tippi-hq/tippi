@@ -278,7 +278,7 @@ Each journey lists its acceptance criteria.
 *(Added 2026-12-22, from decisions of 2026-12-20, TP-301.)*
 - **BRW-1** Agents use websites through their own Chrome, in the background, without taking the user's focus. A live view in the chat shows what the agent does, and the user can pop it out into a window or stop it.
 - **BRW-2** tippi uses the installed Google Chrome with a separate profile per project. It downloads Chrome only if there is none or a policy blocks it, and says so first, with Cancel and Retry. On Windows it waits for the user's click, then runs Google's installer for that user, and not where a policy would block that Chrome too.
-- **BRW-3** Logins last across chats and restarts. They never leave the computer or server they were made on, and exports leave them out.
+- **BRW-3** Logins last across chats and restarts. A chat's tabs stay open for an hour after its last activity, so logins that a site ends with the tab or the browser last between replies. They never leave the computer or server they were made on, and exports leave them out. *(Changed 2026-12-31, TP-349.)*
 - **BRW-4** Sign-ins, passkeys, one-time codes and human checks are handed to the user. The agent takes the tab back when the page moves on, or when the user hands it back. A handover has no timeout and raises an Approval needed notification. The user can take over from a paired phone too, except for passkeys. *(Changed 2026-12-24, TP-334.)*
 - **BRW-5** Downloads go to the project folder. Uploads come only from the project's folders.
 

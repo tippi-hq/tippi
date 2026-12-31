@@ -73,6 +73,10 @@ export function releaseGate(
     // that was carried out is done, though: the same call again is new work.
     let approval = await deps.approvals.forAction(task.tenantId, task.id, key);
     if (approval?.status === 'done' && !tool.external && !tool.actsOutside) approval = undefined;
+    // Begun before a restart: whether it happened comes first, as its tab may be gone by now.
+    if (!approval && tool.actsOutside && ran(stage, callEffect(context))) {
+      return carryOut(stage, tool, input, context, callEffect(context));
+    }
     if (!approval) {
       const pin = tool.askFirst?.pin;
       const pinned = pin ? Fields.parse(await pin(input, context)) : input;

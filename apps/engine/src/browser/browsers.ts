@@ -166,7 +166,7 @@ export class Browsers {
     browser.tasks.set(where.taskId, where.sessionId);
     if (browser.restarting) {
       // Its tabs are on their way back.
-      await browser.restarting.catch(() => undefined);
+      await this.#restarted(browser);
       this.#stillGoing(browser, where.taskId);
     }
     const current = () => browser.tabs.get(browser.current.get(where.sessionId) ?? '');
@@ -236,8 +236,9 @@ export class Browsers {
   /** Whether a tab is open, or on its way back in a browser that is restarting. */
   async isOpen(projectId: string, tabId: string): Promise<boolean> {
     const browser = this.#browsers.get(projectId);
-    await browser?.restarting?.catch(() => undefined);
-    return browser?.tabs.has(tabId) ?? false;
+    if (!browser) return false;
+    await this.#restarted(browser);
+    return browser.tabs.has(tabId);
   }
 
   /** Close a tab the agent or the user is done with. */
@@ -249,7 +250,7 @@ export class Browsers {
   async closeTabs(matches: (tab: Tab, projectId: string) => boolean): Promise<void> {
     await Promise.all(
       [...this.#browsers.values()].map(async (browser) => {
-        await browser.restarting?.catch(() => undefined);
+        await this.#restarted(browser);
         const tabs = [...browser.tabs.values()].filter((tab) => matches(tab, browser.projectId));
         await Promise.all(tabs.map((tab) => this.closeTab(tab)));
       }),
@@ -572,9 +573,18 @@ export class Browsers {
   #restart(projectId: string, window: boolean): Promise<void> {
     const browser = this.#record(projectId);
     const before = browser.restarting?.catch(() => undefined);
-    const restart = (before ?? Promise.resolve()).then(() => this.#restartNow(projectId, window));
+    const restart = (before ?? Promise.resolve())
+      .then(() => this.#restartNow(projectId, window))
+      .finally(() => {
+        if (browser.restarting === restart) browser.restarting = undefined;
+      });
     browser.restarting = restart;
     return restart;
+  }
+
+  /** Once no restart is under way: another may be asked for during the first. */
+  async #restarted(browser: ProjectBrowser): Promise<void> {
+    while (browser.restarting) await browser.restarting.catch(() => undefined);
   }
 
   async #restartNow(projectId: string, window: boolean): Promise<void> {
@@ -601,14 +611,14 @@ export class Browsers {
     try {
       await this.#running(projectId, window);
       for (const tab of tabs) {
+        // The user just asked for it, here or in a window: it mustn't close right after.
+        this.#used(browser, tab.sessionId);
         // The same id, so the chat and any handover keep their tab; the reload isn't moving on.
         const { page } = await this.#open(browser, tab.sessionId, {
           id: tab.id,
           handover: tab.handover && { ...tab.handover, from: tab.handover.from && tab.url },
         });
         missing.delete(tab);
-        // The user just asked for it, here or in a window: it mustn't close right after.
-        this.#used(browser, tab.sessionId);
         if (tab.url !== 'about:blank') {
           void page.goto(tab.url, { waitUntil: 'commit' }).catch(() => undefined);
         }
@@ -623,14 +633,10 @@ export class Browsers {
 
   async #close(browser: ProjectBrowser): Promise<void> {
     // Chrome still starting is closed once it is up, rather than coming up after a Stop.
-    await browser.restarting?.catch(() => undefined);
+    await this.#restarted(browser);
     await browser.starting?.catch(() => undefined);
     const context = browser.context;
-    const handovers = [...browser.tabs.values()].flatMap((tab) =>
-      tab.handover ? [tab.handover.approvalId] : [],
-    );
     const executable = this.#forget(browser);
-    for (const approvalId of handovers) this.deps.onHandoverDone(approvalId);
     await context
       ?.close()
       .catch((error: unknown) => log.warn('browser.close_failed', { error: String(error) }));
@@ -640,7 +646,7 @@ export class Browsers {
   /** Its Chrome is gone, or going: `#close` releases the copy once Chrome has quit. */
   #forget(browser: ProjectBrowser): string | undefined {
     const { executable } = browser;
-    const tabs = [...browser.tabs.keys()];
+    const tabs = [...browser.tabs.values()];
     browser.executable = undefined;
     browser.context = undefined;
     browser.tabs.clear();
@@ -650,7 +656,10 @@ export class Browsers {
     browser.tasks.clear();
     browser.window = false;
     browser.state = 'closed';
-    for (const id of tabs) this.deps.onTabClosed(id);
+    // A popup of a tab the user was handed shares its handover.
+    const handovers = new Set(tabs.flatMap(({ handover }) => handover?.approvalId ?? []));
+    for (const approvalId of handovers) this.deps.onHandoverDone(approvalId);
+    for (const { id } of tabs) this.deps.onTabClosed(id);
     this.#emit(browser);
     return executable;
   }

@@ -27,6 +27,8 @@ function setup(
     executable?: string;
     launching?: Promise<void>;
     onLaunch?: (window: boolean) => void;
+    onState?: (state: BrowserState) => void;
+    isWorking?: () => Promise<boolean>;
   } = {},
 ) {
   let now = 1_000;
@@ -52,12 +54,15 @@ function setup(
     profiles: mkdtempSync(join(tmpdir(), 'tippi-profiles-')),
     downloads: async () => mkdtempSync(join(tmpdir(), 'tippi-downloads-')),
     clock: { now: () => now },
-    onState: (state) => states.push(state),
+    onState: (state) => {
+      states.push(state);
+      options.onState?.(state);
+    },
     onHandoverDone: (approvalId) => handoversDone.push(approvalId),
     onTabClosed: (tabId) => tabsClosed.push(tabId),
     isWorking: async (sessionId) => {
       asked();
-      return working.has(sessionId);
+      return options.isWorking?.() ?? working.has(sessionId);
     },
   });
   return {
@@ -369,9 +374,11 @@ describe('Browsers', () => {
     });
     const first = await browsers.tab(where);
     const second = await browsers.tab(where, { newTab: true });
-    browsers.handOver(second.id, 'approval-1');
+    // One comes back before the window closes, the other doesn't.
+    browsers.handOver(first.id, 'approval-1');
+    browsers.handOver(second.id, 'approval-2');
     await expect(browsers.popOut('project-1')).rejects.toThrow('Chrome quit');
-    expect(handoversDone).toEqual(['approval-1']);
+    expect(handoversDone).toEqual(['approval-1', 'approval-2']);
     expect(tabsClosed).toEqual([first.id, second.id]);
     expect(browsers.state('project-1')).toMatchObject({ state: 'closed', tabs: [] });
   });
@@ -430,13 +437,56 @@ describe('Browsers', () => {
   });
 
   it('knows a tab that is coming back from one that closed', async () => {
-    const { browsers } = start();
+    let whileStarting = () => {};
+    const { browsers } = start({ onLaunch: () => whileStarting() });
     const tab = await browsers.tab(where);
-    const popping = browsers.popOut('project-1');
-    expect(await browsers.isOpen('project-1', tab.id)).toBe(true);
-    await popping;
-    await browsers.closeTabs((each) => each.id === tab.id);
-    expect(await browsers.isOpen('project-1', tab.id)).toBe(false);
+    let isOpen: Promise<boolean> | undefined;
+    whileStarting = () => {
+      expect(browsers.find(tab.id)).toBeUndefined();
+      isOpen = browsers.isOpen('project-1', tab.id);
+    };
+    await browsers.popOut('project-1');
+    expect(await isOpen).toBe(true);
+    whileStarting = () => {
+      isOpen = browsers.isOpen('project-1', tab.id);
+      throw new Error('Chrome quit');
+    };
+    await expect(browsers.bringBack('project-1')).rejects.toThrow('Chrome quit');
+    expect(await isOpen).toBe(false);
+  });
+
+  it('waits for a second restart asked for during the first', async () => {
+    let whileStarting = () => {};
+    const { browsers, launched } = start({ onLaunch: () => whileStarting() });
+    const tab = await browsers.tab(where);
+    const waiting: Promise<unknown>[] = [];
+    whileStarting = () => {
+      whileStarting = () => {};
+      waiting.push(browsers.tab(where, { mustExist: true }));
+      waiting.push(browsers.bringBack('project-1'));
+    };
+    await browsers.popOut('project-1');
+    const [next] = await Promise.all(waiting);
+    expect(launched).toHaveLength(3);
+    expect(next).toBe(browsers.find(tab.id));
+  });
+
+  it('keeps a tab that comes back just as its hour is found to be up', async () => {
+    let answer = (_isWorking: boolean) => {};
+    const { browsers, later } = start({
+      isWorking: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      // The check hears that nothing works in the chat at the moment its tab is back.
+      onState: ({ state, tabs }) => {
+        if (state === 'window' && tabs.length > 0) answer(false);
+      },
+    });
+    await browsers.tab(where);
+    await later(60 * MINUTE);
+    await browsers.popOut('project-1');
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
   });
 
   it('counts what happens in a chat while the browser restarts', async () => {

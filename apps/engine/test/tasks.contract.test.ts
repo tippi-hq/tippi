@@ -71,6 +71,25 @@ describe.each(DATABASE_KINDS)('task loop contract (%s)', (kind) => {
       .filter((entry) => entry.kind === 'stage.enter')
       .map((entry) => entry.stage);
 
+  it('knows a chat is working until its last task ends', async () => {
+    handlers.set('asks', {
+      ...simple,
+      work: async () => ({ kind: 'wait', reason: { kind: 'user', question: 'Which?' }, note: '' }),
+    });
+    const done = await create({ kind: 'simple', sessionId: 'chat' });
+    await settled(done.id);
+    expect(await harness.tasks.isWorking('tenant', 'chat')).toBe(false);
+    const waiting = await create({ kind: 'asks', sessionId: 'chat' });
+    await settled(waiting.id, ['waiting']);
+    expect(await harness.tasks.isWorking('tenant', 'chat')).toBe(true);
+    expect(await harness.tasks.isWorking('other', 'chat')).toBe(false);
+    // A task without a chat is asked about by its own ID.
+    const job = await create({ kind: 'asks' });
+    await settled(job.id, ['waiting']);
+    expect(await harness.tasks.isWorking('tenant', job.id)).toBe(true);
+    expect(await harness.tasks.isWorking('tenant', done.id)).toBe(false);
+  });
+
   it('runs Frame → Work → Check → Release and records each stage', async () => {
     const task = await create({ kind: 'simple' });
     const done = await settled(task.id);

@@ -1,6 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { type BrowsersLine, FINAL_TASK_STATES, type Task } from '@tippi/protocol';
+import { type BrowsersLine, FINAL_TASK_STATES } from '@tippi/protocol';
 import { ApprovalError, type Approvals } from '../chat/approvals.js';
 import type { ChatStore } from '../chat/chat-store.js';
 import type { Clock } from '../clock.js';
@@ -10,6 +10,7 @@ import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
 import { addedFolders } from '../projects/added-folders.js';
 import type { ProjectFiles } from '../projects/files.js';
+import type { TaskStore } from '../tasks/task-store.js';
 import type { EngineTool, ToolContext } from '../tools/tool.js';
 import { Browsers } from './browsers.js';
 import { ChromeInstall, type ChromeSystem } from './chrome.js';
@@ -39,6 +40,7 @@ export interface BrowserSetupDeps {
   events: EngineEvents;
   chat: ChatStore;
   approvals: Approvals;
+  tasks: TaskStore;
   files: ProjectFiles;
 }
 
@@ -82,6 +84,8 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
       log.error('browser.installs_unanswered', error);
     }
   };
+  /** Copies of files being uploaded, per chat: Chrome reads them when the page sends them. */
+  const uploads = join(deps.home, 'browser', 'uploads');
   const browsers = new Browsers({
     chrome,
     launch: launchChrome,
@@ -90,6 +94,12 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
     clock: deps.clock,
     onState: (browser) => events.emit({ tenantId, event: { type: 'browser', browser } }),
     onHandoverDone: settle,
+    onTabsGone: (sessionId) => {
+      rm(join(uploads, sessionId), { recursive: true, force: true }).catch((error: unknown) =>
+        log.error('browser.uploads_remove_failed', error, { sessionId }),
+      );
+    },
+    isWorking: (sessionId) => deps.tasks.isWorking(tenantId, sessionId),
   });
 
   const announced = new Set<string>();
@@ -116,18 +126,16 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
     );
   };
 
-  /** Copies of files being uploaded, per task: Chrome reads them when the page sends them. */
-  const uploads = join(deps.home, 'browser', 'uploads');
   /** A project path, or an absolute path in a folder the project added: a copy of it. */
-  const uploadable = async (where: { projectId: string; taskId: string }, path: string) => {
-    const { projectId, taskId } = where;
+  const uploadable = async (where: { projectId: string; sessionId: string }, path: string) => {
+    const { projectId, sessionId } = where;
     const roots = isAbsolute(path)
       ? (await addedFolders(deps.db, projectId)).map((folder) => folder.path)
       : [deps.files.root(projectId)];
     const full = isAbsolute(path) ? path : deps.files.resolve(projectId, path);
     for (const root of roots) {
       const real = await within(root, full);
-      if (real) return copyForUpload(real, join(uploads, taskId));
+      if (real) return copyForUpload(real, join(uploads, sessionId));
     }
     throw new Error(`${path} isn’t a file in this project’s folders`);
   };
@@ -139,13 +147,15 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
       else browsers.handBack(event.approval.id);
     }
     if (event.type === 'task' && FINAL_TASK_STATES.includes(event.task.state)) {
-      const { task } = event;
-      browsers
-        .taskEnded(task.id, replyEndedBy(task))
-        .then(() => rm(join(uploads, task.id), { recursive: true, force: true }))
-        .catch((error: unknown) =>
-          log.error('browser.tabs_close_failed', error, { taskId: task.id }),
-        );
+      void browsers.taskEnded(event.task);
+    }
+    if (event.type === 'message') browsers.touch(event.message.sessionId);
+    if (event.type === 'session.deleted') void browsers.closeTabs(event.sessionId);
+    if (event.type === 'session') {
+      // Moved to another project, whose browser it uses from now on.
+      const { id, projectId } = event.session;
+      const open = browsers.tabsOf(id);
+      if (open && open.projectId !== projectId) void browsers.closeTabs(id);
     }
   });
 
@@ -223,15 +233,4 @@ export async function downloadsIn(root: string): Promise<string> {
   const real = await within(root, folder);
   if (!real) throw new Error('The project’s Downloads folder leads outside it');
   return real;
-}
-
-/**
- * The chat whose tabs a task's end closes: its own, or none for a delegated task, which works in
- * its parent's chat until that reply ends. A task without a chat has tabs of its own.
- */
-export function replyEndedBy(
-  task: Pick<Task, 'id' | 'sessionId' | 'parentId'>,
-): string | undefined {
-  if (task.sessionId === null) return task.id;
-  return task.parentId === null ? task.sessionId : undefined;
 }

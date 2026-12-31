@@ -2,19 +2,37 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserState } from '@tippi/protocol';
-import type { Page } from 'patchright-core';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { Cookie, Page } from 'patchright-core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type FakePage, fakeLaunch } from '../../test/fake-chrome.js';
 import { BrowserStopped, Browsers, ChromeMissing, movedOn } from './browsers.js';
 
 const where = { projectId: 'project-1', sessionId: 'chat-1', taskId: 'task-1' };
+/** The task of `where`. */
+const reply = { id: 'task-1', sessionId: 'chat-1' };
+const MINUTE = 60_000;
+const cookie: Cookie = {
+  name: 'session',
+  value: 'secret',
+  domain: 'shop.example',
+  path: '/',
+  expires: -1,
+  httpOnly: true,
+  secure: true,
+  sameSite: 'Lax',
+};
 
 function setup(options: { executable?: string; launching?: Promise<void> } = {}) {
   let now = 1_000;
+  // Only the check for what was left open: the rest runs in real time.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const { launch, launched } = fakeLaunch();
   const states: BrowserState[] = [];
   const handoversDone: string[] = [];
   const released: string[] = [];
+  const tabsGone: string[] = [];
+  const working = new Set<string>();
+  let asked = () => {};
   const browsers = new Browsers({
     chrome: {
       executable: async () => ('executable' in options ? options.executable : '/chrome'),
@@ -29,6 +47,11 @@ function setup(options: { executable?: string; launching?: Promise<void> } = {})
     clock: { now: () => now },
     onState: (state) => states.push(state),
     onHandoverDone: (approvalId) => handoversDone.push(approvalId),
+    onTabsGone: (sessionId) => tabsGone.push(sessionId),
+    isWorking: async (sessionId) => {
+      asked();
+      return working.has(sessionId);
+    },
   });
   return {
     browsers,
@@ -36,8 +59,16 @@ function setup(options: { executable?: string; launching?: Promise<void> } = {})
     states,
     handoversDone,
     released,
-    advance: (ms: number) => {
+    tabsGone,
+    working,
+    /** Runs `listener` when the browser asks whether a chat has work. */
+    whenAsked: (listener: () => void) => {
+      asked = listener;
+    },
+    /** Time passes, and what was left open is checked at the end of it. */
+    later: async (ms: number) => {
       now += ms;
+      await vi.advanceTimersByTimeAsync(MINUTE);
     },
   };
 }
@@ -48,6 +79,7 @@ describe('Browsers', () => {
   const opened: Browsers[] = [];
   afterEach(async () => {
     await Promise.all(opened.splice(0).map((browsers) => browsers.close()));
+    vi.useRealTimers();
   });
   const start = (options?: Parameters<typeof setup>[0]) => {
     const made = setup(options);
@@ -159,26 +191,139 @@ describe('Browsers', () => {
     );
   });
 
-  it('closes a chat’s tabs when its task ends, except one the user still has', async () => {
-    const { browsers } = start();
-    const kept = await browsers.tab(where);
-    await browsers.tab(where, { newTab: true });
-    await browsers.tab({ ...where, sessionId: 'chat-2', taskId: 'task-2' });
-    browsers.handOver(kept.id, 'approval-1');
-    await browsers.taskEnded('task-1', 'chat-1');
-    expect(browsers.tabsOf('chat-1')?.tabs).toEqual([kept]);
-    expect(browsers.tabsOf('chat-2')?.tabs).toHaveLength(1);
+  it('keeps a chat’s tabs when its reply ends, so the next one goes on in them', async () => {
+    const { browsers, launched } = start();
+    const tab = await browsers.tab(where);
+    await browsers.taskEnded(reply);
+    expect(await browsers.tab({ ...where, taskId: 'task-2' })).toBe(tab);
+    expect(launched).toHaveLength(1);
   });
 
-  it('keeps a chat’s tabs while another of its tasks still uses them', async () => {
-    const { browsers } = start();
+  it('closes the tabs of a task without a chat when it ends, except one the user has', async () => {
+    const { browsers, tabsGone } = start();
+    const job = { ...where, sessionId: 'job', taskId: 'job' };
+    const kept = await browsers.tab(job);
+    await browsers.tab(job, { newTab: true });
+    browsers.handOver(kept.id, 'approval-1');
+    await browsers.taskEnded({ id: 'job', sessionId: null });
+    expect(browsers.tabsOf('job')?.tabs).toEqual([kept]);
+    expect(tabsGone).toEqual([]);
+  });
+
+  it('closes a chat’s tabs an hour after something last happened in it', async () => {
+    const { browsers, launched, later } = start();
     await browsers.tab(where);
+    await browsers.tab({ ...where, sessionId: 'chat-2', taskId: 'task-2' });
+    await later(30 * MINUTE);
+    browsers.touch('chat-2');
+    await later(29 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    await later(MINUTE);
+    expect(browsers.tabsOf('chat-1')).toBeUndefined();
+    expect(browsers.tabsOf('chat-2')?.tabs).toHaveLength(1);
+    // Chrome goes with the last tabs.
+    await later(30 * MINUTE);
+    expect(browsers.tabsOf('chat-2')).toBeUndefined();
+    expect(launched[0]?.closed).toBe(true);
+  });
+
+  it('keeps the tabs of a chat at work, for an hour from when the work ends', async () => {
+    const { browsers, working, later } = start();
+    await browsers.tab(where);
+    working.add('chat-1');
+    await later(3 * 60 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    working.delete('chat-1');
+    await browsers.taskEnded(reply);
+    await later(59 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    await later(MINUTE);
+    expect(browsers.tabsOf('chat-1')).toBeUndefined();
+  });
+
+  it('keeps tabs when a message comes just as their hour is up', async () => {
+    const { browsers, whenAsked, later } = start();
+    await browsers.tab(where);
+    whenAsked(() => browsers.touch('chat-1'));
+    await later(60 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+  });
+
+  it('never closes a tab the user was handed for being left', async () => {
+    const { browsers, later } = start();
+    const tab = await browsers.tab(where);
+    browsers.handOver(tab.id, 'approval-1');
+    await later(24 * 60 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toEqual([tab]);
+  });
+
+  it('keeps Chrome, and logins that last as long as it runs, an hour after its last tab', async () => {
+    const { browsers, launched, later } = start();
+    await browsers.closeTab(await browsers.tab(where));
+    await later(59 * MINUTE);
+    expect(launched[0]?.closed).toBe(false);
+    await later(MINUTE);
+    expect(launched[0]?.closed).toBe(true);
+  });
+
+  it('counts the user going to another page in a window, not a refresh, as activity', async () => {
+    const { browsers, launched, later } = start();
+    await browsers.tab(where);
+    await browsers.popOut('project-1');
+    const page = pageOf(browsers.current('chat-1')?.page as Page);
+    await later(50 * MINUTE);
+    page.navigate('https://shop.example/');
+    await later(50 * MINUTE);
+    page.navigate('https://shop.example/');
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    // A tab the user opened keeps Chrome, not the chat's tab.
+    const own = await launched[1]?.newPage();
+    own?.navigate('https://news.example/');
+    await later(10 * MINUTE);
+    expect(browsers.tabsOf('chat-1')).toBeUndefined();
+    expect(launched[1]?.closed).toBe(false);
+    await later(50 * MINUTE);
+    expect(launched[1]?.closed).toBe(true);
+  });
+
+  it('doesn’t let a hidden page that moves on by itself keep its tab open', async () => {
+    const { browsers, later } = start();
+    const tab = await browsers.tab(where);
+    await later(50 * MINUTE);
+    pageOf(tab.page).navigate('https://news.example/2');
+    await later(10 * MINUTE);
+    expect(browsers.tabsOf('chat-1')).toBeUndefined();
+  });
+
+  it('says when a chat’s last tab is gone, not when it only restarts', async () => {
+    const { browsers, tabsGone } = start();
+    const first = await browsers.tab(where);
+    await browsers.tab(where, { newTab: true });
+    await browsers.popOut('project-1');
+    const reopened = browsers.find(first.id);
+    if (reopened) await browsers.closeTab(reopened);
+    expect(tabsGone).toEqual([]);
+    await browsers.closeTabs('chat-1');
+    expect(tabsGone).toEqual(['chat-1']);
+    await browsers.tab({ ...where, sessionId: 'chat-2' });
+    await browsers.stop('project-1');
+    expect(tabsGone).toEqual(['chat-1', 'chat-2']);
+  });
+
+  it('carries session cookies through popping out and back, but not past a Stop', async () => {
+    const { browsers, launched } = start();
+    await browsers.tab(where);
+    const kept = { ...cookie, name: 'kept', expires: 2_000_000_000 };
+    // One Chrome refuses doesn't take the others with it.
+    launched[0]?.jar.push({ ...cookie, name: 'refused' }, cookie, kept);
+    await browsers.popOut('project-1');
+    // Chrome keeps the others itself.
+    expect(launched[1]?.jar).toEqual([cookie]);
+    await browsers.bringBack('project-1');
+    expect(launched[2]?.jar).toEqual([cookie]);
+    await browsers.stop('project-1');
     await browsers.tab({ ...where, taskId: 'task-2' });
-    await browsers.taskEnded('task-2', 'chat-1');
-    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
-    // Ended without its chat's reply, it closes nothing either.
-    await browsers.taskEnded('task-1', undefined);
-    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    expect(launched[3]?.jar).toEqual([]);
   });
 
   it('stops a project’s browser: its tasks don’t reopen it, later ones may', async () => {
@@ -193,7 +338,7 @@ describe('Browsers', () => {
     await browsers.tab({ ...where, taskId: 'task-2' });
     expect(launched).toHaveLength(2);
     // The next reply in the chat may use it again.
-    await browsers.taskEnded('task-1', 'chat-1');
+    await browsers.taskEnded(reply);
     await browsers.tab(where);
   });
 
@@ -242,7 +387,7 @@ describe('Browsers', () => {
       }),
     });
     const opening = browsers.tab(where);
-    await browsers.taskEnded(where.taskId, where.sessionId);
+    await browsers.taskEnded(reply);
     launched();
     await expect(opening).rejects.toThrow('task ended');
     expect(browsers.state('project-1').tabs).toEqual([]);

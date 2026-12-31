@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { BrowserContext } from 'patchright-core';
+import type { BrowserContext, Cookie } from 'patchright-core';
 import type { LaunchChrome, LaunchOptions } from '../src/browser/launch.js';
 
 /** What the fake page was asked to do, in order. */
@@ -70,11 +70,19 @@ export class FakePage extends EventEmitter {
 export class FakeContext extends EventEmitter {
   readonly open = new Set<FakePage>([new FakePage(this)]);
   closed = false;
+  readonly jar: Cookie[] = [];
   constructor(readonly options: LaunchOptions) {
     super();
   }
   pages() {
     return [...this.open];
+  }
+  async cookies() {
+    return this.jar;
+  }
+  async addCookies(cookies: Cookie[]) {
+    if (cookies.some(({ name }) => name === 'refused')) throw new Error('Invalid cookie fields');
+    this.jar.push(...cookies);
   }
   async newPage() {
     const page = new FakePage(this);

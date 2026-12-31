@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import { BrowserInput, type BrowserState, type ChromeSetup, Id } from '@tippi/protocol';
 import { NotHandedOver } from '../browser/browsers.js';
 import type { Engine } from '../engine.js';
@@ -60,6 +60,16 @@ export class BrowserController {
   @HttpCode(204)
   async bringBack(@Param('id') id: string): Promise<void> {
     await this.engine.browser.browsers.bringBack(await this.#project(id));
+  }
+
+  /** The user closes one of a chat's tabs; one already gone is closed too. */
+  @Delete('sessions/:id/browser/tabs/:tabId')
+  @HttpCode(204)
+  async closeTab(@Param('id') id: string, @Param('tabId') tabId: string): Promise<void> {
+    const { browsers } = this.engine.browser;
+    const open = browsers.tabsOf(parseInput(Id, id));
+    const tab = open?.tabs.find((each) => each.id === tabId);
+    if (tab) await browsers.closeTab(tab);
   }
 
   /** What the user does on a phone, in a tab handed to them (TP-334). Never logged. */

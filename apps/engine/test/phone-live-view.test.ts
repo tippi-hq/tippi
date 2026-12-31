@@ -237,6 +237,22 @@ describe('the agents’ browser on a paired phone', () => {
     }
   });
 
+  it('closes a tab of the chat, and none of another’s', async () => {
+    const { browsers } = engine.browser;
+    vi.spyOn(browsers, 'tabsOf').mockImplementation((id) =>
+      id === chat.id ? { projectId: chat.projectId, tabs } : undefined,
+    );
+    const closeTab = vi.spyOn(browsers, 'closeTab').mockResolvedValue();
+    const close = (session: string, tab: string) =>
+      answered(ask('DELETE', `/v1/sessions/${session}/browser/tabs/${tab}`));
+    expect(await close('01JZ0000000000000000000009', 't1')).toBe(204);
+    expect(await close(chat.id, 'gone')).toBe(204);
+    expect(closeTab).not.toHaveBeenCalled();
+    expect(await close(chat.id, 't1')).toBe(204);
+    expect(closeTab).toHaveBeenCalledExactlyOnceWith(tabs[0]);
+    expect(await close('nope', 't1')).toBe(400);
+  });
+
   it('lets go of what ended the handover without a complaint', async () => {
     const press = (tabId: string, inputs: LiveInput[]) =>
       answered(ask('POST', `/v1/sessions/${chat.id}/browser/input`, { tabId, inputs }));

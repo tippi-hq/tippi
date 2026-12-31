@@ -40,6 +40,8 @@ function setup(
     clock: { now: () => 1_000 },
     onState: () => {},
     onHandoverDone: () => {},
+    onTabsGone: () => {},
+    isWorking: async () => false,
   });
   const tools = browserTools({
     browsers,
@@ -219,6 +221,18 @@ describe('browser tools', () => {
       note: 'The user is done: the tab is yours again.',
       url: 'https://shop.example/sign-in',
     });
+  });
+
+  it('says that a tab is gone, rather than acting on a blank page', async () => {
+    const { run, browsers } = start();
+    await run('browser_open', { url: 'https://shop.example/' });
+    await browsers.closeTabs('chat-1');
+    await expect(run('browser_click', { ref: 'e1', element: 'Buy now' })).rejects.toThrow(
+      'its tab was closed',
+    );
+    expect(await run('browser_tabs', {})).toEqual([]);
+    await run('browser_open', { url: 'https://shop.example/' });
+    expect(await run('browser_tabs', {})).toHaveLength(1);
   });
 
   it('won’t hand over a tab the user already has', async () => {

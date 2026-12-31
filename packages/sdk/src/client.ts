@@ -418,6 +418,8 @@ export class TippiClient {
       this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/pop-out`),
     bringBack: (projectId: string) =>
       this.#request(NoContent, 'POST', `/v1/projects/${projectId}/browser/bring-back`),
+    closeTab: (sessionId: string, tabId: string) =>
+      this.#request(NoContent, 'DELETE', `/v1/sessions/${sessionId}/browser/tabs/${tabId}`),
   };
 
   /** Paired phones and the relay (RLY-5, RLY-9). What happens next arrives as `phones` events. */

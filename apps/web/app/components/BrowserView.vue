@@ -10,6 +10,7 @@ const props = defineProps<{ projectId: string; sessionId: string; approvals: App
 const emit = defineEmits<{ 'hand-back': [approvalId: string] }>();
 const tippi = useTippi();
 const toast = useToast();
+const { activity } = useChatStatus();
 
 const state = ref<BrowserState['state']>('closed');
 const tabs = ref<BrowserTab[]>([]);
@@ -34,7 +35,10 @@ const HEADER: Record<BrowserState['state'], string> = {
 };
 const header = computed(() => {
   if (connecting.value) return 'Connecting…';
-  return control.value ? 'You are in control' : HEADER[state.value];
+  if (control.value) return 'You are in control';
+  // Its tabs stay open between replies.
+  if (state.value === 'running' && !activity.value[props.sessionId]) return 'Open';
+  return HEADER[state.value];
 });
 
 function connect() {
@@ -186,19 +190,36 @@ onBeforeUnmount(() => live?.close());
     </div>
 
     <div v-if="tabs.length" role="tablist" aria-label="Browser tabs" class="flex shrink-0 gap-0.5 overflow-x-auto border-b border-(--border) px-2 py-1">
-      <button
+      <div
         v-for="each in tabs"
         :key="each.id"
-        type="button"
-        role="tab"
-        :aria-selected="each.id === shown"
-        class="flex h-6.5 max-w-44 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px]"
+        role="presentation"
+        class="flex h-6.5 max-w-44 shrink-0 items-center rounded-md pe-0.5 text-[12px]"
         :class="each.id === shown ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
-        @click="select(each.id)"
       >
-        <UIcon v-if="each.handoverId" name="i-tabler-hand-stop" class="size-3 shrink-0 text-(--warn)" />
-        <span class="truncate">{{ each.title || each.url }}</span>
-      </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="each.id === shown"
+          class="flex h-full min-w-0 items-center gap-1.5 rounded-md ps-2 pe-1"
+          @click="select(each.id)"
+        >
+          <UIcon v-if="each.handoverId" name="i-tabler-hand-stop" class="size-3 shrink-0 text-(--warn)" />
+          <span class="truncate">{{ each.title || each.url }}</span>
+        </button>
+        <UButton
+          icon="i-tabler-x"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          square
+          class="size-5 shrink-0 justify-center p-0"
+          :aria-label="`Close ${each.title || each.url}`"
+          title="Close this tab"
+          :disabled="busy"
+          @click="act('Couldn’t close the tab', () => tippi.browser.closeTab(sessionId, each.id))"
+        />
+      </div>
     </div>
     <p v-if="tab" class="shrink-0 truncate border-b border-(--border) px-3 py-1 font-mono text-[11.5px] text-(--text-3) select-text">
       {{ tab.url }}
@@ -231,7 +252,7 @@ onBeforeUnmount(() => live?.close());
       </div>
       <p v-else-if="connecting" class="m-auto text-[12.5px] text-(--text-3)">Connecting…</p>
       <p v-else-if="state === 'closed'" class="m-auto max-w-60 text-center text-[12.5px] text-(--text-3)">
-        Closed. Reopens with the same logins when an agent needs it.
+        Closed. Reopens when an agent needs it. Some sites may ask you to sign in again.
       </p>
       <p v-else-if="state === 'reopening'" class="m-auto max-w-60 text-center text-[12.5px] text-(--text-3)">
         Tabs reload, logins stay.

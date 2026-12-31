@@ -210,6 +210,19 @@ export class TaskStore {
       .execute();
     return rows.map(taskFromRow);
   }
+
+  /** Whether a chat has a task that hasn't ended, or `id` is such a task itself. */
+  async isWorking(tenantId: string, id: string): Promise<boolean> {
+    const open = await this.db.kysely
+      .selectFrom('tasks')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('state', 'not in', FINAL_TASK_STATES)
+      .where((eb) => eb.or([eb('session_id', '=', id), eb('id', '=', id)]))
+      .limit(1)
+      .executeTakeFirst();
+    return open !== undefined;
+  }
 }
 
 export function isFinal(task: Pick<Task, 'state'>): boolean {

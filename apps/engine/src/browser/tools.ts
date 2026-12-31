@@ -19,9 +19,9 @@ export interface BrowserToolDeps {
   announceDownload(context: ToolContext): Promise<void>;
   /**
    * A file the agent may upload, in the project's folder or a folder it added: a copy of it,
-   * kept for the task, that a project command can't change before the page reads it.
+   * kept while the chat has tabs, that a project command can't change before the page reads it.
    */
-  uploadable(where: { projectId: string; taskId: string }, path: string): Promise<string>;
+  uploadable(where: { projectId: string; sessionId: string }, path: string): Promise<string>;
 }
 
 const TabId = z
@@ -64,16 +64,20 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
     };
   };
 
-  /** The tab to act in, after downloading Chrome first if this computer has none. */
+  /**
+   * The tab to act in, after downloading Chrome first if this computer has none. Only `opening`
+   * a page may open a tab, or ask for Chrome to be installed.
+   */
   const tabFor = async (
     context: ToolContext,
-    options: { tabId?: string; newTab?: boolean; mayInstall?: boolean } = {},
+    { opening, ...options }: { tabId?: string; newTab?: boolean; opening?: boolean } = {},
   ): Promise<Tab> => {
+    const find = () => browsers.tab(where(context), { ...options, mustExist: !opening });
     try {
-      return await browsers.tab(where(context), options);
+      return await find();
     } catch (error) {
       if (!(error instanceof ChromeMissing)) throw error;
-      if (deps.toInstall && !options.mayInstall) {
+      if (deps.toInstall && !opening) {
         throw new Error('There is no browser yet. browser_open asks the user to install one.');
       }
       await deps.announceDownload(context);
@@ -89,7 +93,7 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
         throw failed;
       }
       context.signal.throwIfAborted();
-      return browsers.tab(where(context), options);
+      return find();
     }
   };
 
@@ -150,7 +154,7 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
         },
       }),
       run: async ({ url, new_tab }, context) => {
-        const tab = await tabFor(context, { newTab: new_tab, mayInstall: true });
+        const tab = await tabFor(context, { newTab: new_tab, opening: true });
         if (tab.handover) throw new Error('The user has this tab for now. Use a new tab.');
         await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
         return pageState(browsers, tab);
@@ -259,8 +263,8 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
       actsOutside: true,
       askFirst: irreversible('Upload to'),
       run: async ({ ref, paths, tab: tabId }, context) => {
-        const files = await Promise.all(paths.map((path) => deps.uploadable(where(context), path)));
         const tab = await actingTab(context, tabId);
+        const files = await Promise.all(paths.map((path) => deps.uploadable(where(context), path)));
         await tab.page.locator(`aria-ref=${ref}`).setInputFiles(files, { timeout: 15_000 });
         return pageState(browsers, tab);
       },
@@ -320,7 +324,8 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
     defineTool({
       name: 'browser_tabs',
       group: BROWSER_GROUP,
-      description: 'List this chat’s tabs, or close one you are done with.',
+      description:
+        'List this chat’s tabs, which stay open between replies, or close one you are done with.',
       input: z.object({ close: z.string().optional().describe('The tab to close.') }),
       label: ({ close }) => (close ? 'Closing a tab' : 'Listing tabs'),
       run: async ({ close }, context) => {
@@ -380,7 +385,7 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
         const tab = tabId ? browsers.find(tabId) : browsers.current(where(context).sessionId);
         if (!tab) {
           return {
-            note: 'The tab is gone: the browser was stopped or restarted. Open the page again.',
+            note: 'The tab is gone: it was closed, or the browser stopped. Open the page again.',
           };
         }
         return pageState(browsers, tab, 'The user is done: the tab is yours again.');

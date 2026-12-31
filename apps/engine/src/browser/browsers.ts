@@ -31,8 +31,8 @@ export interface BrowsersDeps {
   onState(state: BrowserState): void;
   /** A handed-over tab moved on to the next step, or is gone: the handover is over. */
   onHandoverDone(approvalId: string): void;
-  /** A chat's last tab is gone. */
-  onTabsGone(sessionId: string): void;
+  /** A tab is gone for good, not only reopening. */
+  onTabClosed(tabId: string): void;
   /** Whether a chat, or a task without one, has work that hasn't ended. */
   isWorking(sessionId: string): Promise<boolean>;
 }
@@ -153,8 +153,19 @@ export class Browsers {
   ): Promise<Tab> {
     if (this.#stopped.has(where.taskId)) throw new BrowserStopped();
     // Known as a user before Chrome starts, so a Stop meanwhile stops this task too.
-    this.#record(where.projectId).tasks.set(where.taskId, where.sessionId);
-    const browser = await this.#running(where.projectId);
+    const browser = this.#record(where.projectId);
+    browser.tasks.set(where.taskId, where.sessionId);
+    if (browser.restarting) {
+      // Its tabs are on their way back.
+      await browser.restarting.catch(() => undefined);
+      this.#stillGoing(browser, where.taskId);
+    }
+    if (options.mustExist && !this.current(where.sessionId)) {
+      throw new Error(
+        'There is no page to act on: none was opened, or its tab was closed. Use browser_open to open one.',
+      );
+    }
+    await this.#running(where.projectId);
     this.#stillGoing(browser, where.taskId);
     this.#used(browser, where.sessionId);
     let tab: Tab | undefined;
@@ -166,11 +177,6 @@ export class Browsers {
     } else if (!options.newTab) {
       const current = browser.current.get(where.sessionId);
       tab = current === undefined ? undefined : browser.tabs.get(current);
-    }
-    if (!tab && options.mustExist) {
-      throw new Error(
-        'There is no page to act on: none was opened, or its tab was closed. Use browser_tabs to see what is open, or browser_open to open a page.',
-      );
     }
     if (!tab) {
       const opened = await this.#open(browser, where.sessionId);
@@ -224,9 +230,15 @@ export class Browsers {
     await tab.page.close().catch(() => undefined);
   }
 
-  /** The chat is gone, or left the project whose browser has its tabs. */
-  async closeTabs(sessionId: string): Promise<void> {
-    await Promise.all((this.tabsOf(sessionId)?.tabs ?? []).map((tab) => this.closeTab(tab)));
+  /** Close every tab that matches, those of a browser that is restarting once they are back. */
+  async closeTabs(matches: (tab: Tab, projectId: string) => boolean): Promise<void> {
+    await Promise.all(
+      [...this.#browsers.values()].map(async (browser) => {
+        await browser.restarting?.catch(() => undefined);
+        const tabs = [...browser.tabs.values()].filter((tab) => matches(tab, browser.projectId));
+        await Promise.all(tabs.map((tab) => this.closeTab(tab)));
+      }),
+    );
   }
 
   /** Something happened in a chat: its tabs stay open for another hour. */
@@ -247,9 +259,7 @@ export class Browsers {
       this.touch(sessionId);
       return;
     }
-    for (const tab of this.tabsOf(id)?.tabs ?? []) {
-      if (!tab.handover) await this.closeTab(tab);
-    }
+    await this.closeTabs((tab) => tab.sessionId === id && !tab.handover);
   }
 
   /** Hand a tab to the user: the agent leaves it alone until the page moves on. */
@@ -501,9 +511,15 @@ export class Browsers {
     page.on('close', () => {
       if (browser.tabs.get(tab.id)?.page !== page) return;
       browser.tabs.delete(tab.id);
-      if (browser.current.get(tab.sessionId) === tab.id) browser.current.delete(tab.sessionId);
+      if (browser.current.get(tab.sessionId) === tab.id) {
+        // The agent goes on in the newest one left, such as the page whose popup this was.
+        const left = [...browser.tabs.values()].filter((each) => each.sessionId === tab.sessionId);
+        const next = left.at(-1);
+        if (next) browser.current.set(tab.sessionId, next.id);
+        else browser.current.delete(tab.sessionId);
+      }
       if (tab.handover?.from != null) this.deps.onHandoverDone(tab.handover.approvalId);
-      if (!this.#hasTabs(browser, tab.sessionId)) this.deps.onTabsGone(tab.sessionId);
+      this.deps.onTabClosed(tab.id);
       this.#emit(browser);
     });
     this.#emit(browser);
@@ -584,7 +600,7 @@ export class Browsers {
   /** Its Chrome is gone, or going: `#close` releases the copy once Chrome has quit. */
   #forget(browser: ProjectBrowser): string | undefined {
     const { executable } = browser;
-    const chats = chatsIn(browser);
+    const tabs = [...browser.tabs.keys()];
     browser.executable = undefined;
     browser.context = undefined;
     browser.tabs.clear();
@@ -594,7 +610,7 @@ export class Browsers {
     browser.tasks.clear();
     browser.window = false;
     browser.state = 'closed';
-    for (const sessionId of chats) this.deps.onTabsGone(sessionId);
+    for (const id of tabs) this.deps.onTabClosed(id);
     this.#emit(browser);
     return executable;
   }
@@ -608,15 +624,16 @@ export class Browsers {
 
   async #closeIdle(): Promise<void> {
     for (const browser of this.#browsers.values()) {
-      for (const sessionId of chatsIn(browser)) {
+      const chats = new Set([...browser.tabs.values()].map((tab) => tab.sessionId));
+      for (const sessionId of chats) {
         const isIdle = () => this.#isPast(browser.activeAt.get(sessionId));
         if (!isIdle() || (await this.deps.isWorking(sessionId))) continue;
         // A message may have come while that was looked up.
         if (!isIdle()) continue;
-        const tabs = [...browser.tabs.values()].filter(
-          (tab) => tab.sessionId === sessionId && !tab.handover,
+        await this.closeTabs(
+          (tab, projectId) =>
+            projectId === browser.projectId && tab.sessionId === sessionId && !tab.handover,
         );
-        await Promise.all(tabs.map((tab) => this.closeTab(tab)));
       }
       const idle =
         browser.context &&
@@ -643,10 +660,6 @@ export class Browsers {
   #emit(browser: ProjectBrowser): void {
     this.deps.onState(this.state(browser.projectId));
   }
-}
-
-function chatsIn(browser: ProjectBrowser): Set<string> {
-  return new Set([...browser.tabs.values()].map((tab) => tab.sessionId));
 }
 
 /** The cookies Chrome forgets when it quits, which many sites keep a login in. */

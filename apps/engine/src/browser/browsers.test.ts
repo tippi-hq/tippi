@@ -30,7 +30,7 @@ function setup(options: { executable?: string; launching?: Promise<void> } = {})
   const states: BrowserState[] = [];
   const handoversDone: string[] = [];
   const released: string[] = [];
-  const tabsGone: string[] = [];
+  const tabsClosed: string[] = [];
   const working = new Set<string>();
   let asked = () => {};
   const browsers = new Browsers({
@@ -47,7 +47,7 @@ function setup(options: { executable?: string; launching?: Promise<void> } = {})
     clock: { now: () => now },
     onState: (state) => states.push(state),
     onHandoverDone: (approvalId) => handoversDone.push(approvalId),
-    onTabsGone: (sessionId) => tabsGone.push(sessionId),
+    onTabClosed: (tabId) => tabsClosed.push(tabId),
     isWorking: async (sessionId) => {
       asked();
       return working.has(sessionId);
@@ -59,7 +59,7 @@ function setup(options: { executable?: string; launching?: Promise<void> } = {})
     states,
     handoversDone,
     released,
-    tabsGone,
+    tabsClosed,
     working,
     /** Runs `listener` when the browser asks whether a chat has work. */
     whenAsked: (listener: () => void) => {
@@ -200,14 +200,13 @@ describe('Browsers', () => {
   });
 
   it('closes the tabs of a task without a chat when it ends, except one the user has', async () => {
-    const { browsers, tabsGone } = start();
+    const { browsers } = start();
     const job = { ...where, sessionId: 'job', taskId: 'job' };
     const kept = await browsers.tab(job);
     await browsers.tab(job, { newTab: true });
     browsers.handOver(kept.id, 'approval-1');
     await browsers.taskEnded({ id: 'job', sessionId: null });
     expect(browsers.tabsOf('job')?.tabs).toEqual([kept]);
-    expect(tabsGone).toEqual([]);
   });
 
   it('closes a chat’s tabs an hour after something last happened in it', async () => {
@@ -295,19 +294,51 @@ describe('Browsers', () => {
     expect(browsers.tabsOf('chat-1')).toBeUndefined();
   });
 
-  it('says when a chat’s last tab is gone, not when it only restarts', async () => {
-    const { browsers, tabsGone } = start();
+  it('says when a tab is closed, not when it only restarts', async () => {
+    const { browsers, tabsClosed } = start();
     const first = await browsers.tab(where);
-    await browsers.tab(where, { newTab: true });
+    const second = await browsers.tab(where, { newTab: true });
     await browsers.popOut('project-1');
-    const reopened = browsers.find(first.id);
-    if (reopened) await browsers.closeTab(reopened);
-    expect(tabsGone).toEqual([]);
-    await browsers.closeTabs('chat-1');
-    expect(tabsGone).toEqual(['chat-1']);
-    await browsers.tab({ ...where, sessionId: 'chat-2' });
+    expect(tabsClosed).toEqual([]);
+    await browsers.closeTabs((tab) => tab.id === first.id);
+    expect(tabsClosed).toEqual([first.id]);
     await browsers.stop('project-1');
-    expect(tabsGone).toEqual(['chat-1', 'chat-2']);
+    expect(tabsClosed).toEqual([first.id, second.id]);
+  });
+
+  it('closes a tab the user closed while the browser was popping out', async () => {
+    const { browsers } = start();
+    const first = await browsers.tab(where);
+    const second = await browsers.tab(where, { newTab: true });
+    const popping = browsers.popOut('project-1');
+    await browsers.closeTabs((tab) => tab.id === first.id);
+    await popping;
+    expect(browsers.state('project-1').tabs.map((tab) => tab.id)).toEqual([second.id]);
+  });
+
+  it('waits for a browser popping out, rather than starting another', async () => {
+    const { browsers, launched } = start();
+    const tab = await browsers.tab(where);
+    const popping = browsers.popOut('project-1');
+    const next = await browsers.tab({ ...where, taskId: 'task-2' }, { mustExist: true });
+    await popping;
+    expect(next.id).toBe(tab.id);
+    expect(launched).toHaveLength(2);
+  });
+
+  it('goes on in the page left when a popup, or the tab in use, closes', async () => {
+    const { browsers, launched } = start();
+    const tab = await browsers.tab(where);
+    const popup = launched[0]?.popup(pageOf(tab.page), 'https://accounts.example/');
+    expect(browsers.current('chat-1')?.page).toBe(popup);
+    await popup?.close();
+    expect(await browsers.tab(where)).toBe(tab);
+  });
+
+  it('starts no Chrome only to say that there is no page', async () => {
+    const { browsers, launched } = start();
+    await expect(browsers.tab(where, { mustExist: true })).rejects.toThrow('no page to act on');
+    expect(launched).toEqual([]);
   });
 
   it('carries session cookies through popping out and back, but not past a Stop', async () => {

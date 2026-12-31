@@ -36,8 +36,9 @@ const HEADER: Record<BrowserState['state'], string> = {
 const header = computed(() => {
   if (connecting.value) return 'Connecting…';
   if (control.value) return 'You are in control';
-  // Its tabs stay open between replies.
-  if (state.value === 'running' && !activity.value[props.sessionId]) return 'Open';
+  // Its tabs stay open between replies, and the browser may be open for another chat.
+  const isBrowsing = activity.value[props.sessionId] === 'running' && tabs.value.length > 0;
+  if (state.value === 'running' && !isBrowsing) return 'Open';
   return HEADER[state.value];
 });
 
@@ -189,18 +190,16 @@ onBeforeUnmount(() => live?.close());
       />
     </div>
 
-    <div v-if="tabs.length" role="tablist" aria-label="Browser tabs" class="flex shrink-0 gap-0.5 overflow-x-auto border-b border-(--border) px-2 py-1">
-      <div
+    <ul v-if="tabs.length" aria-label="Browser tabs" class="flex shrink-0 gap-0.5 overflow-x-auto border-b border-(--border) px-2 py-1">
+      <li
         v-for="each in tabs"
         :key="each.id"
-        role="presentation"
-        class="flex h-6.5 max-w-44 shrink-0 items-center rounded-md pe-0.5 text-[12px]"
+        class="flex h-6.5 max-w-44 shrink-0 items-center gap-0.5 rounded-md pe-1 text-[12px]"
         :class="each.id === shown ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
       >
         <button
           type="button"
-          role="tab"
-          :aria-selected="each.id === shown"
+          :aria-pressed="each.id === shown"
           class="flex h-full min-w-0 items-center gap-1.5 rounded-md ps-2 pe-1"
           @click="select(each.id)"
         >
@@ -219,8 +218,8 @@ onBeforeUnmount(() => live?.close());
           :disabled="busy"
           @click="act('Couldn’t close the tab', () => tippi.browser.closeTab(sessionId, each.id))"
         />
-      </div>
-    </div>
+      </li>
+    </ul>
     <p v-if="tab" class="shrink-0 truncate border-b border-(--border) px-3 py-1 font-mono text-[11.5px] text-(--text-3) select-text">
       {{ tab.url }}
     </p>

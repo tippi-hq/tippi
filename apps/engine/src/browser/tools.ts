@@ -19,9 +19,9 @@ export interface BrowserToolDeps {
   announceDownload(context: ToolContext): Promise<void>;
   /**
    * A file the agent may upload, in the project's folder or a folder it added: a copy of it,
-   * kept while the chat has tabs, that a project command can't change before the page reads it.
+   * kept while the tab is open, that a project command can't change before the page reads it.
    */
-  uploadable(where: { projectId: string; sessionId: string }, path: string): Promise<string>;
+  uploadable(where: { projectId: string; tabId: string }, path: string): Promise<string>;
 }
 
 const TabId = z
@@ -66,7 +66,7 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
 
   /**
    * The tab to act in, after downloading Chrome first if this computer has none. Only `opening`
-   * a page may open a tab, or ask for Chrome to be installed.
+   * a page may open a tab, and so need Chrome.
    */
   const tabFor = async (
     context: ToolContext,
@@ -77,9 +77,6 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
       return await find();
     } catch (error) {
       if (!(error instanceof ChromeMissing)) throw error;
-      if (deps.toInstall && !opening) {
-        throw new Error('There is no browser yet. browser_open asks the user to install one.');
-      }
       await deps.announceDownload(context);
       try {
         // The task may be stopped meanwhile: it stops waiting, and doesn't open the browser.
@@ -106,13 +103,21 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
     return tab;
   };
 
+  /** The site a call asked about would act on: of the chat's own tab, while that is open. */
+  const siteOfTab = (input: { tab?: string }, context: ToolContext): string => {
+    const { sessionId } = where(context);
+    const id = input.tab ?? browsers.current(sessionId)?.id;
+    const tab = browsers.tabsOf(sessionId)?.tabs.find((each) => each.id === id);
+    if (!tab) throw new Error('The tab this was for is closed. Open the page again.');
+    return siteOf(tab.page.url());
+  };
+
   /** The site the call would act on, which an Always in this project covers. */
   const siteScope = async (
     input: { tab?: string },
     context: ToolContext,
   ): Promise<PermissionScope[]> => {
-    const tab = input.tab ? browsers.find(input.tab) : browsers.current(where(context).sessionId);
-    const site = siteOf(tab?.page.url() ?? '');
+    const site = siteOfTab(input, context);
     return [{ key: `browser:${site}`, label: `Irreversible actions on ${site}` }];
   };
 
@@ -121,15 +126,16 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
    * pinned to the tab it was asked about, so an approval can't carry over to another site.
    */
   const irreversible = (verb: string) => ({
-    pin: async <Input extends Acting>(input: Input, context: ToolContext): Promise<Input> =>
-      input.tab ? input : { ...input, tab: browsers.current(where(context).sessionId)?.id },
+    pin: async <Input extends Acting>(input: Input, context: ToolContext): Promise<Input> => ({
+      ...input,
+      tab: (await actingTab(context, input.tab)).id,
+    }),
     covers: () => [],
     coversIn: siteScope,
     inManual: (input: Acting) => input.irreversible === true,
     always: 'project' as const,
     describe: async (input: Acting, context: ToolContext) => {
-      const tab = input.tab ? browsers.find(input.tab) : browsers.current(where(context).sessionId);
-      const site = siteOf(tab?.page.url() ?? '');
+      const site = siteOfTab(input, context);
       return input.element ? `${verb} “${input.element}” on ${site}` : `${verb} on ${site}`;
     },
   });
@@ -186,7 +192,9 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
         const tab = await actingTab(context, tabId);
         const target = tab.page.locator(`aria-ref=${ref}`);
         await (double ? target.dblclick({ timeout: 15_000 }) : target.click({ timeout: 15_000 }));
-        return pageState(browsers, await tabFor(context));
+        // What it opened, or what is left once it closed its own tab, as a popup's Done does.
+        const next = browsers.current(where(context).sessionId);
+        return next ? pageState(browsers, next) : { note: 'The click closed the last tab.' };
       },
     }),
     defineTool({
@@ -264,7 +272,8 @@ export function browserTools(deps: BrowserToolDeps): EngineTool[] {
       askFirst: irreversible('Upload to'),
       run: async ({ ref, paths, tab: tabId }, context) => {
         const tab = await actingTab(context, tabId);
-        const files = await Promise.all(paths.map((path) => deps.uploadable(where(context), path)));
+        const into = { projectId: where(context).projectId, tabId: tab.id };
+        const files = await Promise.all(paths.map((path) => deps.uploadable(into, path)));
         await tab.page.locator(`aria-ref=${ref}`).setInputFiles(files, { timeout: 15_000 });
         return pageState(browsers, tab);
       },

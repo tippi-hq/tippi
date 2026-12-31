@@ -40,7 +40,7 @@ function setup(
     clock: { now: () => 1_000 },
     onState: () => {},
     onHandoverDone: () => {},
-    onTabsGone: () => {},
+    onTabClosed: () => {},
     isWorking: async () => false,
   });
   const tools = browserTools({
@@ -141,7 +141,7 @@ describe('browser tools', () => {
 
   it('installs Chrome only through the call that asks the user, where it is installed', async () => {
     const { tool, run, announced } = start({ chrome: 'missing', asks: true });
-    await expect(run('browser_snapshot', {})).rejects.toThrow('browser_open asks the user');
+    await expect(run('browser_snapshot', {})).rejects.toThrow('Use browser_open');
     expect(announced).toEqual([]);
     expect(await tool('browser_open').askFirst?.install?.()).toBe('chrome');
     // The gate asked, and the user clicked.
@@ -226,13 +226,41 @@ describe('browser tools', () => {
   it('says that a tab is gone, rather than acting on a blank page', async () => {
     const { run, browsers } = start();
     await run('browser_open', { url: 'https://shop.example/' });
-    await browsers.closeTabs('chat-1');
+    await browsers.closeTabs(() => true);
     await expect(run('browser_click', { ref: 'e1', element: 'Buy now' })).rejects.toThrow(
       'its tab was closed',
     );
     expect(await run('browser_tabs', {})).toEqual([]);
     await run('browser_open', { url: 'https://shop.example/' });
     expect(await run('browser_tabs', {})).toHaveLength(1);
+  });
+
+  it('asks about no irreversible step in a tab that is closed, or another chat’s', async () => {
+    const { run, tool, browsers } = start();
+    await run('browser_open', { url: 'https://shop.example/' });
+    const askFirst = tool('browser_click').askFirst;
+    const asked = { ref: 'e1', element: 'Place order', irreversible: true };
+    const pinned = { ...asked, tab: browsers.current('chat-1')?.id };
+    expect(await askFirst?.pin?.(asked, context)).toEqual(pinned);
+    const elsewhere = { ...context, sessionId: 'chat-2', taskId: 'task-2' };
+    await run('browser_open', { url: 'https://news.example/' }, elsewhere);
+    await expect(askFirst?.pin?.(pinned, elsewhere)).rejects.toThrow('No such tab');
+    await expect(askFirst?.describe?.(pinned, elsewhere)).rejects.toThrow('closed');
+    // Closed while the card waited: what was approved isn't there any more.
+    await browsers.closeTabs((tab) => tab.sessionId === 'chat-1');
+    await expect(askFirst?.coversIn?.(pinned, context)).rejects.toThrow('closed');
+    await expect(askFirst?.pin?.(asked, context)).rejects.toThrow('its tab was closed');
+  });
+
+  it('reports a click that closed its own tab as done', async () => {
+    const { run, page } = start();
+    await run('browser_open', { url: 'https://shop.example/' });
+    const shop = page();
+    const locator = shop.locator.bind(shop);
+    shop.locator = (selector) => ({ ...locator(selector), click: () => shop.close() });
+    expect(await run('browser_click', { ref: 'e1', element: 'Done' })).toEqual({
+      note: 'The click closed the last tab.',
+    });
   });
 
   it('won’t hand over a tab the user already has', async () => {

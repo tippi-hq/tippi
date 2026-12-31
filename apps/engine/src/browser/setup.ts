@@ -84,8 +84,10 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
       log.error('browser.installs_unanswered', error);
     }
   };
-  /** Copies of files being uploaded, per chat: Chrome reads them when the page sends them. */
+  /** Copies of files being uploaded, per tab: Chrome reads them when the page sends them. */
   const uploads = join(deps.home, 'browser', 'uploads');
+  const removeUploads = (tabId: string) =>
+    rm(join(uploads, tabId), { recursive: true, force: true });
   const browsers = new Browsers({
     chrome,
     launch: launchChrome,
@@ -94,9 +96,9 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
     clock: deps.clock,
     onState: (browser) => events.emit({ tenantId, event: { type: 'browser', browser } }),
     onHandoverDone: settle,
-    onTabsGone: (sessionId) => {
-      rm(join(uploads, sessionId), { recursive: true, force: true }).catch((error: unknown) =>
-        log.error('browser.uploads_remove_failed', error, { sessionId }),
+    onTabClosed: (tabId) => {
+      removeUploads(tabId).catch((error: unknown) =>
+        log.error('browser.uploads_remove_failed', error, { tabId }),
       );
     },
     isWorking: (sessionId) => deps.tasks.isWorking(tenantId, sessionId),
@@ -127,15 +129,19 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
   };
 
   /** A project path, or an absolute path in a folder the project added: a copy of it. */
-  const uploadable = async (where: { projectId: string; sessionId: string }, path: string) => {
-    const { projectId, sessionId } = where;
+  const uploadable = async (where: { projectId: string; tabId: string }, path: string) => {
+    const { projectId, tabId } = where;
     const roots = isAbsolute(path)
       ? (await addedFolders(deps.db, projectId)).map((folder) => folder.path)
       : [deps.files.root(projectId)];
     const full = isAbsolute(path) ? path : deps.files.resolve(projectId, path);
     for (const root of roots) {
       const real = await within(root, full);
-      if (real) return copyForUpload(real, join(uploads, sessionId));
+      if (!real) continue;
+      const copy = await copyForUpload(real, join(uploads, tabId));
+      if (browsers.find(tabId)) return copy;
+      await removeUploads(tabId);
+      throw new Error('The tab was closed while the file was being read');
     }
     throw new Error(`${path} isn’t a file in this project’s folders`);
   };
@@ -150,12 +156,13 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
       void browsers.taskEnded(event.task);
     }
     if (event.type === 'message') browsers.touch(event.message.sessionId);
-    if (event.type === 'session.deleted') void browsers.closeTabs(event.sessionId);
+    if (event.type === 'session.deleted') {
+      void browsers.closeTabs((tab) => tab.sessionId === event.sessionId);
+    }
     if (event.type === 'session') {
       // Moved to another project, whose browser it uses from now on.
       const { id, projectId } = event.session;
-      const open = browsers.tabsOf(id);
-      if (open && open.projectId !== projectId) void browsers.closeTabs(id);
+      void browsers.closeTabs((tab, openIn) => tab.sessionId === id && openIn !== projectId);
     }
   });
 

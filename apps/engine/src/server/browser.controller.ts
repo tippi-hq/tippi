@@ -66,10 +66,10 @@ export class BrowserController {
   @Delete('sessions/:id/browser/tabs/:tabId')
   @HttpCode(204)
   async closeTab(@Param('id') id: string, @Param('tabId') tabId: string): Promise<void> {
-    const { browsers } = this.engine.browser;
-    const open = browsers.tabsOf(parseInput(Id, id));
-    const tab = open?.tabs.find((each) => each.id === tabId);
-    if (tab) await browsers.closeTab(tab);
+    const chat = parseInput(Id, id);
+    await this.engine.browser.browsers.closeTabs(
+      (tab) => tab.id === tabId && tab.sessionId === chat,
+    );
   }
 
   /** What the user does on a phone, in a tab handed to them (TP-334). Never logged. */

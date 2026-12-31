@@ -134,15 +134,15 @@ describe('the agents’ browser in the engine', () => {
     expect(touch).toHaveBeenCalledWith(session.id);
   });
 
-  it('keeps the copy of a file to upload until the tabs close, for a later reply to send', async () => {
+  it('keeps the copy of a file to upload until the tab closes, for a later reply to send', async () => {
     const { session, run, tabs } = await browsing();
     await engine.files.write(session.projectId, 'cv.pdf', Buffer.from('cv'));
     await run('browser_upload', { ref: 'e1', element: 'CV', paths: ['cv.pdf'] });
-    const copies = join(engine.config.home, 'browser', 'uploads', session.id);
-    await engine.browser.browsers.taskEnded({ id: 'task-1', sessionId: session.id });
-    expect(existsSync(copies)).toBe(true);
     const [tab] = tabs();
     if (!tab) throw new Error('no tab');
+    const copies = join(engine.config.home, 'browser', 'uploads', tab.id);
+    await engine.browser.browsers.taskEnded({ id: 'task-1', sessionId: session.id });
+    expect(existsSync(copies)).toBe(true);
     await engine.browser.browsers.closeTab(tab);
     await expect.poll(() => existsSync(copies)).toBe(false);
   });

@@ -5,12 +5,23 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request stops the run it replaces. Every other run is in a group of its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      macos: ${{ steps.compare.outputs.macos }}
+      windows: ${{ steps.compare.outputs.windows }}
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -25,6 +36,29 @@ jobs:
       TIPPI_TEST_POSTGRES_URL: postgres://postgres:tippi@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; this repo uses SHA-256 commit IDs, which checkout reads from v6.0.3
+        with:
+          # A pull request's merge commit and its parents.
+          fetch-depth: 2
+      - name: See which systems the change can affect
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=HEAD^1
+          else
+            # Not the last push: had that one failed, skipping its jobs here would let it be released.
+            base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+              --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+            if [ -n "$base" ]; then git fetch --depth=1 origin "$base"; fi
+          fi
+          # With nothing to compare with, git fails, and that counts as changed.
+          changed() { if git diff --quiet "$base" HEAD -- .github/workflows/ci.yml "$@"; then echo false; else echo true; fi; }
+          {
+            echo "macos=$(changed apps/macos)"
+            echo "windows=$(changed apps/engine packages/protocol roles '*package.json' pnpm-lock.yaml \
+              pnpm-workspace.yaml tsconfig.base.json .npmrc .gitattributes)"
+          } | tee -a "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
@@ -38,6 +72,10 @@ jobs:
       - run: pnpm --filter @tippi/engine check:boot
 
   macos-shell:
+    # GitHub counts a skipped job as passed. That is safe only because `check` is required too, and
+    # is what decides: if it fails or is cancelled, nothing merges.
+    needs: check
+    if: needs.check.outputs.macos == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; this repo uses SHA-256 commit IDs, which checkout reads from v6.0.3
@@ -46,6 +84,8 @@ jobs:
 
   # The engine as the Windows app runs it: SQLite only.
   windows-engine:
+    needs: check
+    if: needs.check.outputs.windows == 'true'
     runs-on: windows-2025
     env:
       # GitHub's own temp folder has a shortened name in its path, which is never a file's real path.

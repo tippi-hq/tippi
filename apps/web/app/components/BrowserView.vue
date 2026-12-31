@@ -16,6 +16,7 @@ const state = ref<BrowserState['state']>('closed');
 const tabs = ref<BrowserTab[]>([]);
 const shown = ref<string | null>(null);
 const frame = ref<{ tabId: string; src: string; width: number; height: number }>();
+const pane = ref<HTMLElement>();
 const screen = ref<HTMLElement>();
 const busy = ref(false);
 let live: LiveViewConnection | undefined;
@@ -72,6 +73,14 @@ async function act(title: string, call: () => Promise<void>) {
     toast.add({ title, description: errorMessage(error), color: 'error' });
   }
   busy.value = false;
+}
+
+function closeTab(event: MouseEvent, tabId: string) {
+  // Its button goes with the tab, so the keyboard goes on from the tab next to it, or the pane.
+  const item = event.currentTarget instanceof Element ? event.currentTarget.closest('li') : null;
+  const next = item?.nextElementSibling ?? item?.previousElementSibling;
+  (next?.querySelector('button') ?? pane.value)?.focus();
+  return act('Couldn’t close the tab', () => tippi.browser.closeTab(props.sessionId, tabId));
 }
 
 function select(tabId: string) {
@@ -139,7 +148,7 @@ onBeforeUnmount(() => live?.close());
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <div ref="pane" tabindex="-1" class="flex min-h-0 flex-1 flex-col outline-none">
     <div class="flex h-10 shrink-0 items-center gap-2 border-b border-(--border) px-3">
       <span
         class="size-1.75 shrink-0 rounded-full"
@@ -190,36 +199,42 @@ onBeforeUnmount(() => live?.close());
       />
     </div>
 
-    <ul v-if="tabs.length" aria-label="Browser tabs" class="flex shrink-0 gap-0.5 overflow-x-auto border-b border-(--border) px-2 py-1">
-      <li
-        v-for="each in tabs"
-        :key="each.id"
-        class="flex h-6.5 max-w-44 shrink-0 items-center gap-0.5 rounded-md pe-1 text-[12px]"
-        :class="each.id === shown ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
-      >
-        <button
-          type="button"
-          :aria-pressed="each.id === shown"
-          class="flex h-full min-w-0 items-center gap-1.5 rounded-md ps-2 pe-1"
-          @click="select(each.id)"
+    <!-- A nav, as WebKit tells a screen reader of a list without bullets only inside one. -->
+    <nav v-if="tabs.length" aria-label="Browser tabs" class="shrink-0 overflow-x-auto border-b border-(--border) px-2 py-1">
+      <ul class="flex gap-0.5">
+        <li
+          v-for="each in tabs"
+          :key="each.id"
+          class="flex h-6.5 max-w-44 shrink-0 items-center gap-0.5 rounded-md pe-1 text-[12px]"
+          :class="each.id === shown ? 'bg-(--selected) text-(--strong)' : 'text-(--text-2)'"
         >
-          <UIcon v-if="each.handoverId" name="i-tabler-hand-stop" class="size-3 shrink-0 text-(--warn)" />
-          <span class="truncate">{{ each.title || each.url }}</span>
-        </button>
-        <UButton
-          icon="i-tabler-x"
-          color="neutral"
-          variant="ghost"
-          size="xs"
-          square
-          class="size-5 shrink-0 justify-center p-0"
-          :aria-label="`Close ${each.title || each.url}`"
-          title="Close this tab"
-          :disabled="busy"
-          @click="act('Couldn’t close the tab', () => tippi.browser.closeTab(sessionId, each.id))"
-        />
-      </li>
-    </ul>
+          <button
+            type="button"
+            :aria-current="each.id === shown"
+            class="flex h-full min-w-0 items-center gap-1.5 rounded-md ps-2 pe-1"
+            @click="select(each.id)"
+          >
+            <template v-if="each.handoverId">
+              <UIcon name="i-tabler-hand-stop" class="size-3 shrink-0 text-(--warn)" />
+              <span class="sr-only">Waiting for you:</span>
+            </template>
+            <span class="truncate">{{ each.title || each.url }}</span>
+          </button>
+          <UButton
+            icon="i-tabler-x"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            square
+            class="size-6 shrink-0 justify-center p-0"
+            :aria-label="`Close ${each.title || each.url}`"
+            title="Close this tab"
+            :disabled="busy"
+            @click="closeTab($event, each.id)"
+          />
+        </li>
+      </ul>
+    </nav>
     <p v-if="tab" class="shrink-0 truncate border-b border-(--border) px-3 py-1 font-mono text-[11.5px] text-(--text-3) select-text">
       {{ tab.url }}
     </p>

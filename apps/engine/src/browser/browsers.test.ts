@@ -292,13 +292,29 @@ describe('Browsers', () => {
     expect(launched[1]?.closed).toBe(true);
   });
 
-  it('starts the hour again when the user pops the browser out', async () => {
+  it('starts the hour again when the user pops the browser out, or brings it back', async () => {
     const { browsers, later } = start();
-    await (await browsers.tab(where)).page.goto('https://shop.example/');
+    await browsers.tab(where);
     await later(59 * MINUTE);
     await browsers.popOut('project-1');
     await later(59 * MINUTE);
+    await browsers.bringBack('project-1');
+    await later(59 * MINUTE);
     expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    await later(MINUTE);
+    expect(browsers.tabsOf('chat-1')).toBeUndefined();
+  });
+
+  it('keeps a window open for an hour, however long ago the browser was last used', async () => {
+    const { browsers, launched, later } = start();
+    await browsers.closeTab(await browsers.tab(where));
+    await later(3 * 60 * MINUTE);
+    expect(launched[0]?.closed).toBe(true);
+    await browsers.popOut('project-1');
+    await later(59 * MINUTE);
+    expect(launched[1]?.closed).toBe(false);
+    await later(MINUTE);
+    expect(launched[1]?.closed).toBe(true);
   });
 
   it('doesn’t let a hidden page that moves on by itself keep its tab open', async () => {
@@ -334,6 +350,93 @@ describe('Browsers', () => {
     expect(handoversDone).toEqual(['approval-1']);
     expect(tabsClosed).toEqual([tab.id]);
     expect(browsers.state('project-1')).toMatchObject({ state: 'closed', tabs: [] });
+  });
+
+  it('lets go of the tabs that didn’t come back when the window closes as it opens', async () => {
+    const { browsers, launched, handoversDone, tabsClosed } = start({
+      onLaunch: (window) => {
+        if (!window) return;
+        // Launched right after this. Its first tab uses the blank page, the second a new one.
+        queueMicrotask(() => {
+          const shown = launched[1];
+          if (!shown) return;
+          shown.newPage = async () => {
+            await shown.close();
+            throw new Error('Chrome quit');
+          };
+        });
+      },
+    });
+    const first = await browsers.tab(where);
+    const second = await browsers.tab(where, { newTab: true });
+    browsers.handOver(second.id, 'approval-1');
+    await expect(browsers.popOut('project-1')).rejects.toThrow('Chrome quit');
+    expect(handoversDone).toEqual(['approval-1']);
+    expect(tabsClosed).toEqual([first.id, second.id]);
+    expect(browsers.state('project-1')).toMatchObject({ state: 'closed', tabs: [] });
+  });
+
+  it('goes on in the tab that came back when another one couldn’t', async () => {
+    const { browsers, launched, tabsClosed } = start({
+      onLaunch: (window) => {
+        if (!window) return;
+        queueMicrotask(() => {
+          if (!launched[1]) return;
+          launched[1].newPage = async () => {
+            throw new Error('Page closed');
+          };
+        });
+      },
+    });
+    const first = await browsers.tab(where);
+    const second = await browsers.tab(where, { newTab: true });
+    await expect(browsers.popOut('project-1')).rejects.toThrow('Page closed');
+    expect(tabsClosed).toEqual([second.id]);
+    expect((await browsers.tab(where, { mustExist: true })).id).toBe(first.id);
+  });
+
+  it('isn’t open when its window closed before the first tab was back', async () => {
+    const { browsers, launched, released } = start({
+      onLaunch: (window) => {
+        if (!window) return;
+        queueMicrotask(() => {
+          const shown = launched[1];
+          // Closed while the session cookies are put back.
+          if (shown) shown.addCookies = () => shown.close();
+        });
+      },
+    });
+    await browsers.tab(where);
+    launched[0]?.jar.push(cookie);
+    await expect(browsers.popOut('project-1')).rejects.toThrow('The browser closed');
+    expect(browsers.state('project-1')).toMatchObject({ state: 'closed', tabs: [] });
+    expect(released).toEqual(['/chrome', '/chrome']);
+    // The next task starts it again.
+    await browsers.tab({ ...where, taskId: 'task-2' });
+    expect(launched).toHaveLength(3);
+  });
+
+  it('tells an agent waiting for a restart that failed that the browser closed', async () => {
+    const { browsers } = start({
+      onLaunch: (window) => {
+        if (window) throw new Error('Chrome quit');
+      },
+    });
+    await browsers.tab(where);
+    const popping = browsers.popOut('project-1');
+    const next = browsers.tab(where, { mustExist: true });
+    await expect(popping).rejects.toThrow('Chrome quit');
+    await expect(next).rejects.toThrow('The browser closed');
+  });
+
+  it('knows a tab that is coming back from one that closed', async () => {
+    const { browsers } = start();
+    const tab = await browsers.tab(where);
+    const popping = browsers.popOut('project-1');
+    expect(await browsers.isOpen('project-1', tab.id)).toBe(true);
+    await popping;
+    await browsers.closeTabs((each) => each.id === tab.id);
+    expect(await browsers.isOpen('project-1', tab.id)).toBe(false);
   });
 
   it('counts what happens in a chat while the browser restarts', async () => {
@@ -386,6 +489,12 @@ describe('Browsers', () => {
     const { browsers, launched } = start();
     await expect(browsers.tab(where, { mustExist: true })).rejects.toThrow('no page to act on');
     expect(launched).toEqual([]);
+    // Nor in the project a chat moved to, while its page is still open in the old one.
+    await browsers.tab(where);
+    await expect(
+      browsers.tab({ ...where, projectId: 'project-2' }, { mustExist: true }),
+    ).rejects.toThrow('no page to act on');
+    expect(launched).toHaveLength(1);
   });
 
   it('carries session cookies through popping out and back, but not past a Stop', async () => {

@@ -102,6 +102,15 @@ export class NotHandedOver extends Error {
   }
 }
 
+class NoPage extends Error {
+  constructor() {
+    super(
+      'There is no page to act on: none was opened, or its tab was closed. Use browser_open to open one.',
+    );
+    this.name = 'NoPage';
+  }
+}
+
 /** How frames for the live view are made. */
 export interface FrameSize {
   /** Of the JPEG, up to 100. */
@@ -160,11 +169,8 @@ export class Browsers {
       await browser.restarting.catch(() => undefined);
       this.#stillGoing(browser, where.taskId);
     }
-    if (options.mustExist && !this.current(where.sessionId)) {
-      throw new Error(
-        'There is no page to act on: none was opened, or its tab was closed. Use browser_open to open one.',
-      );
-    }
+    const current = () => browser.tabs.get(browser.current.get(where.sessionId) ?? '');
+    if (options.mustExist && !current()) throw new NoPage();
     await this.#running(where.projectId);
     this.#stillGoing(browser, where.taskId);
     this.#used(browser, where.sessionId);
@@ -175,10 +181,10 @@ export class Browsers {
         throw new Error('No such tab in this chat. Use browser_tabs to list them.');
       }
     } else if (!options.newTab) {
-      const current = browser.current.get(where.sessionId);
-      tab = current === undefined ? undefined : browser.tabs.get(current);
+      tab = current();
     }
     if (!tab) {
+      if (options.mustExist) throw new NoPage();
       const opened = await this.#open(browser, where.sessionId);
       try {
         this.#stillGoing(browser, where.taskId);
@@ -195,7 +201,9 @@ export class Browsers {
   /** While Chrome started or a tab opened, the user may have stopped the browser or the task. */
   #stillGoing(browser: ProjectBrowser, taskId: string): void {
     if (this.#stopped.has(taskId)) throw new BrowserStopped();
-    if (!browser.tasks.has(taskId)) throw new Error('The task ended while the browser opened');
+    if (!browser.tasks.has(taskId)) {
+      throw new Error('The browser closed, or the task ended, while it was opening');
+    }
   }
 
   /** A chat's tabs, wherever its browser is. */
@@ -223,6 +231,13 @@ export class Browsers {
       if (tab) return tab;
     }
     return undefined;
+  }
+
+  /** Whether a tab is open, or on its way back in a browser that is restarting. */
+  async isOpen(projectId: string, tabId: string): Promise<boolean> {
+    const browser = this.#browsers.get(projectId);
+    await browser?.restarting?.catch(() => undefined);
+    return browser?.tabs.has(tabId) ?? false;
   }
 
   /** Close a tab the agent or the user is done with. */
@@ -411,29 +426,37 @@ export class Browsers {
       await this.deps.chrome.release(executable);
       throw error;
     }
+    let isClosed = false;
+    context.on('close', () => {
+      // Closed under us: the window was closed, or Chrome quit.
+      isClosed = true;
+      if (browser.context !== context) return;
+      this.#release(this.#forget(browser));
+    });
     // Before any page opens, so none is asked to sign in again.
     await addCookies(context, browser.cookies.splice(0));
+    if (isClosed) {
+      await this.deps.chrome.release(executable);
+      throw new Error('The browser closed');
+    }
     if (browser.window) {
       for (const page of context.pages()) this.#watchBrowsing(browser, page);
       context.on('page', (page) => this.#watchBrowsing(browser, page));
     }
     browser.context = context;
+    // However long ago it was last used, it isn't closed just as it opens.
+    this.#used(browser, undefined);
     browser.executable = executable;
     browser.state = browser.window ? 'window' : 'running';
-    context.on('close', () => {
-      // Closed under us: the window was closed, or Chrome quit.
-      if (browser.context !== context) return;
-      this.#release(this.#forget(browser));
-    });
     this.#emit(browser);
     return context;
   }
 
   /**
    * In a real window the user may browse without a message to any chat, so going to another page
-   * counts as activity: of the tab's chat, or of the browser alone in a tab the user opened. So
-   * does popping out, as tabs load again: a window mustn't close just after the user asked for it.
-   * Hidden, only the agent browses, and a page moving on by itself mustn't keep its tab open.
+   * counts as activity: of the tab's chat, or of the browser alone in a tab the user opened. A
+   * page that changes its own address counts too: Chrome doesn't tell that from a user's click in
+   * a single-page app. Hidden, only the agent browses, so there it mustn't keep its tab open.
    */
   #watchBrowsing(browser: ProjectBrowser, page: Page): void {
     let at = page.url();
@@ -508,21 +531,28 @@ export class Browsers {
     page.on('close', () => {
       if (browser.tabs.get(tab.id)?.page !== page) return;
       browser.tabs.delete(tab.id);
-      const left = [...browser.tabs.values()].filter((each) => each.sessionId === tab.sessionId);
-      const next = left.at(-1);
-      if (!next) {
-        browser.current.delete(tab.sessionId);
-        browser.activeAt.delete(tab.sessionId);
-      } else if (browser.current.get(tab.sessionId) === tab.id) {
-        // The agent goes on in the newest one left, such as the page whose popup this was.
-        browser.current.set(tab.sessionId, next.id);
-      }
-      if (tab.handover?.from != null) this.deps.onHandoverDone(tab.handover.approvalId);
-      this.deps.onTabClosed(tab.id);
+      this.#gone(browser, tab);
       this.#emit(browser);
     });
     this.#emit(browser);
     return tab;
+  }
+
+  /** A tab closed, or didn't come back from a restart. */
+  #gone(
+    browser: ProjectBrowser,
+    { id, sessionId, handover }: Pick<Tab, 'id' | 'sessionId' | 'handover'>,
+  ): void {
+    const next = [...browser.tabs.values()].filter((each) => each.sessionId === sessionId).at(-1);
+    if (!next) {
+      browser.current.delete(sessionId);
+      browser.activeAt.delete(sessionId);
+    } else if (browser.current.get(sessionId) === id) {
+      // The agent goes on in the newest one left, such as the page whose popup this was.
+      browser.current.set(sessionId, next.id);
+    }
+    if (handover?.from != null) this.deps.onHandoverDone(handover.approvalId);
+    this.deps.onTabClosed(id);
   }
 
   async #save(browser: ProjectBrowser, tab: Tab, download: Download): Promise<void> {
@@ -567,26 +597,27 @@ export class Browsers {
     await old.close().catch(() => undefined);
     this.#release(browser.executable);
     browser.executable = undefined;
+    const missing = new Set(tabs);
     try {
       await this.#running(projectId, window);
+      for (const tab of tabs) {
+        // The same id, so the chat and any handover keep their tab; the reload isn't moving on.
+        const { page } = await this.#open(browser, tab.sessionId, {
+          id: tab.id,
+          handover: tab.handover && { ...tab.handover, from: tab.handover.from && tab.url },
+        });
+        missing.delete(tab);
+        // The user just asked for it, here or in a window: it mustn't close right after.
+        this.#used(browser, tab.sessionId);
+        if (tab.url !== 'about:blank') {
+          void page.goto(tab.url, { waitUntil: 'commit' }).catch(() => undefined);
+        }
+      }
     } catch (error) {
-      // Its tabs don't come back.
-      for (const { id, handover } of tabs) {
-        if (handover?.from != null) this.deps.onHandoverDone(handover.approvalId);
-        this.deps.onTabClosed(id);
-      }
-      this.#forget(browser);
+      // Chrome didn't start, or was closed as its tabs came back: these don't.
+      for (const tab of missing) this.#gone(browser, tab);
+      if (!browser.context) this.#forget(browser);
       throw error;
-    }
-    for (const tab of tabs) {
-      // The same id, so the chat and any handover keep their tab; the reload isn't moving on.
-      const { page } = await this.#open(browser, tab.sessionId, {
-        id: tab.id,
-        handover: tab.handover && { ...tab.handover, from: tab.handover.from && tab.url },
-      });
-      if (tab.url !== 'about:blank') {
-        void page.goto(tab.url, { waitUntil: 'commit' }).catch(() => undefined);
-      }
     }
   }
 
@@ -636,15 +667,13 @@ export class Browsers {
       const chats = new Set([...browser.tabs.values()].map((tab) => tab.sessionId));
       for (const sessionId of chats) {
         const isIdle = () => this.#isPast(browser.activeAt.get(sessionId) ?? browser.usedAt);
-        if (!isIdle() || (await this.deps.isWorking(sessionId))) continue;
-        await this.closeTabs(
-          (tab, projectId) =>
-            projectId === browser.projectId &&
-            tab.sessionId === sessionId &&
-            !tab.handover &&
-            // A message may have come meanwhile.
-            isIdle(),
+        // Asked again after the wait: a message may have come meanwhile.
+        if (!isIdle() || (await this.deps.isWorking(sessionId)) || !isIdle()) continue;
+        // Tabs on their way back in a restart aren't here, and start their hour again.
+        const left = [...browser.tabs.values()].filter(
+          (tab) => tab.sessionId === sessionId && !tab.handover,
         );
+        await Promise.all(left.map((tab) => this.closeTab(tab)));
       }
       const idle =
         browser.context &&

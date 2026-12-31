@@ -97,9 +97,8 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
     onState: (browser) => events.emit({ tenantId, event: { type: 'browser', browser } }),
     onHandoverDone: settle,
     onTabClosed: (tabId) => {
-      removeUploads(tabId).catch((error: unknown) =>
-        log.error('browser.uploads_remove_failed', error, { tabId }),
-      );
+      // Not the error, whose message has the file's name.
+      removeUploads(tabId).catch(() => log.warn('browser.uploads_remove_failed', { tabId }));
     },
     isWorking: (sessionId) => deps.tasks.isWorking(tenantId, sessionId),
   });
@@ -139,7 +138,7 @@ export function createBrowserSetup(deps: BrowserSetupDeps): BrowserSetup {
       const real = await within(root, full);
       if (!real) continue;
       const copy = await copyForUpload(real, join(uploads, tabId));
-      if (browsers.find(tabId)) return copy;
+      if (await browsers.isOpen(projectId, tabId)) return copy;
       await removeUploads(tabId);
       throw new Error('The tab was closed while the file was being read');
     }

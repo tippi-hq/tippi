@@ -22,7 +22,13 @@ const cookie: Cookie = {
   sameSite: 'Lax',
 };
 
-function setup(options: { executable?: string; launching?: Promise<void> } = {}) {
+function setup(
+  options: {
+    executable?: string;
+    launching?: Promise<void>;
+    onLaunch?: (window: boolean) => void;
+  } = {},
+) {
   let now = 1_000;
   // Only the check for what was left open: the rest runs in real time.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -40,6 +46,7 @@ function setup(options: { executable?: string; launching?: Promise<void> } = {})
     },
     launch: async (launchOptions) => {
       await options.launching;
+      options.onLaunch?.(launchOptions.window);
       return launch(launchOptions);
     },
     profiles: mkdtempSync(join(tmpdir(), 'tippi-profiles-')),
@@ -285,6 +292,15 @@ describe('Browsers', () => {
     expect(launched[1]?.closed).toBe(true);
   });
 
+  it('starts the hour again when the user pops the browser out', async () => {
+    const { browsers, later } = start();
+    await (await browsers.tab(where)).page.goto('https://shop.example/');
+    await later(59 * MINUTE);
+    await browsers.popOut('project-1');
+    await later(59 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+  });
+
   it('doesn’t let a hidden page that moves on by itself keep its tab open', async () => {
     const { browsers, later } = start();
     const tab = await browsers.tab(where);
@@ -304,6 +320,37 @@ describe('Browsers', () => {
     expect(tabsClosed).toEqual([first.id]);
     await browsers.stop('project-1');
     expect(tabsClosed).toEqual([first.id, second.id]);
+  });
+
+  it('ends handovers and lets go of tabs when the browser can’t pop out', async () => {
+    const { browsers, handoversDone, tabsClosed } = start({
+      onLaunch: (window) => {
+        if (window) throw new Error('Chrome quit');
+      },
+    });
+    const tab = await browsers.tab(where);
+    browsers.handOver(tab.id, 'approval-1');
+    await expect(browsers.popOut('project-1')).rejects.toThrow('Chrome quit');
+    expect(handoversDone).toEqual(['approval-1']);
+    expect(tabsClosed).toEqual([tab.id]);
+    expect(browsers.state('project-1')).toMatchObject({ state: 'closed', tabs: [] });
+  });
+
+  it('counts what happens in a chat while the browser restarts', async () => {
+    let whileStarting = () => {};
+    const { browsers, later } = start({ onLaunch: () => whileStarting() });
+    await browsers.tab(where);
+    await browsers.popOut('project-1');
+    await later(59 * MINUTE);
+    whileStarting = () => {
+      expect(browsers.state('project-1')).toMatchObject({ state: 'reopening', tabs: [] });
+      browsers.touch('chat-1');
+    };
+    await browsers.bringBack('project-1');
+    await later(59 * MINUTE);
+    expect(browsers.tabsOf('chat-1')?.tabs).toHaveLength(1);
+    await later(MINUTE);
+    expect(browsers.tabsOf('chat-1')).toBeUndefined();
   });
 
   it('closes a tab the user closed while the browser was popping out', async () => {

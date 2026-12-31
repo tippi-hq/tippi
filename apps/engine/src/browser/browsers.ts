@@ -67,7 +67,7 @@ interface ProjectBrowser {
   tabs: Map<string, Tab>;
   /** The tab each chat's agent used last, which its next step acts in. */
   current: Map<string, string>;
-  /** When something last happened in each chat with tabs. */
+  /** When something last happened in each chat with tabs, kept through a restart. */
   activeAt: Map<string, number>;
   /** Session cookies on their way through a restart, which Chrome forgets. Never written down. */
   cookies: Cookie[];
@@ -244,7 +244,7 @@ export class Browsers {
   /** Something happened in a chat: its tabs stay open for another hour. */
   touch(sessionId: string): void {
     for (const browser of this.#browsers.values()) {
-      if (this.#hasTabs(browser, sessionId)) this.#used(browser, sessionId);
+      if (browser.activeAt.has(sessionId)) this.#used(browser, sessionId);
     }
   }
 
@@ -431,7 +431,8 @@ export class Browsers {
 
   /**
    * In a real window the user may browse without a message to any chat, so going to another page
-   * counts as activity: of the tab's chat, or of the browser alone in a tab the user opened.
+   * counts as activity: of the tab's chat, or of the browser alone in a tab the user opened. So
+   * does popping out, as tabs load again: a window mustn't close just after the user asked for it.
    * Hidden, only the agent browses, and a page moving on by itself mustn't keep its tab open.
    */
   #watchBrowsing(browser: ProjectBrowser, page: Page): void {
@@ -449,10 +450,6 @@ export class Browsers {
   #used(browser: ProjectBrowser, sessionId: string | undefined): void {
     browser.usedAt = this.deps.clock.now();
     if (sessionId !== undefined) browser.activeAt.set(sessionId, browser.usedAt);
-  }
-
-  #hasTabs(browser: ProjectBrowser, sessionId: string): boolean {
-    return [...browser.tabs.values()].some((tab) => tab.sessionId === sessionId);
   }
 
   #open(browser: ProjectBrowser, sessionId: string, kept?: Kept): Promise<Tab> {
@@ -511,12 +508,14 @@ export class Browsers {
     page.on('close', () => {
       if (browser.tabs.get(tab.id)?.page !== page) return;
       browser.tabs.delete(tab.id);
-      if (browser.current.get(tab.sessionId) === tab.id) {
+      const left = [...browser.tabs.values()].filter((each) => each.sessionId === tab.sessionId);
+      const next = left.at(-1);
+      if (!next) {
+        browser.current.delete(tab.sessionId);
+        browser.activeAt.delete(tab.sessionId);
+      } else if (browser.current.get(tab.sessionId) === tab.id) {
         // The agent goes on in the newest one left, such as the page whose popup this was.
-        const left = [...browser.tabs.values()].filter((each) => each.sessionId === tab.sessionId);
-        const next = left.at(-1);
-        if (next) browser.current.set(tab.sessionId, next.id);
-        else browser.current.delete(tab.sessionId);
+        browser.current.set(tab.sessionId, next.id);
       }
       if (tab.handover?.from != null) this.deps.onHandoverDone(tab.handover.approvalId);
       this.deps.onTabClosed(tab.id);
@@ -568,7 +567,17 @@ export class Browsers {
     await old.close().catch(() => undefined);
     this.#release(browser.executable);
     browser.executable = undefined;
-    await this.#running(projectId, window);
+    try {
+      await this.#running(projectId, window);
+    } catch (error) {
+      // Its tabs don't come back.
+      for (const { id, handover } of tabs) {
+        if (handover?.from != null) this.deps.onHandoverDone(handover.approvalId);
+        this.deps.onTabClosed(id);
+      }
+      this.#forget(browser);
+      throw error;
+    }
     for (const tab of tabs) {
       // The same id, so the chat and any handover keep their tab; the reload isn't moving on.
       const { page } = await this.#open(browser, tab.sessionId, {
@@ -626,13 +635,15 @@ export class Browsers {
     for (const browser of this.#browsers.values()) {
       const chats = new Set([...browser.tabs.values()].map((tab) => tab.sessionId));
       for (const sessionId of chats) {
-        const isIdle = () => this.#isPast(browser.activeAt.get(sessionId));
+        const isIdle = () => this.#isPast(browser.activeAt.get(sessionId) ?? browser.usedAt);
         if (!isIdle() || (await this.deps.isWorking(sessionId))) continue;
-        // A message may have come while that was looked up.
-        if (!isIdle()) continue;
         await this.closeTabs(
           (tab, projectId) =>
-            projectId === browser.projectId && tab.sessionId === sessionId && !tab.handover,
+            projectId === browser.projectId &&
+            tab.sessionId === sessionId &&
+            !tab.handover &&
+            // A message may have come meanwhile.
+            isIdle(),
         );
       }
       const idle =
@@ -644,7 +655,7 @@ export class Browsers {
     }
   }
 
-  #isPast(usedAt = 0): boolean {
+  #isPast(usedAt: number): boolean {
     return this.deps.clock.now() - usedAt >= IDLE_MS;
   }
 

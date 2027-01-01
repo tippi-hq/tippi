@@ -40,8 +40,12 @@ const preview = computed(() => {
   if (!read.value) return '';
   const { rule, timeZone, nextRuns } = read.value;
   const words = describeSchedule(rule, timeZone, calendar.value);
-  const next = nextRuns[0];
-  return `${timeZone ? words : `${words}, ${thisComputer}’s time`}.${next === undefined ? '' : ` Next: ${formatWhen(next, calendar.value)}.`}`;
+  const whose = `${thisComputer}’s time`;
+  // The first may pass while the form is open.
+  const next = nextRuns.find((at) => at > now.value);
+  if (next === undefined) return `${timeZone ? words : `${words}, ${whose}`}.`;
+  const when = formatWhen(next, calendar.value);
+  return timeZone ? `${words}. Next: ${when} (${whose}).` : `${words}, ${whose}. Next: ${when}.`;
 });
 
 async function interpret(): Promise<InterpretedSchedule | undefined> {

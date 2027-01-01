@@ -22,7 +22,7 @@ const { agents } = useAgents();
 const wake = useWakeHelper();
 const editing = ref(false);
 const connectors = ref<Connector[]>([]);
-const now = useNow();
+const now = useNow(30_000);
 
 const calendar = computed(() => ({ now: now.value }));
 const status = computed(() => jobStatus(props.job));
@@ -93,7 +93,7 @@ const details = computed(() => {
     ['Uses', uses.length ? uses.join(', ') : 'No connectors'],
     ['Posts to', job.sessionId === props.sessionId ? 'This chat' : 'The chat it was set up in'],
     ['If missed', job.ifMissed === 'skip' ? 'Skip the run' : 'Run it late'],
-    ['Next runs', formatNextRuns(job.nextRuns, calendar.value)],
+    ['Next runs', `${formatNextRuns(job.nextRuns, calendar.value)}${job.timeZone && job.nextRuns.length ? ` (${thisComputer}’s time)` : ''}`],
     ['Last run', run ? `${formatWhen(run.dueAt, calendar.value)} · ${STATUS_LABEL[lastRunWord(run)]}` : 'None yet'],
   ] as const;
 });

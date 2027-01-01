@@ -54,22 +54,23 @@ onMounted(() =>
       <tr
         v-for="({ job, agent }, index) in rows"
         :key="job.id"
-        class="tp-r grid min-h-8 items-center gap-2.5 ps-2.5 pe-1.5 text-[12.5px]"
+        class="tp-r grid min-h-8 items-center gap-2.5 py-0.5 ps-2.5 pe-1.5 text-[12.5px]"
         :class="[COLUMNS, STACKED, { 'border-t border-(--border)': index > 0 }]"
       >
         <td class="flex min-w-0 items-center gap-2 font-medium text-(--strong)">
           <UIcon :name="job.rule.kind === 'cron' ? 'i-tabler-repeat' : 'i-tabler-clock'" class="size-3.5 shrink-0 text-(--icon)" />
           <span class="truncate">{{ job.name }}</span>
         </td>
-        <td class="text-[12px] @max-xl:col-span-2 @max-xl:col-start-2 @max-xl:row-start-3 @max-xl:pe-1 @max-xl:text-end">
-          <span v-if="agent" class="inline-flex items-center gap-1.5 text-(--text)">
-            <AgentAvatar :agent="agent" class="size-3.5" />
-            {{ agent.name }}
+        <!-- Stacked, it takes no width of its own: a long name is cut, never squeezing the job’s above it. -->
+        <td class="text-[12px] @max-xl:col-span-2 @max-xl:col-start-2 @max-xl:row-start-3 @max-xl:w-0 @max-xl:min-w-full @max-xl:pe-1 @max-xl:text-end">
+          <span v-if="agent" class="inline-flex items-center gap-1.5 max-w-full text-(--text)">
+            <AgentAvatar :agent="agent" class="size-3.5 shrink-0" />
+            <span class="truncate">{{ agent.name }}</span>
           </span>
         </td>
         <td class="truncate text-(--text-2) @max-xl:col-span-full @max-xl:row-start-2 @max-xl:ps-5.5 @max-xl:whitespace-normal">{{ describeSchedule(job.rule, job.timeZone, calendar, 'short') }}</td>
         <td class="text-[12px] leading-4 text-(--text) @max-xl:row-start-3 @max-xl:ps-5.5">
-          <span class="@xl:hidden">{{ job.nextRuns[0] === undefined ? 'Next run: ' : 'Next ' }}</span>
+          <span class="@xl:hidden" aria-hidden="true">{{ job.nextRuns[0] === undefined ? 'Next run: ' : 'Next ' }}</span>
           {{ job.nextRuns[0] === undefined ? 'None' : formatWhen(job.nextRuns[0], calendar) }}
         </td>
         <td><JobStatus :word="jobStatus(job)" /></td>

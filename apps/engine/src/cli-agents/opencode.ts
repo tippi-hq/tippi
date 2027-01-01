@@ -4,7 +4,13 @@ import type { AvailableModel } from '@tippi/protocol';
 import { z } from 'zod';
 import { log } from '../log.js';
 import type { SignInSandbox } from '../sandbox/sandbox.js';
-import { CliMissingError, FREE_OPENCODE_MODEL, installFolder, openCodePath } from './cli-agents.js';
+import {
+  CliMissingError,
+  DEFAULT_MODEL,
+  FREE_OPENCODE_MODEL,
+  installFolder,
+  openCodePath,
+} from './cli-agents.js';
 
 const run = promisify(execFile);
 
@@ -42,7 +48,14 @@ export async function openCodeAccount(
 export async function openCodeModels(sandbox: SignInSandbox): Promise<AvailableModel[]> {
   const path = await openCodePath();
   if (!path) throw new CliMissingError('opencode');
-  const answer = await ask(path, ['models'], sandbox, AbortSignal.timeout(TIMEOUT_MS));
+  let answer: string;
+  try {
+    answer = await ask(path, ['models'], sandbox, AbortSignal.timeout(TIMEOUT_MS));
+  } catch (error) {
+    // Offline, say. The other subscriptions are still offered, and a run picks a model itself.
+    log.warn('opencode.no_models', { error: error instanceof Error ? error.name : 'unknown' });
+    return [DEFAULT_MODEL];
+  }
   const ids = answer.split('\n').map((line) => line.trim());
   const first = (id: string) => (id === FREE_OPENCODE_MODEL ? 0 : 1);
   return SERVICES.flatMap(({ prefix, name }) =>

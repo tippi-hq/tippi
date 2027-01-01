@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stands in for OpenCode: signed in once `signed-in` is beside its database, which
-// `auth login` makes once `~/approve` is there. `FAKE_*` come from the test.
+// `auth login` makes once `~/approve` is there. `~/offline` cuts it off from its vendor.
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,10 +10,11 @@ const command = process.argv.slice(2).join(' ');
 const note = (text) => appendFileSync(join(process.env.HOME, 'calls'), `${text}\n`);
 
 if (command === '--version') {
-  console.log(process.env.FAKE_VERSION ?? 'opencode 2.7.0');
+  console.log('opencode 2.7.0');
   process.exit();
 }
 
+const offline = existsSync(join(process.env.HOME, 'offline'));
 const signedIn = join(dirname(process.env.OPENCODE_DB ?? ''), 'signed-in');
 const models = [
   'anthropic/claude-of-the-users-own',
@@ -73,7 +74,8 @@ if (command.startsWith('auth list')) {
   while (!existsSync(join(process.env.HOME, 'approve'))) await delay(50);
   writeFileSync(signedIn, '');
 } else if (command.startsWith('auth logout')) {
-  process.exitCode = process.env.FAKE_OFFLINE ? 1 : 0;
+  process.exitCode = offline ? 1 : 0;
 } else if (command.startsWith('models')) {
+  if (offline) process.exit(1);
   console.log(models.join('\n'));
 }

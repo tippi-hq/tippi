@@ -5,12 +5,13 @@ import { delimiter, join } from 'node:path';
 import type { ModelSource } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
-import { launchSpec, openCodePath } from '../src/cli-agents/cli-agents.js';
+import { DEFAULT_MODEL, launchSpec, openCodePath } from '../src/cli-agents/cli-agents.js';
 import { detectCliAgents } from '../src/cli-agents/cli-sign-in.js';
 import { openPage } from '../src/cli-agents/open-page.js';
 import { openCodeModels, signOutOfOpenCode } from '../src/cli-agents/opencode.js';
 import { newId } from '../src/ids.js';
 import { SignIns } from '../src/models/sign-ins.js';
+import { prepareOpenCodeHome } from '../src/sandbox/opencode-home.js';
 import { offlineCodex } from './codex-harness.js';
 import { testSandbox } from './sandbox-harness.js';
 
@@ -35,11 +36,13 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
     installed = join(home, '.opencode', 'bin');
     await mkdir(installed, { recursive: true });
     process.env.HOME = home;
-    process.env.PATH = [installed, original.PATH].join(delimiter);
+    // Without the developer's own CLIs, but with the Node the stand-in runs on.
+    process.env.PATH = [installed, join(process.execPath, '..'), '/usr/bin', '/bin'].join(
+      delimiter,
+    );
   });
   afterEach(() => {
     Object.assign(process.env, original);
-    delete process.env.FAKE_OFFLINE;
   });
 
   async function install(folder = installed, edit = (script: string) => script) {
@@ -211,13 +214,37 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
     expect(await found()).toMatchObject({ ready: true });
   });
 
+  it('is still found, with the other subscriptions, when it can’t list its models', async () => {
+    await install();
+    await signedIn();
+    await writeFile(join(home, 'offline'), '');
+    expect(await detectCliAgents(box.sandbox)).toContainEqual(
+      expect.objectContaining({ kind: 'opencode', ready: true, models: [DEFAULT_MODEL] }),
+    );
+  });
+
+  it('never leaves a run half a shell while another one starts', async () => {
+    const tippiHome = join(box.dir, 'tippi-home');
+    const { TIPPI_OPENCODE_SHELL: shell = '' } = await prepareOpenCodeHome(tippiHome);
+    const whole = await readFile(shell, 'utf8');
+    let starting = true;
+    const starts = (async () => {
+      for (let i = 0; i < 200; i++) await prepareOpenCodeHome(tippiHome);
+      starting = false;
+    })();
+    const seen = new Set<string>();
+    while (starting) seen.add(await readFile(shell, 'utf8'));
+    await starts;
+    expect([...seen]).toEqual([whole]);
+  });
+
   it.each([
-    ['signs out', undefined],
-    ['is offline', '1'],
+    ['signs out', false],
+    ['is offline', true],
   ])('leaves no sign-in or history behind when it %s', async (_, offline) => {
     await install();
     await signedIn();
-    if (offline) process.env.FAKE_OFFLINE = offline;
+    if (offline) await writeFile(join(home, 'offline'), '');
     await signOutOfOpenCode(box.sandbox);
     expect((await calls()).at(-1)).toBe('auth logout opencode cred_1 --standalone');
     expect(existsSync(join(box.dir, 'tippi-home', 'opencode'))).toBe(false);

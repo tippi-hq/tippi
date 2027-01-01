@@ -335,7 +335,7 @@ export async function cliModels(
   }
 }
 
-const DEFAULT_MODEL: AvailableModel = { id: 'default', name: 'Default model' };
+export const DEFAULT_MODEL: AvailableModel = { id: 'default', name: 'Default model' };
 
 /** Claude Code's own model aliases, which follow its latest models. */
 const CLAUDE_MODELS: AvailableModel[] = [

@@ -1,5 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { newId } from '../ids.js';
 
 const MAC = process.platform === 'darwin';
 /** Called what the real shell is, since OpenCode goes by the name. */
@@ -31,7 +32,10 @@ export async function prepareOpenCodeHome(tippiHome: string): Promise<Record<str
   // It holds a sign-in, so no other user of this computer may look inside.
   await mkdir(data, { recursive: true, mode: 0o700 });
   await Promise.all([settings, join(home, 'shell')].map((dir) => mkdir(dir, { recursive: true })));
-  await writeFile(shell, SHELL_SCRIPT, { mode: 0o755 });
+  // Moved into place whole: another run may be starting a command with it right now.
+  const partial = join(home, 'shell', newId());
+  await writeFile(partial, SHELL_SCRIPT, { mode: 0o755 });
+  await rename(partial, shell);
   return {
     OPENCODE_DB: join(data, 'opencode.db'),
     OPENCODE_CONFIG_DIR: settings,

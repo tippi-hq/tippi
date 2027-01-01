@@ -1,6 +1,8 @@
 import type { AvailableModel, DetectedSource, ModelSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
 import { ANTHROPIC_MODELS, DEFAULT_BASE_URLS } from './catalog.js';
+import { getJson } from './get-json.js';
+import { isZen, zenModels } from './opencode-zen.js';
 
 const OpenAiModels = z.object({ data: z.array(z.object({ id: z.string() })) });
 const OllamaTags = z.object({ models: z.array(z.object({ name: z.string() })) });
@@ -13,20 +15,6 @@ const GoogleModels = z.object({
     }),
   ),
 });
-
-export class SourceAuthError extends Error {
-  constructor(source: string) {
-    super(`${source} rejected the key`);
-    this.name = 'SourceAuthError';
-  }
-}
-
-async function getJson(url: string, headers: Record<string, string>, timeoutMs: number) {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
-  if (response.status === 401 || response.status === 403) throw new SourceAuthError(url);
-  if (!response.ok) throw new Error(`Listing models failed with HTTP ${response.status}`);
-  return response.json();
-}
 
 /**
  * The models a source offers. Doubles as a key check: providers that list models only for
@@ -73,6 +61,7 @@ export async function listModels(
     case 'openai-compatible':
     case 'lmstudio':
     case 'llamacpp': {
+      if (isZen(baseUrl)) return zenModels(apiKey, timeoutMs);
       const url = kind === 'openai' ? 'https://api.openai.com/v1/models' : `${base}/models`;
       const body = OpenAiModels.parse(await getJson(url, bearer, timeoutMs));
       return body.data

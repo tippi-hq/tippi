@@ -241,9 +241,9 @@ describe('API keys for providers tippi knows', () => {
     expect(apiKeySource(fields('openai'))).toMatchObject({ kind: 'openai' });
   });
 
-  it('asks for the key when there is none, as OpenCode lists its models without one', () => {
+  it('asks for the key when there is none, as OpenCode Zen lists its models without one', () => {
     expect(() => apiKeySource({ ...fields('opencode'), apiKey: ' ' })).toThrow(
-      'Paste your OpenCode key',
+      'Paste your OpenCode Zen key',
     );
     const own = { ...fields('openai-compatible'), apiKey: '' };
     expect(apiKeySource(own)).toMatchObject({ apiKey: undefined });

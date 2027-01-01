@@ -1,4 +1,9 @@
-import type { AddModelSource, AvailableModel, ModelSource } from '@tippi/protocol';
+import {
+  type AddModelSource,
+  type AvailableModel,
+  type ModelSource,
+  OPENCODE_ZEN_URL,
+} from '@tippi/protocol';
 
 /** The providers an API key can be for, with what their keys look like. */
 export const API_KEY_PROVIDERS = [
@@ -6,7 +11,7 @@ export const API_KEY_PROVIDERS = [
   { label: 'OpenAI', value: 'openai', placeholder: 'sk-…' },
   { label: 'Google', value: 'google', placeholder: 'AIza…' },
   { label: 'OpenRouter', value: 'openrouter', placeholder: 'sk-or-…' },
-  { label: 'OpenCode', value: 'opencode', placeholder: 'sk-…' },
+  { label: 'OpenCode Zen', value: 'opencode', placeholder: 'sk-…' },
   { label: 'Kimi', value: 'kimi', placeholder: 'sk-…' },
   { label: 'DeepSeek', value: 'deepseek', placeholder: 'sk-…' },
   { label: 'OpenAI-compatible', value: 'openai-compatible', placeholder: 'Optional' },
@@ -15,8 +20,8 @@ export const API_KEY_PROVIDERS = [
 /** OpenAI-compatible providers tippi knows: where they answer, and where the user gets a key. */
 export const KNOWN_ENDPOINTS = {
   opencode: {
-    name: 'OpenCode',
-    baseUrl: 'https://opencode.ai/zen/v1',
+    name: 'OpenCode Zen',
+    baseUrl: OPENCODE_ZEN_URL,
     keyPage: 'https://opencode.ai/auth',
   },
   kimi: {
@@ -33,8 +38,8 @@ export const KNOWN_ENDPOINTS = {
 export type KnownEndpoint = keyof typeof KNOWN_ENDPOINTS;
 
 /**
- * The model the first agents start with, where the first one listed won't do: OpenRouter and
- * OpenCode list every maker's models, image and speech ones included.
+ * The model the first agents start with, where the first one listed won't do: OpenRouter lists
+ * every maker's models, image and speech ones included, and OpenCode Zen's others cost credits.
  */
 const STARTING_MODELS: Record<string, string> = {
   'https://openrouter.ai/api/v1': 'openrouter/auto',
@@ -74,7 +79,7 @@ export function apiKeySource(fields: ApiKeyFields, defaultModelId?: string): Add
     case 'kimi':
     case 'deepseek': {
       const { name, baseUrl } = KNOWN_ENDPOINTS[fields.kind];
-      // OpenCode lists its models without a key, so the engine's check would pass.
+      // OpenCode Zen lists its models without a key, so the engine's check would pass.
       if (!fields.apiKey.trim()) throw new Error(`Paste your ${name} key first`);
       return { kind: 'openai-compatible', name, baseUrl, apiKey: fields.apiKey, defaultModelId };
     }

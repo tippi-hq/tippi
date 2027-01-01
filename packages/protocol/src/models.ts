@@ -28,6 +28,9 @@ export const SOURCE_NAMES: Record<ModelSourceKind, string> = {
   antigravity: 'Antigravity',
 };
 
+/** OpenCode Zen's address: a key for it is saved as an OpenAI-compatible source (MOD-1). */
+export const OPENCODE_ZEN_URL = 'https://opencode.ai/zen/v1';
+
 export const ModelSource = z.object({
   id: Id,
   kind: ModelSourceKind,

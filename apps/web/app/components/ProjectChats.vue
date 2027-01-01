@@ -70,7 +70,7 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
         <PinnedIcon v-if="chat.pinnedAt" />
       </NuxtLink>
       <span class="truncate text-(--text-2)">{{ agentName(chat.agentId) }}</span>
-      <span class="w-14 shrink-0 text-end text-(--text-3)">{{ ago(chat.updatedAt, now) }}</span>
+      <span class="w-16 shrink-0 text-end text-(--text-3)">{{ ago(chat.updatedAt, now) }}</span>
       <UButton
         v-if="showArchived"
         label="Unarchive"

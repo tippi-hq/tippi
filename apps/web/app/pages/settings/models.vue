@@ -47,15 +47,18 @@ const subscriptions = computed(() =>
     const source = added(kind);
     const tool = found(kind);
     const progress = settingUp.value === kind ? setup.value : undefined;
+    // tippi keeps OpenCode's sign-in itself, so only here can the user renew one that ended.
+    const signedOut = kind === 'opencode' && !!source && tool?.ready === false;
     let status = `Not found on ${thisComputer}`;
     if (progress) status = progress.title;
+    else if (signedOut) status = 'Signed out';
     else if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
     else if (tool?.ready) status = `Found on ${thisComputer}`;
     // Codex is only found once it is signed in.
     else if (tool || kind === 'codex') status = `Not signed in on ${thisComputer}`;
     const install = kind === 'codex' && source ? codexInstall(codex.value) : undefined;
-    const action = tool?.ready ? 'Use' : 'Set up';
-    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, progress, action, install };
+    const action = signedOut ? 'Sign in' : tool?.ready ? 'Use' : 'Set up';
+    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, signedOut, status, progress, action, install };
   }),
 );
 
@@ -213,7 +216,7 @@ onMounted(async () => {
           <UButton label="Cancel" color="neutral" variant="ghost" @click="stopSetup" />
         </template>
         <UButton
-          v-else-if="looked && !each.source"
+          v-else-if="looked && (!each.source || each.signedOut)"
           :label="each.action"
           color="neutral"
           variant="soft"

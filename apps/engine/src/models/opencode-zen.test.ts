@@ -60,16 +60,19 @@ const ANSWERS: Record<string, unknown> = {
 
 let asked: { url: URL; headers: Headers; body: string }[] = [];
 let listed = LISTED;
+let down = false;
 
 beforeEach(() => {
   asked = [];
   listed = LISTED;
+  down = false;
   vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
     const url = new URL(input);
     asked.push({ url, headers: new Headers(init?.headers), body: String(init?.body) });
     if (new Headers(init?.headers).get('authorization') === 'Bearer wrong') {
       return new Response('{}', { status: 401 });
     }
+    if (down) return new Response('{}', { status: 503, headers: { 'retry-after': '7' } });
     if (url.pathname === '/zen/v1/models') return Response.json({ data: listed });
     const answer = ANSWERS[url.pathname];
     return answer ? Response.json(answer) : new Response('{}', { status: 404 });
@@ -129,4 +132,12 @@ it('looks again for a model that came after the last list, and says when there i
   await expect(ask('newcomer')).rejects.toThrow('no chat model newcomer');
   listed = [...LISTED, model('newcomer', 'Newcomer', 'chat', 'chat-completions')];
   expect((await ask('newcomer')).text).toBe('hi');
+});
+
+it('fails as a model’s own call does while the list is down, so the task is tried again', async () => {
+  down = true;
+  await expect(ask('not-listed-yet')).rejects.toMatchObject({
+    isRetryable: true,
+    responseHeaders: { 'retry-after': '7' },
+  });
 });

@@ -213,7 +213,7 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
       if (error instanceof CliAgentError) {
         throw new ModelFailure(
           new EscalationError(
-            `${error.message}. If it asks you to sign in, open it once in Terminal and sign in.`,
+            `${error.message}. If it asks you to sign in, ${whereToSignIn(options.kind)}.`,
             { failure: true },
           ),
         );
@@ -228,6 +228,12 @@ export async function cliReply(options: CliReplyOptions): Promise<string> {
   });
   return reply.text;
 }
+
+/** OpenCode's sign-in in tippi is apart from the one in Terminal. */
+export const whereToSignIn = (kind: CliAgentKind) =>
+  kind === 'opencode'
+    ? 'do that in Settings, LLM accounts'
+    : 'open it once in Terminal and sign in';
 
 /**
  * The earlier session to carry on in: the same CLI and model, and not one this task resumed in a

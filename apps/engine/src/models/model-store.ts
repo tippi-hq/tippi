@@ -153,14 +153,21 @@ export class ModelStore {
   }
 
   async removeSource(tenantId: string, id: string): Promise<void> {
-    const removed = await transaction(this.db, async (tx) => {
+    const source = (await this.listSources(tenantId)).find((each) => each.id === id);
+    // tippi keeps this sign-in itself. The other CLIs' are the user's own, and stay. It goes
+    // first: if that fails or tippi quits, the source is still there to remove again.
+    if (source?.kind === 'opencode') {
+      const { signOutOfOpenCode } = await import('../cli-agents/opencode.js');
+      await signOutOfOpenCode(this.sandbox);
+    }
+    await transaction(this.db, async (tx) => {
       const row = await tx.db
         .selectFrom('model_sources')
         .selectAll()
         .where('tenant_id', '=', tenantId)
         .where('id', '=', id)
         .executeTakeFirst();
-      if (!row) return undefined;
+      if (!row) return;
       if (row.secret_id) await this.vault.delete(tx, tenantId, row.secret_id);
       await tx.db.deleteFrom('model_sources').where('id', '=', id).execute();
       if ((await this.#defaultModel(tx.db, tenantId))?.sourceId === id) {
@@ -189,13 +196,7 @@ export class ModelStore {
             .execute();
         }
       }
-      return row.kind;
     });
-    // tippi keeps this sign-in itself. The other CLIs' are the user's own, and stay.
-    if (removed === 'opencode') {
-      const { signOutOfOpenCode } = await import('../cli-agents/opencode.js');
-      await signOutOfOpenCode(this.sandbox);
-    }
   }
 
   async models(tenantId: string, sourceId: string): Promise<AvailableModel[]> {

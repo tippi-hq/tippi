@@ -212,6 +212,9 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
     expect(await found()).toMatchObject({ ready: false, models: [] });
     await signedIn();
     expect(await found()).toMatchObject({ ready: true });
+    // OpenCode keeps a sign-in its vendor ended, and says so.
+    await writeFile(join(home, 'expired'), '');
+    expect(await found()).toMatchObject({ ready: false });
   });
 
   it('is still found, with the other subscriptions, when it can’t list its models', async () => {
@@ -244,6 +247,8 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
   ])('leaves no sign-in or history behind when it %s', async (_, offline) => {
     await install();
     await signedIn();
+    // One that ended is removed from OpenCode's list too.
+    await writeFile(join(home, 'expired'), '');
     if (offline) await writeFile(join(home, 'offline'), '');
     await signOutOfOpenCode(box.sandbox);
     expect((await calls()).at(-1)).toBe('auth logout opencode cred_1 --standalone');

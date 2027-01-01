@@ -13,6 +13,7 @@ import {
 } from 'ai';
 import { z } from 'zod';
 import { type MediaTaken, onlyMedia } from '../chat/prompt.js';
+import { SourceAuthError } from '../models/get-json.js';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
@@ -357,6 +358,7 @@ const REFUSED = [400, 404, 413, 415, 422];
 
 function classify(error: unknown): Failure {
   if (error instanceof Error && error.name === 'AbortError') return { kind: 'aborted' };
+  if (error instanceof SourceAuthError) return { kind: 'auth' };
   const cause = RetryError.isInstance(error) ? error.lastError : error;
   if (APICallError.isInstance(cause)) {
     if (cause.statusCode === 401 || cause.statusCode === 403) return { kind: 'auth' };
@@ -370,7 +372,8 @@ function classify(error: unknown): Failure {
     return { kind: REFUSED.includes(cause.statusCode ?? 0) ? 'refused' : 'permanent' };
   }
   // Network failures surface as plain errors: treat them as transient.
-  if (error instanceof TypeError) return { kind: 'transient', retryAfterMs: undefined };
+  const timedOut = error instanceof Error && error.name === 'TimeoutError';
+  if (error instanceof TypeError || timedOut) return { kind: 'transient', retryAfterMs: undefined };
   return { kind: 'permanent' };
 }
 

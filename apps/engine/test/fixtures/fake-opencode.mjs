@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Stands in for OpenCode: signed in once `signed-in` is beside its database, which
-// `auth login` makes once `~/approve` is there. `~/offline` cuts it off from its vendor.
+// `auth login` makes once `~/approve` is there. `~/offline` cuts it off from its vendor,
+// and `~/expired` ends the sign-in.
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -67,7 +68,11 @@ if (command === 'acp') {
 note(command);
 if (command.startsWith('auth list')) {
   const connections = [{ type: 'environment', name: 'OPENCODE_API_KEY' }];
-  if (existsSync(signedIn)) connections.push({ type: 'credential', id: 'cred_1', label: 'Ana' });
+  if (existsSync(signedIn)) {
+    const expired = existsSync(join(process.env.HOME, 'expired'));
+    const status = expired ? { status: { status: 'needs_auth', message: 'Signed out' } } : {};
+    connections.push({ type: 'credential', id: 'cred_1', label: 'Ana', ...status });
+  }
   console.log(JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections }]));
 } else if (command.startsWith('auth login')) {
   console.log('●  https://vendor.test/device?user_code=ABCD&client_id=opencode-cli\n');

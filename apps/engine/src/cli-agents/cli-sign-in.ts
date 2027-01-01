@@ -19,11 +19,11 @@ import {
 } from './cli-agents.js';
 import { followInstall, installerDownload, type OnInstall } from './install-progress.js';
 import { openPage } from './open-page.js';
-import { openCodeAccount, openCodeModels } from './opencode.js';
+import { openCodeModels, openCodeSignIns } from './opencode.js';
 
 /**
  * Each CLI's own commands: who the user is signed in as, and signing in through the browser.
- * OpenCode's status is its answer, not its exit code: see `openCodeAccount`.
+ * OpenCode's status is its answer, not its exit code: see `openCodeSignIns`.
  */
 const COMMANDS: Record<CliAgentKind, { status?: string[]; login: string[] }> = {
   'claude-code': { status: ['auth', 'status'], login: ['auth', 'login'] },
@@ -149,7 +149,9 @@ export async function isSignedIn(
   try {
     const timeout = AbortSignal.timeout(STATUS_TIMEOUT_MS);
     const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
-    if (kind === 'opencode') return (await openCodeAccount(path, sandbox, signal)) !== undefined;
+    if (kind === 'opencode') {
+      return (await openCodeSignIns(path, sandbox, signal)).some(({ expired }) => !expired);
+    }
     return (await runSignIn(kind, path, 'status', sandbox, { signal })) === 0;
   } catch {
     stop?.throwIfAborted();

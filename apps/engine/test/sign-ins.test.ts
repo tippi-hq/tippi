@@ -17,6 +17,8 @@ vi.mock('../src/cli-agents/cli-agents.js', async (importOriginal) => ({
     const path = join(process.env.HOME ?? '', '.local', 'bin', binary);
     return existsSync(path) ? path : undefined;
   },
+  // It has tests of its own, and would find the developer's.
+  openCodePath: async () => undefined,
 }));
 
 /** The answer to a path sent exactly as written, which `fetch` would tidy up or refuse. */

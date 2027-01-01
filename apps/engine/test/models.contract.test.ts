@@ -166,6 +166,9 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
     await models.removeSource(TENANT, (await models.addSource(TENANT, key())).id);
     await models.removeSource('another tenant', id);
     expect(existsSync(signIn)).toBe(true);
+    // One that couldn't be deleted can be removed again.
+    vi.spyOn(box.sandbox, 'forgetOpenCode').mockRejectedValueOnce(new Error('busy'));
+    await expect(models.removeSource(TENANT, id)).rejects.toThrow('busy');
     await models.removeSource(TENANT, id);
     expect(existsSync(signIn)).toBe(false);
   });

@@ -9,6 +9,16 @@ export class SourceAuthError extends Error {
 export async function getJson(url: string, headers: Record<string, string>, timeoutMs: number) {
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   if (response.status === 401 || response.status === 403) throw new SourceAuthError(url);
-  if (!response.ok) throw new Error(`Listing models failed with HTTP ${response.status}`);
+  if (!response.ok) {
+    const { APICallError } = await import('ai');
+    // As a model's own call fails, so a reply that needs the list waits out an outage too.
+    throw new APICallError({
+      message: `Listing models failed with HTTP ${response.status}`,
+      url,
+      requestBodyValues: undefined,
+      statusCode: response.status,
+      responseHeaders: Object.fromEntries(response.headers),
+    });
+  }
   return response.json();
 }

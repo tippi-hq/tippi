@@ -3,8 +3,10 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { IMAGE_LEFT_OUT, type MediaTaken } from '../chat/prompt.js';
+import { SourceAuthError } from '../models/get-json.js';
 import type { ResolvedModel } from '../models/model-store.js';
-import { ApprovalWait, type StageContext } from '../tasks/stage-context.js';
+import { RetryableError } from '../queue/job.js';
+import { ApprovalWait, EscalationError, type StageContext } from '../tasks/stage-context.js';
 import type { StoredTask } from '../tasks/task-store.js';
 import { defineTool } from '../tools/tool.js';
 import { type AgentLoopOptions, journaledTurns, runAgentLoop } from './agent-loop.js';
@@ -122,6 +124,17 @@ describe('agent loop', () => {
     expect(result.text).toBe('It is 5.');
     expect(second.calls()).toBe(1);
     expect(runs.count).toBe(1);
+  });
+
+  it.each([
+    ['tries again later', new DOMException('Too slow', 'TimeoutError'), RetryableError],
+    ['asks for a new key', new SourceAuthError('Zen'), EscalationError],
+  ])('%s when the model couldn’t be looked up', async (_, error, taskError) => {
+    const options = loopOptions(new Map(), scriptedModel([]).model, { count: 0 });
+    const model = () => Promise.reject(error);
+    await expect(runAgentLoop({ ...options, model })).rejects.toMatchObject({
+      taskError: expect.any(taskError),
+    });
   });
 
   it('parks at a call awaiting approval, then gives the model its real result', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { replayIds } from './cli-reply.js';
+import { replayIds, whereToSignIn } from './cli-reply.js';
 
 describe('replayIds', () => {
   it('gives a rerun’s calls the ids the first run’s had, in order', () => {
@@ -17,4 +17,9 @@ describe('replayIds', () => {
       rerun('browser_click', { ref: 'e2' }),
     ]).toEqual(ids);
   });
+});
+
+it('sends the user to tippi for the one sign-in it keeps itself', () => {
+  expect(whereToSignIn('opencode')).toContain('Settings');
+  expect(whereToSignIn('claude-code')).toContain('Terminal');
 });

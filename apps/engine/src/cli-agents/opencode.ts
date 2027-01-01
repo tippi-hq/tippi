@@ -20,7 +20,13 @@ const TIMEOUT_MS = 20_000;
 const Accounts = z.array(
   z.object({
     id: z.string(),
-    connections: z.array(z.object({ type: z.string(), id: z.string().optional() })),
+    connections: z.array(
+      z.object({
+        type: z.string(),
+        id: z.string().optional(),
+        status: z.object({ status: z.string() }).optional(),
+      }),
+    ),
   }),
 );
 
@@ -30,15 +36,17 @@ const SERVICES = [
   { prefix: 'opencode/', name: 'Zen' },
 ];
 
-/** The OpenCode account tippi is signed in to, by OpenCode's own ID for the sign-in. */
-export async function openCodeAccount(
+/** tippi's sign-ins at OpenCode, by OpenCode's own ID. One that `expired` needs the browser again. */
+export async function openCodeSignIns(
   path: string,
   sandbox: SignInSandbox,
   signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<{ id: string; expired: boolean }[]> {
   const answer = await ask(path, ['auth', 'list', '--format', 'json'], sandbox, signal);
   const own = Accounts.parse(JSON.parse(answer)).find(({ id }) => id === 'opencode');
-  return own?.connections.find(({ type }) => type === 'credential')?.id;
+  return (own?.connections ?? []).flatMap(({ type, id, status }) =>
+    type === 'credential' && id ? [{ id, expired: status?.status === 'needs_auth' }] : [],
+  );
 }
 
 /**
@@ -71,8 +79,10 @@ export async function signOutOfOpenCode(sandbox: SignInSandbox): Promise<void> {
   try {
     const path = await openCodePath();
     const signal = AbortSignal.timeout(TIMEOUT_MS);
-    const account = path && (await openCodeAccount(path, sandbox, signal));
-    if (account) await ask(path, ['auth', 'logout', 'opencode', account], sandbox, signal);
+    const signIns = path ? await openCodeSignIns(path, sandbox, signal) : [];
+    for (const { id } of signIns) {
+      if (path) await ask(path, ['auth', 'logout', 'opencode', id], sandbox, signal);
+    }
   } catch (error) {
     // Offline, say. What is deleted below can't be used any more, and OpenCode lets it expire.
     log.warn('opencode.sign_out_failed', {

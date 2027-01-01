@@ -11,7 +11,10 @@ const before = props.session.title;
 const title = ref(before);
 const input = useTemplateRef('input');
 let isDone = false;
-onMounted(() => input.value?.select());
+onMounted(() => {
+  input.value?.focus();
+  input.value?.select();
+});
 // The chat left the list, such as archived on a phone: half a name isn't saved.
 onBeforeUnmount(() => finish(false));
 
@@ -34,7 +37,7 @@ function finish(save: boolean) {
     maxlength="200"
     class="min-w-0 flex-1 bg-transparent outline-none"
     @keydown.enter="!$event.isComposing && finish(true)"
-    @keydown.esc.prevent="finish(false)"
+    @keydown.esc.prevent="!$event.isComposing && finish(false)"
     @blur="finish(true)"
   >
 </template>

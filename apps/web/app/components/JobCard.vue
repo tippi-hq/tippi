@@ -22,7 +22,7 @@ const { agents } = useAgents();
 const wake = useWakeHelper();
 const editing = ref(false);
 const connectors = ref<Connector[]>([]);
-const now = ref(Date.now());
+const now = useNow(30_000);
 
 const calendar = computed(() => ({ now: now.value }));
 const status = computed(() => jobStatus(props.job));
@@ -46,7 +46,8 @@ const progress = computed(() => {
     return `Started ${formatTime(run.startedAt, calendar.value)}, ${formatDuration(now.value - run.startedAt)} so far`;
   }
   if (job.rule.kind === 'once') return 'Runs once';
-  return `Next ${formatNextRuns(job.nextRuns, calendar.value)}`;
+  const next = job.nextRuns[0];
+  return next === undefined ? undefined : `Next ${formatWhen(next, calendar.value)}`;
 });
 
 /** The one note worth saying, most pressing first. */
@@ -92,7 +93,7 @@ const details = computed(() => {
     ['Uses', uses.length ? uses.join(', ') : 'No connectors'],
     ['Posts to', job.sessionId === props.sessionId ? 'This chat' : 'The chat it was set up in'],
     ['If missed', job.ifMissed === 'skip' ? 'Skip the run' : 'Run it late'],
-    ['Next runs', formatNextRuns(job.nextRuns, calendar.value)],
+    ['Next runs', `${formatNextRuns(job.nextRuns, calendar.value)}${job.timeZone && job.nextRuns.length ? ` (${thisComputer}’s time)` : ''}`],
     ['Last run', run ? `${formatWhen(run.dueAt, calendar.value)} · ${STATUS_LABEL[lastRunWord(run)]}` : 'None yet'],
   ] as const;
 });
@@ -110,16 +111,6 @@ const pause = () => act(() => tippi.scheduledJobs.pause(id.value));
 const resume = () => act(() => tippi.scheduledJobs.resume(id.value));
 const remove = () => act(() => tippi.scheduledJobs.remove(id.value));
 
-let ticker: ReturnType<typeof setInterval> | undefined;
-watch(
-  inProgress,
-  (running) => {
-    clearInterval(ticker);
-    if (running) ticker = setInterval(() => (now.value = Date.now()), 30_000);
-  },
-  { immediate: true },
-);
-onUnmounted(() => clearInterval(ticker));
 onMounted(() => {
   if (props.view === 'details') act(async () => (connectors.value = await tippi.connectors.list()));
   if (props.view === 'card') act(wake.read);

@@ -25,7 +25,7 @@ export const formatTime = (at: number, calendar: Calendar) =>
 const otherYear = (at: number, calendar: Calendar) => Math.abs(at - calendar.now) > 183 * DAY;
 
 /** "Mon 21 Dec", in the locale's order, with the year when it is far off. */
-export const formatDay = (at: number, calendar: Calendar) =>
+const formatDay = (at: number, calendar: Calendar) =>
   format(at, calendar, {
     weekday: 'short',
     day: 'numeric',
@@ -33,15 +33,23 @@ export const formatDay = (at: number, calendar: Calendar) =>
     ...(otherYear(at, calendar) && { year: 'numeric' }),
   });
 
-const dayKey = (at: number, calendar: Calendar) =>
-  format(at, calendar, { year: 'numeric', month: '2-digit', day: '2-digit' });
+/** The date a moment falls on, as a day count: a day is not always 24 hours long. */
+const dayNumber = (at: number, calendar: Calendar) =>
+  // Swedish writes dates as ISO does, which is read back as UTC.
+  Date.parse(
+    format(
+      at,
+      { ...calendar, locale: 'sv-SE' },
+      { year: 'numeric', month: '2-digit', day: '2-digit' },
+    ),
+  ) / DAY;
 
 /** "today", "tomorrow" or "yesterday" when the moment falls on one of them. */
 export function relativeDay(at: number, calendar: Calendar): string | undefined {
-  const key = dayKey(at, calendar);
-  if (key === dayKey(calendar.now, calendar)) return 'today';
-  if (key === dayKey(calendar.now + DAY, calendar)) return 'tomorrow';
-  if (key === dayKey(calendar.now - DAY, calendar)) return 'yesterday';
+  const away = dayNumber(at, calendar) - dayNumber(calendar.now, calendar);
+  if (away === 0) return 'today';
+  if (away === 1) return 'tomorrow';
+  if (away === -1) return 'yesterday';
 }
 
 /** "today, 8:30" or "Mon 14 Dec, 9:00". */
@@ -53,20 +61,14 @@ export function formatWhen(at: number, calendar: Calendar): string {
 export const formatSent = (at: number, calendar: Calendar) =>
   relativeDay(at, calendar) === 'today' ? formatTime(at, calendar) : formatWhen(at, calendar);
 
-/** "Mon 21 Dec, then 28 Dec, 4 Jan". */
+/** "today, 13:00, 18:00 · tomorrow, 9:00": each day once, with its times. */
 export function formatNextRuns(runs: number[], calendar: Calendar): string {
-  const [first, ...rest] = runs;
-  if (first === undefined) return 'None';
-  const later = rest.map((at) =>
-    format(at, calendar, {
-      day: 'numeric',
-      month: 'short',
-      ...(otherYear(at, calendar) && { year: 'numeric' }),
-    }),
-  );
-  return later.length
-    ? `${formatDay(first, calendar)}, then ${later.join(', ')}`
-    : formatDay(first, calendar);
+  const days = new Map<string, string[]>();
+  for (const at of runs) {
+    const day = relativeDay(at, calendar) ?? formatDay(at, calendar);
+    days.set(day, [...(days.get(day) ?? []), formatTime(at, calendar)]);
+  }
+  return [...days].map(([day, times]) => [day, ...times].join(', ')).join(' · ') || 'None';
 }
 
 /** "42s", "4 min" or "1 h 5 min". */

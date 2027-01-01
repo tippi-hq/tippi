@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { IfMissed, InterpretedSchedule, ScheduledJob, UpdateScheduledJob } from '@tippi/protocol';
-import { describeSchedule, formatDay } from '~/composables/schedules';
+import { describeSchedule, formatWhen } from '~/composables/schedules';
 
 /** A job's card while it is being edited. "When" is in plain words, read by the job's agent. */
 const props = defineProps<{ job: ScheduledJob }>();
@@ -8,13 +8,14 @@ const emit = defineEmits<{ close: [] }>();
 
 const tippi = useTippi();
 const { agents } = useAgents();
-const calendar = useCalendar();
+const now = useNow();
+const calendar = computed(() => ({ now: now.value }));
 
 const IF_MISSED: { label: string; value: IfMissed }[] = [
   { label: 'Run late', value: 'run' },
   { label: 'Skip', value: 'skip' },
 ];
-const original = describeSchedule(props.job.rule, props.job.timeZone, calendar);
+const original = describeSchedule(props.job.rule, props.job.timeZone, calendar.value);
 const form = reactive({
   name: props.job.name,
   instruction: props.job.instruction,
@@ -38,9 +39,13 @@ const preview = computed(() => {
   if (reading.value) return 'Reading…';
   if (!read.value) return '';
   const { rule, timeZone, nextRuns } = read.value;
-  const words = describeSchedule(rule, timeZone, calendar);
-  const next = nextRuns[0];
-  return `${timeZone ? words : `${words}, ${thisComputer}’s time`}.${next === undefined ? '' : ` Next: ${formatDay(next, calendar)}.`}`;
+  const words = describeSchedule(rule, timeZone, calendar.value);
+  const whose = `${thisComputer}’s time`;
+  // The first may pass while the form is open.
+  const next = nextRuns.find((at) => at > now.value);
+  if (next === undefined) return `${timeZone ? words : `${words}, ${whose}`}.`;
+  const when = formatWhen(next, calendar.value);
+  return timeZone ? `${words}. Next: ${when} (${whose}).` : `${words}, ${whose}. Next: ${when}.`;
 });
 
 async function interpret(): Promise<InterpretedSchedule | undefined> {

@@ -6,6 +6,7 @@ import {
   formatDuration,
   formatNextRuns,
   formatSent,
+  formatWhen,
   jobStatus,
   jobsListed,
   runStatus,
@@ -54,12 +55,42 @@ describe('a schedule in words', () => {
     expect(describeSchedule({ kind: 'once', at }, null, british, 'short')).toBe('Tomorrow 9:00');
   });
 
-  it('lists the next runs with the first in full', () => {
-    const runs = [Date.UTC(2026, 11, 21, 9), Date.UTC(2026, 11, 28, 9), Date.UTC(2027, 0, 4, 9)];
-    expect(formatNextRuns(runs, british)).toBe('Mon 21 Dec, then 28 Dec, 4 Jan');
-    expect(formatNextRuns([], british)).toBe('None');
+  it('names the day of a run and its time', () => {
+    expect(formatWhen(Date.UTC(2026, 11, 17, 13), american)).toBe('today, 1:00 PM');
+    expect(formatWhen(Date.UTC(2026, 11, 18, 9), american)).toBe('tomorrow, 9:00 AM');
+    expect(formatWhen(Date.UTC(2026, 11, 21, 9), british)).toBe('Mon 21 Dec, 9:00');
+  });
+
+  it('lists the next runs by time, with each day written once', () => {
+    const sameDay = [13, 15, 18].map((hour) => Date.UTC(2026, 11, 17, hour));
+    expect(formatNextRuns(sameDay, american)).toBe('today, 1:00 PM, 3:00 PM, 6:00 PM');
+    const overnight = [
+      Date.UTC(2026, 11, 17, 18),
+      Date.UTC(2026, 11, 18, 9),
+      Date.UTC(2026, 11, 18, 13),
+    ];
+    expect(formatNextRuns(overnight, british)).toBe('today, 18:00 · tomorrow, 9:00, 13:00');
+    const weekly = [Date.UTC(2026, 11, 21, 9), Date.UTC(2026, 11, 28, 9)];
+    expect(formatNextRuns(weekly, british)).toBe('Mon 21 Dec, 9:00 · Mon 28 Dec, 9:00');
     const yearly = [Date.UTC(2026, 11, 17, 12), Date.UTC(2027, 11, 17, 12)];
-    expect(formatNextRuns(yearly, british)).toBe('Thu 17 Dec, then 17 Dec 2027');
+    expect(formatNextRuns(yearly, british)).toBe('today, 12:00 · Fri, 17 Dec 2027, 12:00');
+    expect(formatNextRuns([], british)).toBe('None');
+  });
+
+  it('splits days at midnight where the computer is', () => {
+    const kolkata: Calendar = { ...british, timeZone: 'Asia/Kolkata' };
+    const aroundMidnight = [Date.UTC(2026, 11, 17, 18), Date.UTC(2026, 11, 17, 19)];
+    expect(formatNextRuns(aroundMidnight, kolkata)).toBe('today, 23:30 · tomorrow, 0:30');
+  });
+
+  it('names the right day tomorrow when the clocks change', () => {
+    // Saturday 23:30, before a 23-hour Sunday.
+    const spring: Calendar = { ...british, now: Date.UTC(2026, 2, 28, 23, 30) };
+    const daily = [Date.UTC(2026, 2, 29, 8), Date.UTC(2026, 2, 30, 8)];
+    expect(formatNextRuns(daily, spring)).toBe('tomorrow, 9:00 · Mon 30 Mar, 9:00');
+    // Sunday 0:30, with 25 hours in the day.
+    const autumn: Calendar = { ...british, now: Date.UTC(2026, 9, 24, 23, 30) };
+    expect(formatWhen(Date.UTC(2026, 9, 26, 9), autumn)).toBe('tomorrow, 9:00');
   });
 
   it('rounds a run time to what a person reads', () => {

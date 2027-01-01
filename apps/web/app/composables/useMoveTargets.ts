@@ -10,13 +10,16 @@ export function useMoveTargets(session: () => Session) {
   const { attempt } = useProjectActions();
   const { remember } = usePreferences();
 
-  const move = (id: string, projectId: string) =>
-    attempt('Could not move the chat', async () => {
+  async function move(id: string, projectId: string) {
+    const moved = await attempt('Could not move the chat', async () => {
       await tippi.sessions.move(id, projectId);
-      // Shows in the sidebar where it went.
-      remember({ openProjects: { [projectId]: true } });
-      await refresh();
+      return true;
     });
+    if (!moved) return;
+    // Shows in the sidebar where it went.
+    remember({ openProjects: { [projectId]: true } });
+    await attempt('Could not load the chats', refresh);
+  }
 
   return computed(() => {
     const { id, agentId } = session();

@@ -8,7 +8,7 @@ import {
   SubscriptionSourceKind,
 } from '@tippi/protocol';
 import { type ApiKeyProvider, KNOWN_ENDPOINTS, type KnownEndpoint } from '~/composables/apiKeyProviders';
-import { ACCOUNT_NAMES, canSignInHere } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, canSignInHere, offeredSubscriptions } from '~/composables/useSignIn';
 
 /** First run, step 1 (J1): sign in with an AI account, or add a key or a local model. */
 const emit = defineEmits<{ done: [source: ModelSource] }>();
@@ -31,7 +31,6 @@ const sources = ref<ModelSource[]>([]);
 const detected = ref<DetectedSource[]>([]);
 const picked = ref<Account | Local>();
 const provider = ref<ApiKeyProvider>('anthropic');
-/** The ones the engine's computer can use, which may not be the one showing this. */
 const offered = ref(SubscriptionSourceKind.options);
 const busy = ref(false);
 
@@ -128,7 +127,7 @@ async function look() {
       tippi.models.sources(),
       tippi.models.detect(),
       // Known before the slow look for each tool ends, as the user may click at once.
-      tippi.models.subscriptions().then((kinds) => {
+      offeredSubscriptions(tippi.models).then((kinds) => {
         offered.value = kinds;
       }),
     ]);

@@ -11,7 +11,7 @@ import {
   SOURCE_NAMES,
   SubscriptionSourceKind,
 } from '@tippi/protocol';
-import { ACCOUNT_NAMES } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, offeredSubscriptions } from '~/composables/useSignIn';
 
 type Subscription = (typeof SubscriptionSourceKind.options)[number];
 type Local = (typeof LocalSourceKind.options)[number];
@@ -40,25 +40,24 @@ const added = (kind: string) => sources.value.find((source) => source.kind === k
 const found = (kind: string) => detected.value.find((each) => each.kind === kind);
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-/** The ones the engine's computer can use, which may not be the one showing this. */
 const offered = ref<Subscription[]>([]);
 const subscriptions = computed(() =>
   offered.value.map((kind) => {
     const source = added(kind);
     const tool = found(kind);
     const progress = settingUp.value === kind ? setup.value : undefined;
-    // tippi keeps OpenCode's sign-in itself, so only here can the user renew one that ended.
-    const signedOut = kind === 'opencode' && !!source && tool?.ready === false;
+    // tippi keeps OpenCode's sign-in itself, so only here can the user put it right.
+    const broken = kind === 'opencode' && !!source && looked.value && !tool?.ready;
     let status = `Not found on ${thisComputer}`;
     if (progress) status = progress.title;
-    else if (signedOut) status = 'Signed out';
+    else if (broken) status = tool ? 'Signed out' : status;
     else if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
     else if (tool?.ready) status = `Found on ${thisComputer}`;
     // Codex is only found once it is signed in.
     else if (tool || kind === 'codex') status = `Not signed in on ${thisComputer}`;
     const install = kind === 'codex' && source ? codexInstall(codex.value) : undefined;
-    const action = signedOut ? 'Sign in' : tool?.ready ? 'Use' : 'Set up';
-    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, signedOut, status, progress, action, install };
+    const action = tool?.ready ? 'Use' : broken && tool ? 'Sign in' : 'Set up';
+    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, broken, status, progress, action, install };
   }),
 );
 
@@ -175,7 +174,7 @@ function toggleLocal(kind: Local, on: boolean) {
 
 onMounted(async () => {
   try {
-    offered.value = await tippi.models.subscriptions();
+    offered.value = await offeredSubscriptions(tippi.models);
     const unfinished = await running(offered.value);
     if (unfinished) setUp(unfinished);
     await Promise.all([look(), loadModels(), refreshAgents(), loadRoles()]);
@@ -216,7 +215,7 @@ onMounted(async () => {
           <UButton label="Cancel" color="neutral" variant="ghost" @click="stopSetup" />
         </template>
         <UButton
-          v-else-if="looked && (!each.source || each.signedOut)"
+          v-else-if="looked && (!each.source || each.broken)"
           :label="each.action"
           color="neutral"
           variant="soft"

@@ -12,6 +12,12 @@ import { Vault } from '../src/secrets/vault.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import { testSandbox } from './sandbox-harness.js';
 
+// None of the developer's own, wherever it is.
+vi.mock('../src/cli-agents/cli-agents.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/cli-agents/cli-agents.js')>()),
+  openCodePath: async () => undefined,
+}));
+
 const TENANT = 'tenant';
 
 describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
@@ -56,7 +62,6 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await db.close();
   });
 
@@ -144,9 +149,6 @@ describe.each(DATABASE_KINDS)('model sources (%s)', (kind) => {
   });
 
   it('forgets its own OpenCode sign-in when that subscription is removed, and only then', async () => {
-    // None of the developer's own OpenCode.
-    vi.stubEnv('HOME', box.dir);
-    vi.stubEnv('PATH', '/usr/bin');
     const signIn = join(box.dir, 'tippi-home', 'opencode');
     await mkdir(signIn, { recursive: true });
     const id = newId();

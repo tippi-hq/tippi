@@ -2,6 +2,7 @@ import { type AvailableModel, OPENCODE_ZEN_URL } from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
 import { getJson } from './get-json.js';
+import { ownNotes } from './own-notes.js';
 
 /** The API formats tippi speaks, in the order it prefers them for a model that answers in several. */
 const FORMATS = ['chat-completions', 'responses', 'messages', 'generate-content'] as const;
@@ -15,16 +16,13 @@ const BASE_URLS: Record<Format, string> = {
   'generate-content': 'https://opencode.ai/inference/google/v1beta',
 };
 
-const ZenModels = z.object({
-  data: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      type: z.string(),
-      api: z.record(z.string(), z.unknown()),
-      limit: z.object({ output: z.number().optional() }),
-    }),
-  ),
+const ZenModels = z.object({ data: z.array(z.unknown()) });
+const ZenModel = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.literal('chat'),
+  api: z.record(z.string(), z.unknown()),
+  limit: z.object({ output: z.number().optional() }),
 });
 
 /** How to call each model last listed, so a reply doesn't wait for the list. */
@@ -41,9 +39,13 @@ export async function zenModels(
   const { data } = ZenModels.parse(await getJson(`${OPENCODE_ZEN_URL}/models`, headers, timeoutMs));
   const models: AvailableModel[] = [];
   const found: typeof calls = new Map();
-  for (const { id, name, type, api, limit } of data) {
+  for (const entry of data) {
+    // One of another type, or one we can't read, mustn't hide the rest.
+    const model = ZenModel.safeParse(entry);
+    if (!model.success) continue;
+    const { id, name, api, limit } = model.data;
     const format = FORMATS.find((each) => each in api);
-    if (type !== 'chat' || !format) continue;
+    if (!format) continue;
     found.set(id, { format, maxOutputTokens: limit.output });
     models.push({ id, name });
   }
@@ -59,8 +61,22 @@ export async function zenModel(
   if (!calls.has(modelId)) await zenModels(apiKey);
   const call = calls.get(modelId);
   if (!call) throw new Error(`OpenCode Zen has no chat model ${modelId}`);
-  const settings = { baseURL: BASE_URLS[call.format], apiKey: apiKey ?? '' };
-  switch (call.format) {
+  const { defaultSettingsMiddleware, wrapLanguageModel } = await import('ai');
+  // Without a limit, Anthropic's provider cuts a model it doesn't know, such as Qwen's, at 4096
+  // tokens. And OpenAI's would count on Zen's account keeping each reply, rather than send it again.
+  const settings = {
+    ...(call.format === 'messages' ? { maxOutputTokens: call.maxOutputTokens } : {}),
+    ...(call.format === 'responses' ? { providerOptions: { openai: { store: false } } } : {}),
+  };
+  return wrapLanguageModel({
+    model: await callable(call.format, apiKey ?? '', modelId),
+    middleware: [defaultSettingsMiddleware({ settings }), ownNotes(`zen/${modelId}`)],
+  });
+}
+
+async function callable(format: Format, apiKey: string, modelId: string) {
+  const settings = { baseURL: BASE_URLS[format], apiKey };
+  switch (format) {
     case 'chat-completions': {
       const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible');
       return createOpenAICompatible({ name: 'opencode', ...settings })(modelId);
@@ -71,13 +87,7 @@ export async function zenModel(
     }
     case 'messages': {
       const { createAnthropic } = await import('@ai-sdk/anthropic');
-      const { defaultSettingsMiddleware, wrapLanguageModel } = await import('ai');
-      // Without a limit, the provider cuts a model it doesn't know, such as Qwen's, at 4096 tokens.
-      const { maxOutputTokens } = call;
-      return wrapLanguageModel({
-        model: createAnthropic(settings)(modelId),
-        middleware: defaultSettingsMiddleware({ settings: { maxOutputTokens } }),
-      });
+      return createAnthropic(settings)(modelId);
     }
     case 'generate-content': {
       const { createGoogleGenerativeAI } = await import('@ai-sdk/google');

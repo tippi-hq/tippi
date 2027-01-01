@@ -1,3 +1,4 @@
+import { TippiApiError } from '@tippi/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, ref } from 'vue';
 import {
@@ -6,7 +7,12 @@ import {
   startingModel,
 } from '../app/composables/apiKeyProviders.js';
 import { staysOpen } from '../app/composables/onPhone.js';
-import { canSignInHere, signInView, useSignIn } from '../app/composables/useSignIn.js';
+import {
+  canSignInHere,
+  offeredSubscriptions,
+  signInView,
+  useSignIn,
+} from '../app/composables/useSignIn.js';
 
 beforeEach(() => {
   vi.stubGlobal('onPhone', false);
@@ -34,6 +40,15 @@ describe('signing in on the first run', () => {
       signInView('codex', { state: 'installing', progress: value })?.progress;
     expect(progress(null)).toBeNull();
     expect(progress(0.424)).toBe(42);
+  });
+
+  it('offers what the engine can use, and without OpenCode when the engine is older', async () => {
+    expect(await offeredSubscriptions({ subscriptions: async () => ['codex'] })).toEqual(['codex']);
+    const fails = (status: number) => ({
+      subscriptions: () => Promise.reject(new TippiApiError(status, 'No')),
+    });
+    expect(await offeredSubscriptions(fails(404))).toEqual(['claude-code', 'codex', 'antigravity']);
+    await expect(offeredSubscriptions(fails(500))).rejects.toThrow('No');
   });
 
   it('offers the sign-in page again, and shows nothing once it ends', () => {

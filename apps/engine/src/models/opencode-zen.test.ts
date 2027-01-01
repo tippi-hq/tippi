@@ -1,5 +1,5 @@
 import { OPENCODE_ZEN_URL } from '@tippi/protocol';
-import { generateText } from 'ai';
+import { generateText, type LanguageModel } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { listModels } from './discovery.js';
 import { SourceAuthError } from './get-json.js';
@@ -20,6 +20,7 @@ const LISTED = [
   model('gemini', 'Gemini', 'chat', 'generate-content', 'interactions'),
   model('painter', 'Painter', 'image', 'images', 'generate-content'),
   model('someday', 'Someday', 'chat', 'a-format-of-the-future'),
+  { id: 'unfinished', type: 'chat' },
 ];
 
 /** What each of a maker's own API answers, by the end of the address it is called at. */
@@ -35,6 +36,7 @@ const ANSWERS: Record<string, unknown> = {
     created_at: 0,
     model: 'gpt',
     output: [
+      { type: 'reasoning', id: 'rs_zen', summary: [], encrypted_content: 'sealed-by-zen' },
       {
         type: 'message',
         role: 'assistant',
@@ -80,15 +82,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const ask = async (modelId: string, baseUrl: string = OPENCODE_ZEN_URL) => {
-  const source = {
-    kind: 'openai-compatible' as const,
-    name: 'OpenCode',
-    baseUrl,
-    apiKey: 'sk-zen',
-  };
-  return generateText({ model: await languageModel(source, modelId), prompt: 'hi', maxRetries: 0 });
-};
+const zen = (modelId: string, baseUrl: string = OPENCODE_ZEN_URL) =>
+  languageModel(
+    { kind: 'openai-compatible', name: 'OpenCode', baseUrl, apiKey: 'sk-zen' },
+    modelId,
+  );
+const ask = async (modelId: string, baseUrl?: string) =>
+  generateText({ model: await zen(modelId, baseUrl), prompt: 'hi', maxRetries: 0 });
 
 it('offers the chat models it can call, by their names', async () => {
   const models = await listModels('openai-compatible', OPENCODE_ZEN_URL, 'sk-zen');
@@ -140,4 +140,20 @@ it('fails as a model’s own call does while the list is down, so the task is tr
     isRetryable: true,
     responseHeaders: { 'retry-after': '7' },
   });
+});
+
+it('gives what a model noted in its reply back to that model only', async () => {
+  const { responseMessages } = await ask('gpt');
+  const next = async (model: LanguageModel) => {
+    const messages = [...responseMessages, { role: 'user' as const, content: 'And now?' }];
+    await generateText({ model, messages, maxRetries: 0 }).catch(() => undefined);
+    return asked.at(-1)?.body;
+  };
+  expect(await next(await zen('gpt'))).toContain('sealed-by-zen');
+  // The user's own key can't read it, and OpenAI refuses what it can't read.
+  const own = { kind: 'openai' as const, name: 'OpenAI', baseUrl: null, apiKey: 'sk-own' };
+  const sent = await next(await languageModel(own, 'gpt'));
+  expect(asked.at(-1)?.url.host).toBe('api.openai.com');
+  expect(sent).toContain('And now?');
+  expect(sent).not.toMatch(/sealed-by-zen|rs_zen|item_reference/);
 });

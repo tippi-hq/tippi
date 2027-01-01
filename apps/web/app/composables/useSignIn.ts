@@ -1,4 +1,5 @@
-import type { SignInKind, SignInStatus } from '@tippi/protocol';
+import { type SignInKind, type SignInStatus, SubscriptionSourceKind } from '@tippi/protocol';
+import { TippiApiError, type TippiClient } from '@tippi/sdk';
 
 const POLL_MS = 1000;
 
@@ -10,6 +11,17 @@ export const ACCOUNT_NAMES: Record<SignInKind, string> = {
   opencode: 'OpenCode',
   openrouter: 'OpenRouter',
 };
+
+/** The subscriptions the engine's computer can use, which may not be the one showing this. */
+export async function offeredSubscriptions(models: Pick<TippiClient['models'], 'subscriptions'>) {
+  try {
+    return await models.subscriptions();
+  } catch (error) {
+    if (!(error instanceof TippiApiError && error.status === 404)) throw error;
+    // A phone's page can be newer than this engine, which is from before OpenCode.
+    return SubscriptionSourceKind.options.filter((kind) => kind !== 'opencode');
+  }
+}
 
 /** What to show while a sign-in runs, and the browser's page once it is known. */
 export interface SignInView {

@@ -13,6 +13,7 @@ import {
   cliEnv,
   cliModels,
   installFolder,
+  offeredSubscriptions,
   openCodePath,
   which,
 } from './cli-agents.js';
@@ -70,7 +71,7 @@ export async function installedCli(
   kind: InstalledKind,
   options: { signal: AbortSignal; fetchUrl: typeof fetch; onInstall: OnInstall },
 ): Promise<string> {
-  if (WINDOWS && kind === 'opencode') {
+  if (!offeredSubscriptions().includes(kind)) {
     throw new SignInError('tippi can’t use OpenCode on Windows yet.');
   }
   const find = () => findCli(kind);

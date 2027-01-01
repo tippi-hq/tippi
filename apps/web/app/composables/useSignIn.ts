@@ -1,4 +1,4 @@
-import { type SignInKind, type SignInStatus, SubscriptionSourceKind } from '@tippi/protocol';
+import type { SignInKind, SignInStatus } from '@tippi/protocol';
 
 const POLL_MS = 1000;
 
@@ -10,10 +10,6 @@ export const ACCOUNT_NAMES: Record<SignInKind, string> = {
   opencode: 'OpenCode',
   openrouter: 'OpenRouter',
 };
-
-/** The subscriptions tippi can use on this system. Its Windows sandbox can't run OpenCode yet. */
-export const subscriptionsOn = (shell: string | undefined) =>
-  SubscriptionSourceKind.options.filter((kind) => kind !== 'opencode' || shell !== 'windows');
 
 /** What to show while a sign-in runs, and the browser's page once it is known. */
 export interface SignInView {

@@ -5,7 +5,7 @@ import { basename, delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { McpServer } from '@agentclientprotocol/sdk';
-import type { AvailableModel } from '@tippi/protocol';
+import { type AvailableModel, SubscriptionSourceKind } from '@tippi/protocol';
 import { COMPUTER } from '../platform.js';
 import { GRANT_SERVER_NAME } from './tool-grants.js';
 
@@ -209,10 +209,16 @@ export async function launchSpec(
 /** The oldest OpenCode whose `acp` and settings work the way tippi uses them. */
 const OPENCODE_VERSION = '2.7.0';
 
+/**
+ * The subscriptions tippi can use on this computer. OpenCode isn't on Windows yet: the sandbox
+ * there can't give it a home of its own.
+ */
+export const offeredSubscriptions = (platform = process.platform) =>
+  SubscriptionSourceKind.options.filter((kind) => kind !== 'opencode' || platform !== 'win32');
+
 /** The first new enough: an old one on PATH mustn't hide the one we installed. */
 export async function openCodePath(): Promise<string | undefined> {
-  // Not on Windows yet: its sandbox can't give OpenCode a home of its own.
-  if (process.platform === 'win32') return undefined;
+  if (!offeredSubscriptions().includes('opencode')) return undefined;
   for (const path of [await which('opencode'), join(openCodeBin(), 'opencode')]) {
     if (path && (await isAtLeast(path, OPENCODE_VERSION))) return path;
   }

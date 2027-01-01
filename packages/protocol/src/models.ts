@@ -10,6 +10,7 @@ export const ApiKeySourceKind = z.enum([
 ]);
 export const LocalSourceKind = z.enum(['ollama', 'lmstudio', 'llamacpp']);
 export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity', 'opencode']);
+export type SubscriptionSourceKind = z.infer<typeof SubscriptionSourceKind>;
 export const ModelSourceKind = z.union([ApiKeySourceKind, LocalSourceKind, SubscriptionSourceKind]);
 export type ModelSourceKind = z.infer<typeof ModelSourceKind>;
 

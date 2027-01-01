@@ -8,7 +8,7 @@ import {
   SubscriptionSourceKind,
 } from '@tippi/protocol';
 import { type ApiKeyProvider, KNOWN_ENDPOINTS, type KnownEndpoint } from '~/composables/apiKeyProviders';
-import { ACCOUNT_NAMES, canSignInHere, subscriptionsOn } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, canSignInHere } from '~/composables/useSignIn';
 
 /** First run, step 1 (J1): sign in with an AI account, or add a key or a local model. */
 const emit = defineEmits<{ done: [source: ModelSource] }>();
@@ -31,6 +31,8 @@ const sources = ref<ModelSource[]>([]);
 const detected = ref<DetectedSource[]>([]);
 const picked = ref<Account | Local>();
 const provider = ref<ApiKeyProvider>('anthropic');
+/** The ones the engine's computer can use, which may not be the one showing this. */
+const offered = ref(SubscriptionSourceKind.options);
 const busy = ref(false);
 
 const added = (kind: string) => sources.value.find((source) => source.kind === kind);
@@ -94,8 +96,7 @@ function proceed() {
 /** OpenCode signs in where tippi can run it. Elsewhere, as with these others, the user pastes a key. */
 function useOther(other: (typeof OTHERS)[number]) {
   if (other === 'openrouter') return openRouter();
-  const signsIn = subscriptionsOn(document.documentElement.dataset.shell).includes('opencode');
-  if (other === 'opencode' && signsIn) return useAccount(other);
+  if (other === 'opencode' && offered.value.includes(other)) return useAccount(other);
   getKey(other);
 }
 
@@ -123,7 +124,14 @@ async function stop() {
 
 async function look() {
   try {
-    [sources.value, detected.value] = await Promise.all([tippi.models.sources(), tippi.models.detect()]);
+    [sources.value, detected.value] = await Promise.all([
+      tippi.models.sources(),
+      tippi.models.detect(),
+      // Known before the slow look for each tool ends, as the user may click at once.
+      tippi.models.subscriptions().then((kinds) => {
+        offered.value = kinds;
+      }),
+    ]);
   } catch (error) {
     toast.add({ title: 'Could not look for your models', description: errorMessage(error), color: 'error' });
   }

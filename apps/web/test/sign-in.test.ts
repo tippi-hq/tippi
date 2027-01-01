@@ -6,12 +6,7 @@ import {
   startingModel,
 } from '../app/composables/apiKeyProviders.js';
 import { staysOpen } from '../app/composables/onPhone.js';
-import {
-  canSignInHere,
-  signInView,
-  subscriptionsOn,
-  useSignIn,
-} from '../app/composables/useSignIn.js';
+import { canSignInHere, signInView, useSignIn } from '../app/composables/useSignIn.js';
 
 beforeEach(() => {
   vi.stubGlobal('onPhone', false);
@@ -39,13 +34,6 @@ describe('signing in on the first run', () => {
       signInView('codex', { state: 'installing', progress: value })?.progress;
     expect(progress(null)).toBeNull();
     expect(progress(0.424)).toBe(42);
-  });
-
-  it('offers OpenCode’s subscription everywhere but on Windows', () => {
-    for (const shell of ['mac', 'linux', 'phone', undefined]) {
-      expect(subscriptionsOn(shell)).toContain('opencode');
-    }
-    expect(subscriptionsOn('windows')).toEqual(['claude-code', 'codex', 'antigravity']);
   });
 
   it('offers the sign-in page again, and shows nothing once it ends', () => {

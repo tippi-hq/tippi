@@ -51,6 +51,7 @@ import {
   type ShowCodes,
   type SignInKind,
   SignInStatus,
+  SubscriptionSourceKind,
   Task,
   type TaskState,
   TeamSettings,
@@ -146,6 +147,8 @@ export class TippiClient {
     available: (sourceId: string) =>
       this.#request(z.array(AvailableModel), 'GET', `/v1/models/sources/${sourceId}/models`),
     detect: () => this.#request(z.array(DetectedSource), 'GET', '/v1/models/detect'),
+    subscriptions: () =>
+      this.#request(z.array(SubscriptionSourceKind), 'GET', '/v1/models/subscriptions'),
     codex: () => this.#request(CodexStatus, 'GET', '/v1/models/codex'),
     signIn: (kind: SignInKind) =>
       this.#request(SignInStatus, 'POST', '/v1/models/sign-in', { kind }),

@@ -95,6 +95,7 @@ describe('Registry', () => {
       { ...regional, id: 'undeclared', inputs: undefined },
       { ...regional, id: 'both', url: linear.url },
       { ...regional, id: 'misspelt', urlTemplate: 'https://mcp.regional.{input.region}/mcp' },
+      { ...regional, id: 'half-filled', urlTemplate: `${regional.urlTemplate}/{input.region}` },
       { ...regional, id: 'no-choice', urlTemplate: linear.url },
       { ...regional, id: 'plain-http', urlTemplate: 'http://mcp.regional.{inputs.region}/mcp' },
     ];

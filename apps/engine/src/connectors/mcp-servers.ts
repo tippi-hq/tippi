@@ -85,14 +85,11 @@ export class McpServers {
     const config: McpConfig = { transport: 'http', url, logo: entry.logo };
     // With another choice, such as another data centre, an account that was signed in is not this one.
     const isElsewhere = (row: ConnectorRow) => entry.urlTemplate && httpConfig(row).url !== url;
-    const retry = rowToRetry(
-      accounts.filter((row) => !isElsewhere(row) || !hasAccount(row)),
-      this.deps.clock.now(),
-    );
-    if (retry) {
-      if (isElsewhere(retry)) this.#refusals.delete(retry.id);
-      return this.#connect(retry, config, headers, false);
-    }
+    const now = this.deps.clock.now();
+    const here = accounts.filter((row) => !isElsewhere(row));
+    const neverSignedIn = accounts.filter((row) => !hasAccount(row));
+    const retry = rowToRetry(here, now) ?? rowToRetry(neverSignedIn, now);
+    if (retry) return this.#connect(retry, config, headers, false);
     const label = freeLabel(accounts.map((account) => account.label));
     const row = this.#newRow(tenantId, { id: newId(), key, name: entry.name, label, config });
     return this.#connect(row, config, headers, true);
@@ -234,12 +231,18 @@ export class McpServers {
     isNew: boolean,
   ): Promise<Connector> {
     const hasValues = Object.keys(values).length > 0;
+    const isMove = (from: ConnectorRow) =>
+      !isNew && config.transport === 'http' && httpConfig(from).url !== config.url;
     let permissions = NO_PERMISSIONS;
     let signIn: StartedSignIn | undefined;
     try {
       const target = targetOf(config, values);
       permissions = mcpPermissions(row.name, await this.#clients.tools(target));
-      if (!isNew && !hasValues) throw new SignInNeededError(this.#refusals.get(row.id) ?? {});
+      if (!isNew && !hasValues) {
+        // What another server asked for means nothing to this one.
+        const asked = isMove(row) ? undefined : this.#refusals.get(row.id);
+        throw new SignInNeededError(asked ?? {});
+      }
     } catch (error) {
       if (!(error instanceof SignInNeededError) || config.transport !== 'http') throw error;
       if (hasValues) throw new ConnectorError(`${row.name} didn’t accept that key`, 'invalid');
@@ -261,8 +264,7 @@ export class McpServers {
     const saved = await transaction(this.deps.db, async (tx) => {
       // The last sign-in may have finished, or the user renamed it, since it was read.
       const current = isNew ? row : await this.#lockedRow(tx, row.tenant_id, row.id);
-      const isMoved =
-        !isNew && config.transport === 'http' && httpConfig(current).url !== config.url;
+      const isMoved = isMove(current);
       if (isMoved && !hasAccount(row) && hasAccount(current)) {
         throw new ConnectorError(`${row.name} was just connected. Try again`, 'conflict');
       }
@@ -293,6 +295,7 @@ export class McpServers {
         .where('tenant_id', '=', row.tenant_id)
         .where('id', '=', row.id)
         .execute();
+      if (isMoved) this.#refusals.delete(row.id);
       keepSignIn();
       return next;
     });

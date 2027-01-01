@@ -9,7 +9,7 @@ describe('signInPage', () => {
 
   it.each(['done', 'failed'] as const)('has all it shows in itself: %s', (result) => {
     const page = signInPage(result);
-    const links = [...page.matchAll(/(?:href="|src="|url\()([^:]*:)/g)].map(([, scheme]) => scheme);
+    const links = [...page.matchAll(/(?:href="|src="|url\()(.{5})/g)].map(([, start]) => start);
     expect(links).toEqual(['data:', 'data:']);
     expect(SIGN_IN_PAGE_POLICY).toContain("default-src 'none'");
   });

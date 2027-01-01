@@ -420,14 +420,51 @@ describe.each(DATABASE_KINDS)('ready-made MCP connectors (%s)', (kind) => {
       expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
     });
 
-    it('forgets what the first one asked for', async () => {
+    it('forgets the first one’s tools', async () => {
       other.state.listsToAnyone = true;
       const wrong = await choose(other);
       expect(wrong.status).toBe('active');
+      expect(wrong.permissions.tools).toHaveLength(2);
       await expect(lookup()).rejects.toThrow('The user needs to sign in to Tracker');
       const right = await choose(server);
       expect(right).toMatchObject({ id: wrong.id, status: 'pending', detail: server.url });
+      expect(right.permissions.tools).toEqual([]);
       expect(await signInAt(right.signInUrl)).toBe(true);
+    });
+
+    it('forgets what the first one asked for, but only once it has moved', async () => {
+      const scopeOf = ({ signInUrl }: { signInUrl?: string | undefined }) =>
+        new URL(signInUrl ?? '').searchParams.get('scope');
+      const down = await fakeSignInServer();
+      await down.close();
+      const [region] = entry.inputs as { options: object[] }[];
+      region?.options.push({ value: new URL(down.url).port, label: 'Down' });
+      Object.assign(other.state, { listsToAnyone: true, scope: 'theirs' });
+      server.state.listsToAnyone = true;
+      const { id } = await choose(other);
+      await expect(lookup()).rejects.toThrow('The user needs to sign in to Tracker');
+
+      await expect(choose(down)).rejects.toThrow();
+      const stayed = await connectors.signIn(TENANT, id);
+      expect(scopeOf(stayed)).toBe('theirs');
+      expect(await signInAt(stayed.signInUrl, { code: undefined })).toBe(false);
+
+      const moved = await choose(server);
+      expect(moved).toMatchObject({ id, detail: server.url });
+      expect(scopeOf(moved)).not.toBe('theirs');
+      expect(scopeOf(await connectors.signIn(TENANT, id))).not.toBe('theirs');
+    });
+
+    it('retries the account that is there before moving one that was left elsewhere', async () => {
+      const left = await choose(other);
+      const mine = await choose(server);
+      expect(mine.id).not.toBe(left.id);
+      await signInAt(mine.signInUrl);
+      Object.assign(server.state, { token: 'revoked', refreshToken: 'revoked' });
+      await expect(lookup()).rejects.toThrow('The user needs to sign in to Tracker');
+      // By now the one that was left can be tried again too.
+      clock.ahead = 11 * 60_000;
+      expect(await choose(server)).toMatchObject({ id: mine.id, detail: server.url });
     });
 
     it('keeps an account whose sign-in ended when another is added elsewhere', async () => {

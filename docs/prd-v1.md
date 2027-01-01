@@ -1,6 +1,6 @@
 # tippi v1: Product Requirements
 
-2026-12-14, updated 2026-12-22 · Naveen Gupta · Status: ready to build
+2026-12-14, updated 2027-01-01 · Naveen Gupta · Status: ready to build
 
 ## 0. How to use this document
 
@@ -41,7 +41,7 @@ Deferred after v1, and removed from the code: playbooks (PB-1..6), proactive wat
 
 ## 1. Summary
 
-tippi is an open-source platform for hiring AI agents that work like a good intern:
+tippi is an open-source alternative to the Claude and ChatGPT desktop apps. It works with any model and the user's own subscription, and it doesn't track them. Its agents work like a good intern:
 - they own a job
 - they use your tools
 - they ask before anything risky
@@ -440,7 +440,7 @@ Each journey lists its acceptance criteria.
 - **Offline:** local use works offline, except for connectors and cloud models.
 - **Privacy:**
   - Local data stays on the user's computer unless they move it.
-  - No telemetry without opt-in on local installs.
+  - No tracking: the app has no analytics, telemetry or crash reporting, not even opt-in. *(Decided 2027-01-01.)*
   - Relay traffic is never stored.
 - **Security:**
   - Isolation rules per `platform-tech-decisions.md`.
@@ -474,7 +474,6 @@ M5 to M7 aren't in a fixed order, except that phones and servers both need the r
 
 1. **Environment tooling:** mise + uv + pnpm with recorded apt, or Nix.
 2. **Relay limits:** free-tier limits on the Composio proxy, and who pays for heavy local users.
-3. **Local telemetry:** opt-in anonymous usage stats, or none.
-4. **Task records:** on hold. This conflicts with the principles doc, which says every task ends with a record.
-5. **Windows sandbox:** if it runs late on Windows 10, whether to hold the Windows and Linux release for it.
-6. **Browser access to the user's own server:** it opens no ports, so APP-3 needs a way in, or waits for our hosted cloud.
+3. **Task records:** on hold. This conflicts with the principles doc, which says every task ends with a record.
+4. **Windows sandbox:** if it runs late on Windows 10, whether to hold the Windows and Linux release for it.
+5. **Browser access to the user's own server:** it opens no ports, so APP-3 needs a way in, or waits for our hosted cloud.

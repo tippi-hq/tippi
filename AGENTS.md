@@ -183,7 +183,7 @@ It must pass. If it fails, fix the cause. Don't raise the budget or add exceptio
 
 - Don't add a framework, ORM, queue, state library or build tool that isn't in the decisions doc.
 - Don't reformat or reorganise code you aren't otherwise changing.
-- Don't commit generated files unless the build needs them, or binaries, large fixtures, or `.env` files.
+- Don't commit generated files unless the build needs them, or binaries, large fixtures, or `.env` files. The README's images, in `docs/images/`, are the exception: keep them small.
 - Don't silence a failing test, lint rule or type error to make CI pass.
 - Don't guess. If a requirement is unclear, ask, or open a question in the PR.
 

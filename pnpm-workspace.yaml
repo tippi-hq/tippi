@@ -10,6 +10,9 @@ overrides:
   # Nuxt's build only calls find() in this package, which never loads tar. The package asks for tar 7,
   # and known vulnerabilities in it are fixed only in tar 8, which has a different API.
   "@mapbox/node-pre-gyp>tar": "-"
+  # Nitro loads archiver only to zip a build for Azure. It brings in minimatch 10, and known
+  # vulnerabilities in that are fixed only in minimatch 11.
+  "nitropack>archiver": "-"
 
 # Built when installed, because tippi cloud's repo holds only their source.
 onlyBuiltDependencies:

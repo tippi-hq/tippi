@@ -20,6 +20,7 @@ import {
   ConnectToolkit,
   Id,
   type RegistryList,
+  ReplaceKey,
   SetComposioKey,
   type Toolkit,
   UpdateConnector,
@@ -100,6 +101,15 @@ export class ConnectorsController {
   @Post(':id/sign-in')
   signIn(@Param('id') id: string): Promise<Connector> {
     return this.engine.connectors.signIn(this.engine.tenantId, parseInput(Id, id));
+  }
+
+  @Put(':id/key')
+  replaceKey(@Param('id') id: string, @Body() body: unknown): Promise<Connector> {
+    return this.engine.connectors.replaceKey(
+      this.engine.tenantId,
+      parseInput(Id, id),
+      parseInput(ReplaceKey, body),
+    );
   }
 
   @Post('mcp')

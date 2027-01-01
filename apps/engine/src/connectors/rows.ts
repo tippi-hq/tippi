@@ -59,12 +59,16 @@ export function connectorFromRow(row: ConnectorRow): Connector {
   const kind = ConnectorKind.parse(row.kind);
   let detail: string;
   let logo: string | undefined;
+  let hasKey = false;
   if (kind === 'composio') {
     detail = `Composio · ${parseJson(ComposioConfig, row.config, 'connectors.config').toolkit}`;
   } else {
     const config = parseJson(McpConfig, row.config, 'connectors.config');
     detail = config.transport === 'http' ? config.url : [config.command, ...config.args].join(' ');
-    if (config.transport === 'http') logo = config.logo;
+    if (config.transport === 'http') {
+      logo = config.logo;
+      hasKey = row.secret_id !== null;
+    }
   }
   return {
     id: row.id,
@@ -77,6 +81,7 @@ export function connectorFromRow(row: ConnectorRow): Connector {
     permissions: ConnectorPermissions.parse(
       parseJson(StoredPermissions, row.permissions, 'connectors.permissions'),
     ),
+    ...(hasKey && { hasKey }),
     ...(logo && { logo }),
     createdAt: Number(row.created_at),
   };

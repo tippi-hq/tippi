@@ -5,7 +5,10 @@ import { Id, Timestamp } from './ids.js';
 export const ConnectorKind = z.enum(['composio', 'mcp']);
 export type ConnectorKind = z.infer<typeof ConnectorKind>;
 
-/** `pending` while the user signs in to the service; `failed` if that sign-in did not finish. */
+/**
+ * `pending` while the user signs in to the service; `failed` if that sign-in did not finish, or the
+ * server no longer takes the sign-in or key.
+ */
 export const ConnectorStatus = z.enum(['pending', 'active', 'failed']);
 export type ConnectorStatus = z.infer<typeof ConnectorStatus>;
 
@@ -43,6 +46,8 @@ export const Connector = z.object({
   /** What it reaches: the toolkit, the server URL, or the command it runs on this Mac. */
   detail: z.string(),
   permissions: ConnectorPermissions,
+  /** An MCP server that takes a key the user entered, which they can replace, not a sign-in. */
+  hasKey: z.boolean().optional(),
   /** Its logo, when it came from the tippi Registry. */
   logo: z.url().optional(),
   /** While an MCP server's sign-in is open: the page that finishes it, in a browser here. */
@@ -82,6 +87,7 @@ export type UpdateConnector = z.infer<typeof UpdateConnector>;
 
 const ServerName = z.string().trim().min(1).max(60);
 const HeaderName = z.string().regex(/^[A-Za-z0-9-]{1,100}$/, 'expected a header name');
+const McpHeaders = z.record(HeaderName, z.string().max(4000));
 const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/, 'expected a variable name');
 
 /**
@@ -93,7 +99,7 @@ export const AddMcpServer = z.discriminatedUnion('transport', [
     transport: z.literal('http'),
     name: ServerName,
     url: z.url({ protocol: /^https?$/ }),
-    headers: z.record(HeaderName, z.string().max(4000)).optional(),
+    headers: McpHeaders.optional(),
   }),
   z.object({
     transport: z.literal('stdio'),
@@ -145,17 +151,25 @@ export const RegistryList = z.object({
 });
 export type RegistryList = z.infer<typeof RegistryList>;
 
-/** Connect a registry server. `inputs` go into its headers or URL, so only what a header can carry. */
+/** The user's answers go into a server's headers or URL, so only what a header can carry. */
+const RegistryInputs = z.record(
+  z.string(),
+  z
+    .string()
+    .trim()
+    .regex(/^[\x20-\x7e]{1,4000}$/, 'expected plain text on one line'),
+);
+
+/** Connect a registry server. */
 export const ConnectRegistry = z.object({
   registryId: RegistryConnector.shape.id,
-  inputs: z
-    .record(
-      z.string(),
-      z
-        .string()
-        .trim()
-        .regex(/^[\x20-\x7e]{1,4000}$/, 'expected plain text on one line'),
-    )
-    .optional(),
+  inputs: RegistryInputs.optional(),
 });
 export type ConnectRegistry = z.infer<typeof ConnectRegistry>;
+
+/** A new key for a server: answers to what a registry one asks, or the headers of the user's own. */
+export const ReplaceKey = z.union([
+  z.strictObject({ inputs: RegistryInputs }),
+  z.strictObject({ headers: McpHeaders }),
+]);
+export type ReplaceKey = z.infer<typeof ReplaceKey>;

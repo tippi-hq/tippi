@@ -33,6 +33,8 @@ const busy = ref(false);
 /** The app being signed in to. */
 const connecting = shallowRef<AppToConnect>();
 const selectedId = ref<string>();
+/** The server getting a new key, and what its registry entry asks for. */
+const replacing = shallowRef<{ connector: Connector; asks?: RegistryConnector }>();
 const keyOpen = ref(false);
 const mcpOpen = ref(false);
 /** The app the user tried to connect before there was a key: connected once the key is saved. */
@@ -67,11 +69,17 @@ function agentsWith(connector: Connector) {
   return names.length ? names.join(', ') : 'None yet';
 }
 
+const readyMadeOf = (connector: Connector) =>
+  registry.value.connectors.find((each) => registryKey(each) === connector.key);
+
 function rowActions(connector: Connector): DropdownMenuItem[] {
-  const readyMade = registry.value.connectors.find((each) => registryKey(each) === connector.key);
+  const readyMade = readyMadeOf(connector);
   return [
     ...(canSignIn(connector)
       ? [{ label: 'Sign in', icon: 'i-tabler-login', onSelect: () => signIn(connector) }]
+      : []),
+    ...(connector.hasKey
+      ? [{ label: 'Replace token', icon: 'i-tabler-key', onSelect: () => replaceKey(connector) }]
       : []),
     { label: 'Details', icon: 'i-tabler-adjustments', onSelect: () => (selectedId.value = connector.id) },
     { label: 'Rename account', icon: 'i-tabler-pencil', onSelect: () => startRename(connector) },
@@ -169,6 +177,28 @@ function signIn(connector: Connector) {
       return mcpSignIn(started);
     },
   };
+}
+
+/** Enter a new key for a server, keeping the account, its name and the agents that may use it. */
+function replaceKey(connector: Connector) {
+  const asks = readyMadeOf(connector);
+  // One the user added isn't in the registry, and takes a token or headers.
+  const isOwn = connector.key === `mcp:${connector.id}`;
+  if (!isOwn && !asks?.inputs?.length) {
+    toast.add({
+      title: 'Could not replace the token',
+      description: `The list of ready-made connectors doesn’t say what ${connector.name} needs. Try again later, or disconnect it and connect it again.`,
+      color: 'error',
+    });
+    return;
+  }
+  replacing.value = { connector, asks };
+}
+
+function keyReplaced() {
+  replacing.value = undefined;
+  toast.add({ title: 'Token replaced', color: 'success' });
+  return run(load, 'Could not load connectors');
 }
 
 function connected(connector: Connector) {
@@ -320,7 +350,7 @@ onMounted(() => {
                     :class="{ 'font-mono text-[11.5px] select-text': connector.kind === 'mcp' }"
                   >{{ connector.detail }}</span>
                   <span class="truncate text-(--text-3) max-md:hidden">{{ agentsWith(connector) }}</span>
-                  <ConnectorStatusLabel :status="connector.status" />
+                  <ConnectorStatusLabel :connector="connector" />
                   <UDropdownMenu :items="rowActions(connector)" :content="{ align: 'end' }">
                     <UButton
                       icon="i-tabler-dots"
@@ -355,6 +385,7 @@ onMounted(() => {
         @close="selectedId = undefined"
         @remove="remove(selected)"
         @sign-in="signIn(selected)"
+        @replace-key="replaceKey(selected)"
       />
 
       <ConnectAppModal
@@ -362,6 +393,13 @@ onMounted(() => {
         :app="connecting"
         @connected="connected"
         @cancelled="connectCancelled"
+      />
+      <ReplaceKeyModal
+        v-if="replacing"
+        :connector="replacing.connector"
+        :asks="replacing.asks"
+        @replaced="keyReplaced"
+        @close="replacing = undefined"
       />
       <UModal
         v-model:open="keyOpen"

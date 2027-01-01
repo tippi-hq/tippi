@@ -3,7 +3,7 @@ import type { Connector } from '@tippi/protocol';
 
 /** One connector: where it reaches, what it can do, and which agents may use it (CON-4). */
 const props = defineProps<{ connector: Connector }>();
-const emit = defineEmits<{ close: []; remove: []; signIn: [] }>();
+const emit = defineEmits<{ close: []; remove: []; signIn: []; replaceKey: [] }>();
 
 const tippi = useTippi();
 const toast = useToast();
@@ -75,7 +75,7 @@ watch(
       <BrandLogo :brand="connectorBrand(connector)" :name="connector.name" class="size-4.5 rounded-sm text-[10px]" />
       <h2 class="truncate text-[13px] font-semibold text-(--strong)">{{ accountName(connector) }}</h2>
       <UBadge v-if="connector.status === 'active'" label="Connected" />
-      <ConnectorStatusLabel v-else :status="connector.status" />
+      <ConnectorStatusLabel v-else :connector="connector" />
       <span class="flex-1" />
       <UButton icon="i-tabler-x" color="neutral" variant="ghost" square class="size-6.5" aria-label="Close details" @click="emit('close')" />
     </div>
@@ -89,6 +89,10 @@ watch(
       <div v-if="canSignIn(connector)" class="flex items-center justify-between gap-3 text-[12.5px] text-(--text-2)">
         Agents can’t use it until you sign in.
         <UButton label="Sign in" color="neutral" variant="soft" size="xs" @click="emit('signIn')" />
+      </div>
+      <div v-if="needsKey(connector)" class="flex items-center justify-between gap-3 text-[12.5px] text-(--text-2)">
+        Agents can’t use it until you replace its token.
+        <UButton label="Replace token" color="neutral" variant="soft" size="xs" class="shrink-0" @click="emit('replaceKey')" />
       </div>
 
       <dl>

@@ -376,6 +376,21 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     expect(only?.inputSchema?.properties).not.toHaveProperty('connector_account');
   });
 
+  it('offers at most 50 of an MCP server’s tools', async () => {
+    const server = await fakeMcpServer();
+    server.says.others = 60;
+    try {
+      const { permissions } = await connectors.addMcpServer(TENANT, {
+        transport: 'http',
+        name: 'Tracker',
+        url: server.url,
+      });
+      expect(permissions.tools).toHaveLength(50);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('adds an MCP server by URL, with its token in the vault', async () => {
     const server = await fakeMcpServer();
     try {

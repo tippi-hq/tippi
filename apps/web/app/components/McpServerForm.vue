@@ -23,24 +23,9 @@ const form = reactive({
   env: '',
 });
 
-/** `Name: value` or `NAME=value`, one per line. */
-function pairs(text: string, separator: ':' | '='): Record<string, string> {
-  const entries = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const at = line.indexOf(separator);
-      return at === -1 ? [line, ''] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
-    });
-  return Object.fromEntries(entries);
-}
-
 function input(): AddMcpServer {
   if (form.transport === 'http') {
-    const headers = pairs(form.headers, ':');
-    if (form.token) headers.Authorization = `Bearer ${form.token}`;
-    return { transport: 'http', name: form.name, url: form.url, headers };
+    return { transport: 'http', name: form.name, url: form.url, headers: mcpHeaders(form) };
   }
   return {
     transport: 'stdio',

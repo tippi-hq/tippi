@@ -1,4 +1,4 @@
-import type { AddMcpServer, Connector, ConnectRegistry } from '@tippi/protocol';
+import type { AddMcpServer, Connector, ConnectRegistry, ReplaceKey } from '@tippi/protocol';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/database.js';
@@ -86,7 +86,8 @@ export class McpServers {
     // With another choice, such as another data centre, an account that was signed in is not this one.
     const isElsewhere = (row: ConnectorRow) => entry.urlTemplate && httpConfig(row).url !== url;
     const now = this.deps.clock.now();
-    const here = accounts.filter((row) => !isElsewhere(row));
+    // One whose key was refused waits for `replaceKey`: this key may be another account's.
+    const here = accounts.filter((row) => !row.secret_id && !isElsewhere(row));
     const neverSignedIn = accounts.filter((row) => !hasAccount(row));
     const retry = rowToRetry(here, now) ?? rowToRetry(neverSignedIn, now);
     if (retry) return this.#connect(retry, config, headers, false);
@@ -104,6 +105,27 @@ export class McpServers {
       throw new ConnectorError(`${row.name} has no sign-in`, 'invalid');
     }
     return this.#connect(row, config, {}, false);
+  }
+
+  /** Use another key with a server, keeping the account. One the server refuses changes nothing. */
+  async replaceKey(tenantId: string, id: string, input: ReplaceKey): Promise<Connector> {
+    const row = await this.#row(tenantId, id);
+    const config = row.kind === 'mcp' ? configOf(row) : undefined;
+    if (config?.transport !== 'http' || !row.secret_id) {
+      throw new ConnectorError(`${row.name} has no key to replace`, 'invalid');
+    }
+    const isOwn = row.key === `mcp:${row.id}`;
+    if ('headers' in input !== isOwn) {
+      throw new ConnectorError(`${row.name} takes another kind of key`, 'invalid');
+    }
+    const { url, headers } =
+      'headers' in input
+        ? { url: config.url, headers: input.headers }
+        : await this.#registryRequest(row, input.inputs);
+    if (Object.keys(headers).length === 0) {
+      throw new ConnectorError(`${row.name} needs a key`, 'invalid');
+    }
+    return this.#connect(row, { ...config, url }, headers, false);
   }
 
   /** The browser came back from a sign-in. False when it didn't work out. */
@@ -191,29 +213,29 @@ export class McpServers {
   ): Promise<unknown> {
     const row = await this.#activeRow(account);
     // Read again once the connection is known to `disconnect`, which may have come first.
-    const target = async () => this.#target(await this.#activeRow(account));
+    const target = async () => {
+      const now = await this.#activeRow(account);
+      if (now.secret_id !== row.secret_id) {
+        throw new Error(`${row.name} was just given another key. Try again`);
+      }
+      return this.#target(now);
+    };
     try {
-      return await this.#clients.call(row.id, target, tool, input, signal);
+      return await this.#clients.call(connectionOf(row), target, tool, input, signal);
     } catch (error) {
       if (!(error instanceof SignInNeededError)) throw error;
-      await this.#clients.close(row.id);
-      if (row.secret_id) {
-        throw new Error(
-          `${row.name} doesn't accept its key. The user needs to disconnect it in tippi's Connectors page and connect it with another key`,
-          { cause: error },
-        );
-      }
-      this.#refusals.set(row.id, error.challenge);
+      await this.#clients.close(connectionOf(row));
+      if (!row.secret_id) this.#refusals.set(row.id, error.challenge);
       await this.#fail(row);
-      throw new Error(signInNeeded(row.name), { cause: error });
+      throw new Error(userNeeded(row), { cause: error });
     }
   }
 
   /** Let go of a server that is being disconnected. */
-  async disconnect(connectorId: string): Promise<void> {
-    this.#dropSignIn(connectorId);
-    this.#refusals.delete(connectorId);
-    await this.#clients.close(connectorId);
+  async disconnect(row: ConnectorRow): Promise<void> {
+    this.#dropSignIn(row.id);
+    this.#refusals.delete(row.id);
+    await this.#clients.close(connectionOf(row));
   }
 
   close(): Promise<void> {
@@ -261,9 +283,11 @@ export class McpServers {
         isAnswered: false,
       });
     };
+    let replaced = row;
     const saved = await transaction(this.deps.db, async (tx) => {
       // The last sign-in may have finished, or the user renamed it, since it was read.
       const current = isNew ? row : await this.#lockedRow(tx, row.tenant_id, row.id);
+      replaced = current;
       const isMoved = isMove(current);
       if (isMoved && !hasAccount(row) && hasAccount(current)) {
         throw new ConnectorError(`${row.name} was just connected. Try again`, 'conflict');
@@ -299,8 +323,19 @@ export class McpServers {
       keepSignIn();
       return next;
     });
-    if (!isNew) await this.#clients.close(row.id);
+    if (!isNew) await this.#clients.close(connectionOf(replaced));
     return { ...connectorFromRow(saved), signInUrl: signIn?.url };
+  }
+
+  /** What a registry server's entry makes of new answers, for an account there already. */
+  async #registryRequest(row: ConnectorRow, inputs: Record<string, string>) {
+    const entry = await this.deps.registry.entry(row.key.replace(/^mcp:/, ''));
+    if (!entry) throw new ConnectorError('That connector is no longer available', 'not-found');
+    const request = requestFor(entry, inputs);
+    if (entry.urlTemplate && request.url !== httpConfig(row).url) {
+      throw new ConnectorError('To use another choice, connect another account', 'invalid');
+    }
+    return request;
   }
 
   async #startSignIn(
@@ -417,7 +452,7 @@ export class McpServers {
   /** As it is now: an agent at work has its tools from before, and the user may have signed in. */
   async #activeRow({ tenant_id: tenantId, id }: ConnectorRow): Promise<ConnectorRow> {
     const row = await this.#row(tenantId, id);
-    if (row.status !== 'active') throw new Error(signInNeeded(row.name));
+    if (row.status !== 'active') throw new Error(userNeeded(row));
     return row;
   }
 
@@ -446,8 +481,14 @@ export class McpServers {
   }
 }
 
-const signInNeeded = (name: string) =>
-  `The user needs to sign in to ${name}, in tippi's Connectors page`;
+/** Another key makes another connection, so calls with the old one can't disturb the new one's. */
+const connectionOf = (row: ConnectorRow) => row.secret_id ?? row.id;
+
+/** What an agent hears when only the user can make a server take its calls again. */
+const userNeeded = ({ name, secret_id: key }: ConnectorRow) =>
+  key
+    ? `${name} doesn't accept its key. The user needs to replace it, in tippi's Connectors page`
+    : `The user needs to sign in to ${name}, in tippi's Connectors page`;
 
 function configOf(row: ConnectorRow): McpConfig {
   return parseJson(McpConfig, row.config, 'connectors.config');

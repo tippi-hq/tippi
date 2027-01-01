@@ -6,6 +6,7 @@ import type {
   ConnectRegistry,
   ConnectStarted,
   RegistryList,
+  ReplaceKey,
   Toolkit,
 } from '@tippi/protocol';
 import { z } from 'zod';
@@ -229,6 +230,11 @@ export class Connectors {
     return this.#mcp.signInAgain(tenantId, id);
   }
 
+  /** Use another key with an MCP server, keeping the account. */
+  replaceKey(tenantId: string, id: string, input: ReplaceKey): Promise<Connector> {
+    return this.#mcp.replaceKey(tenantId, id, input);
+  }
+
   finishSignIn(state: string, answer: SignInAnswer): Promise<boolean> {
     return this.#mcp.finishSignIn(state, answer);
   }
@@ -253,7 +259,8 @@ export class Connectors {
         if (!(error instanceof ComposioError && error.status === 404)) throw error;
       });
     }
-    await transaction(this.deps.db, async (tx) => {
+    // As it was when deleted: it may have got a sign-in or another key since it was read.
+    const deleted = await transaction(this.deps.db, async (tx) => {
       const deleted = await tx.db
         .deleteFrom('connectors')
         .where('tenant_id', '=', tenantId)
@@ -261,12 +268,12 @@ export class Connectors {
         .returningAll()
         .executeTakeFirst();
       await tx.db.deleteFrom('project_connectors').where('connector_id', '=', id).execute();
-      // As it was when deleted: a sign-in may have finished since it was read.
       const secrets = deleted?.kind === 'mcp' ? secretsOf(deleted) : [];
       for (const secret of secrets) await this.deps.vault.delete(tx, tenantId, secret);
+      return deleted;
     });
     // Last, so that no call can connect to it again.
-    if (row.kind === 'mcp') await this.#mcp.disconnect(row.id);
+    if (deleted?.kind === 'mcp') await this.#mcp.disconnect(deleted);
   }
 
   /**

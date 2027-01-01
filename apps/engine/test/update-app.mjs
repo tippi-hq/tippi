@@ -12,10 +12,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { removeFolder } from './run-folder.ts';
 
 const [system, stage, app, brokenApp, , ...start] = process.argv.slice(2);
 const root = resolve(import.meta.dirname, '../../..');
 const work = await mkdtemp(join(tmpdir(), 'tippi-update-'));
+process.once('exit', () => removeFolder(work));
 const port = 38_211;
 const token = randomBytes(32).toString('hex');
 let live = '';
@@ -112,5 +114,4 @@ await release(5, 5, brokenApp);
 await install(5);
 await until('it stays on its app when the new one doesn’t work', rolledBack(5, 4));
 
-await rm(work, { recursive: true, force: true });
 process.exit(0);

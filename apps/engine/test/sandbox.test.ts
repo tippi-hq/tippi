@@ -395,8 +395,8 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     sshFiles: (home: string) => Promise<string[]> = async () => [],
     added: (home: string) => string[] = () => [],
   ) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tippi-seatbelt-')));
-    const home = join(dir, 'home');
+    // Short, as is the socket's name below: macOS allows a socket's path about 104 characters.
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 's-')));
     for (const folder of ['.ssh', '.claude', '.codex', 'Documents']) {
       mkdirSync(join(home, folder), { recursive: true });
     }
@@ -643,7 +643,7 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     const address = web.address();
     const port = typeof address === 'object' && address ? address.port : 0;
     // In the project, so only the network rules stand in the way.
-    const socket = join(projects, 'W1', 'daemon.sock');
+    const socket = join(projects, 'W1', 'd.sock');
     const daemon = createSocketServer((connection) => connection.end('ok'));
     await new Promise<void>((resolve) => daemon.listen(socket, resolve));
     try {

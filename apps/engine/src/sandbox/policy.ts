@@ -27,8 +27,8 @@ export interface SandboxPolicy {
    */
   memoryFolders: string[];
   /**
-   * Folders that can't be moved or deleted: those that hold a read-only path. Moving one away
-   * and back would get round its rules, which follow the path.
+   * Folders that can't be moved or deleted. Moving away one that holds a read-only path, and back,
+   * would get round its rules, which follow the path. OpenCode's own folder holds its sign-in.
    */
   fixed: string[];
   /** Not readable, except the folders above and below: the home folder and tippi's data. */
@@ -472,6 +472,7 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
         ),
         input.projectRoot,
         ...input.addedFolders,
+        ...(openCode ? [openCodeData(input.tippiHome)] : []),
       ]),
     ],
     denied: [home, input.tippiHome, input.projectsRoot],

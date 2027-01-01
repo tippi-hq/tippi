@@ -1,4 +1,4 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId } from '../ids.js';
 
@@ -31,6 +31,7 @@ export async function prepareOpenCodeHome(tippiHome: string): Promise<Record<str
   const shell = join(home, 'shell', SHELL);
   // It holds a sign-in, so no other user of this computer may look inside.
   await mkdir(data, { recursive: true, mode: 0o700 });
+  if (!(await lstat(data)).isDirectory()) throw new Error(`${data} is a link, not a folder`);
   await Promise.all([settings, join(home, 'shell')].map((dir) => mkdir(dir, { recursive: true })));
   // Moved into place whole: another run may be starting a command with it right now.
   const partial = join(home, 'shell', newId());

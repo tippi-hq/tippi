@@ -774,6 +774,7 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
       'echo x > "$TIPPI_OPENCODE_SHELL"',
       'echo x > "$OPENCODE_CONFIG_DIR/opencode.json"',
       `cat "${home}/Library/tippi/engine.db"`,
+      'mv "$XDG_DATA_HOME" moved',
     ];
     writeFileSync(join(home, 'Library', 'tippi', 'engine.db'), 'sealed secrets');
     for (const attack of attacks) expect([attack, await may(attack)]).toEqual([attack, false]);
@@ -786,6 +787,11 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     const env = (await openCode('"$TIPPI_OPENCODE_SHELL" -c env')).stdout;
     expect(env).toContain('HOME=');
     expect(env).not.toMatch(/Bearer|OPENCODE|TIPPI|XDG_DATA_HOME|XDG_STATE_HOME/);
+
+    await sandbox.forgetOpenCode();
+    mkdirSync(join(home, 'Library', 'tippi', 'opencode'));
+    symlinkSync(home, join(home, 'Library', 'tippi', 'opencode', 'data'));
+    await expect(openCode('true')).rejects.toThrow('is a link');
   });
 });
 

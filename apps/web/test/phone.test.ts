@@ -1,3 +1,4 @@
+import type { Session } from '@tippi/protocol';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed } from 'vue';
 import { fakePreferences } from './fake-preferences.js';
@@ -42,6 +43,13 @@ describe('on a phone', () => {
     expect(tabs.value).toEqual([]);
     await close('b', 'a');
     expect(navigateTo).not.toHaveBeenCalled();
+  });
+
+  it('leaves the tabs of archived chats to the computer too', () => {
+    kept.remember({ tabs: { a: 10 } });
+    const { tabs, closeArchived } = useChatTabs();
+    closeArchived([{ id: 'a', archivedAt: 20 } as Session]);
+    expect(tabs.value).toEqual(['a']);
   });
 
   it('goes back to the chats when the one in view is deleted', async () => {

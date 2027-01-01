@@ -59,16 +59,19 @@ describe.each(DATABASE_KINDS)('app preferences (%s)', (kind) => {
     const draft = { text: 'Half a thought', filesId: null };
     await updateAppPreferences(db, systemClock, 'tenant', {
       tabs: { a: 1, b: 2 },
+      tabVisits: { a: 3, b: 4 },
       drafts: { a: draft, new: { ...draft, agentId: 'max' } },
     });
     await updateAppPreferences(db, systemClock, 'tenant', {
       tabs: { a: null, c: 3 },
+      tabVisits: { a: null, c: 5 },
       drafts: { a: null },
     });
 
     expect(await appPreferences(db, 'tenant')).toEqual({
       ...DEFAULT_APP_PREFERENCES,
       tabs: { b: 2, c: 3 },
+      tabVisits: { b: 4, c: 5 },
       drafts: { new: { ...draft, agentId: 'max' } },
     });
   });

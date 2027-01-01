@@ -44,7 +44,8 @@ struct WebView: NSViewRepresentable {
         notifications.webView = view
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
-        view.allowsBackForwardNavigationGestures = true
+        // Off, as it is by default: a swipe meant to scroll left the chat for the one before (TP-350).
+        view.allowsBackForwardNavigationGestures = false
         view.underPageBackgroundColor = .tippiBackground
         view.load(URLRequest(url: url))
         // Once in its window, take the keyboard: the page counts as looked at only with focus.

@@ -35,6 +35,8 @@ export const AppPreferences = z.object({
    * opened: the order they show in.
    */
   tabs: z.record(z.string(), Timestamp),
+  /** When each open tab was last visited (TP-350). An engine from before it leaves it out. */
+  tabVisits: z.record(z.string(), Timestamp).optional(),
   /** The projects showing their chats in the sidebar. */
   openProjects: z.record(z.string(), z.literal(true)),
   /** The project the user was last in: new chats start there. */
@@ -49,6 +51,7 @@ export type AppPreferences = z.infer<typeof AppPreferences>;
 /** Only what changed: the rest stays as the engine has it. In a list, null removes an item. */
 export const UpdateAppPreferences = AppPreferences.extend({
   tabs: z.record(z.string(), Timestamp.nullable()),
+  tabVisits: z.record(z.string(), Timestamp.nullable()),
   openProjects: z.record(z.string(), z.literal(true).nullable()),
   drafts: z.record(z.string(), SavedDraft.nullable()),
 }).partial();
@@ -60,6 +63,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   sendWith: 'enter',
   newChatAgent: 'last',
   tabs: {},
+  tabVisits: {},
   openProjects: {},
   lastProject: null,
   paneWidth: null,
@@ -78,6 +82,7 @@ export function changePreferences(
     ...kept,
     ...change,
     tabs: changeItems(kept.tabs, change.tabs),
+    tabVisits: changeItems(kept.tabVisits, change.tabVisits),
     openProjects: changeItems(kept.openProjects, change.openProjects),
     drafts: changeItems(kept.drafts, change.drafts),
   };
@@ -92,13 +97,14 @@ export function mergeChanges(
     ...first,
     ...then,
     tabs: { ...first.tabs, ...then.tabs },
+    tabVisits: { ...first.tabVisits, ...then.tabVisits },
     openProjects: { ...first.openProjects, ...then.openProjects },
     drafts: { ...first.drafts, ...then.drafts },
   };
 }
 
 function changeItems<Item>(
-  kept: Record<string, Item>,
+  kept: Record<string, Item> = {},
   change: Record<string, Item | null> = {},
 ): Record<string, Item> {
   const next = { ...kept };

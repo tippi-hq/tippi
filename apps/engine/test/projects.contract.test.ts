@@ -431,6 +431,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       drafts: { [doomed.id]: draft, [session.id]: draft },
       openProjects: { [launch.id]: true, [session.projectId]: true },
       tabs: { [doomed.id]: 1, [`project:${launch.id}`]: 2, [session.id]: 3 },
+      tabVisits: { [doomed.id]: 4, [`project:${launch.id}`]: 5, [session.id]: 6 },
       lastProject: launch.id,
     });
     await harness.db.kysely
@@ -489,6 +490,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
       drafts: { [session.id]: draft },
       openProjects: { [session.projectId]: true },
       tabs: { [session.id]: 3 },
+      tabVisits: { [session.id]: 6 },
     });
   });
 

@@ -6,7 +6,9 @@ const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ done: [] }>();
 const { update } = useSessions();
 const { attempt } = useProjectActions();
-const title = ref(props.session.title);
+/** The name may change elsewhere meanwhile: a box left as it was mustn't undo that. */
+const before = props.session.title;
+const title = ref(before);
 const input = useTemplateRef('input');
 let isDone = false;
 onMounted(() => input.value?.select());
@@ -19,7 +21,7 @@ function finish(save: boolean) {
   isDone = true;
   emit('done');
   const next = title.value.trim();
-  if (!save || !next || next === props.session.title) return;
+  if (!save || !next || next === before) return;
   attempt('That didn’t work', () => update(props.session.id, { title: next }));
 }
 </script>

@@ -65,9 +65,11 @@ export async function forgetChats(
   projectId?: string,
 ): Promise<void> {
   const gone = Object.fromEntries(chatIds.map((id) => [id, null]));
+  const goneTabs = projectId ? { ...gone, [`project:${projectId}`]: null } : gone;
   await changeStored(tx, now, tenantId, ({ lastProject }) => ({
     drafts: gone,
-    tabs: projectId ? { ...gone, [`project:${projectId}`]: null } : gone,
+    tabs: goneTabs,
+    tabVisits: goneTabs,
     openProjects: projectId ? { [projectId]: null } : {},
     lastProject: lastProject === projectId ? null : lastProject,
   }));

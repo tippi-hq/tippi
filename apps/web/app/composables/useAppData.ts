@@ -9,7 +9,7 @@ export function useAppData() {
   const { refresh: refreshAgents } = useAgents();
   const { sessions, refresh: refreshSessions, upsert, forget } = useSessions();
   const { refresh: refreshProjects, upsert: upsertProject, remove: removeProject } = useProjects();
-  const { drop: dropTabs, close: closeTab } = useChatTabs();
+  const { drop: dropTabs, close: closeTab, closeArchived } = useChatTabs();
   const { track, refresh: refreshStatus } = useChatStatus();
   const updates = useUpdates();
   const { setup: chromeSetup } = useChromeSetup();
@@ -58,13 +58,18 @@ export function useAppData() {
     ]);
   }
 
+  watch(
+    [sessions, () => pathTab(route.path)],
+    ([all, current], [, previous]) => closeArchived(all, current, previous),
+    { immediate: true },
+  );
+
   useEngineEvents((event) => {
     if (event.type === 'session') upsert(event.session);
     if (event.type === 'session.deleted') {
       forget(event.sessionId);
       // Its tab closes; when it was the chat in view, its neighbour opens.
-      const current = route.path.startsWith('/chat/') ? String(route.params.id) : undefined;
-      closeTab(event.sessionId, current).catch(failed('Couldn’t close the chat'));
+      closeTab(event.sessionId, pathTab(route.path)).catch(failed('Couldn’t close the chat'));
     }
     if (event.type === 'project') upsertProject(event.project);
     if (event.type === 'project.deleted') {

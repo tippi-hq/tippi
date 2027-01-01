@@ -14,6 +14,8 @@ const props = defineProps<{
 }>();
 
 const { update } = useSessions();
+const { close: closeTab } = useChatTabs();
+const route = useRoute();
 const toast = useToast();
 const renaming = ref(false);
 const deleting = ref(false);
@@ -55,8 +57,13 @@ function rename() {
   if (next && next !== props.session.title) act(() => update(props.session.id, { title: next }));
 }
 
+/** Its tab closes too; when it is the chat in view, its neighbour opens. */
 function archive() {
-  act(() => update(props.session.id, { archived: true }));
+  const { id } = props.session;
+  act(async () => {
+    await update(id, { archived: true });
+    await closeTab(id, pathTab(route.path));
+  });
 }
 </script>
 

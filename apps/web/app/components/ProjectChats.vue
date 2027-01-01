@@ -16,7 +16,7 @@ const archivedCount = computed(() => ofProject.value.filter((session) => session
 const chats = computed(() =>
   ofProject.value.filter((session) => (session.archivedAt !== null) === showArchived.value),
 );
-/** Whether a chat shows the dot. Archived ones don't: the project's dot in the sidebar leaves them out too. */
+/** Whether a chat shows as unread. Archived ones don't: the project's dot in the sidebar leaves them out too. */
 const isUnread = (chat: Session) => chat.archivedAt === null && showsUnread(chat, route.path);
 const agentName = (id: string) => agents.value.find((agent) => agent.id === id)?.name ?? 'Removed agent';
 const unarchive = (id: string) => attempt('Could not unarchive the chat', () => update(id, { archived: false }));
@@ -47,7 +47,7 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
     </p>
     <div v-for="chat in chats" :key="chat.id" class="tp-r flex h-11 items-center gap-3 px-3.5 text-[12.5px]">
       <NuxtLink :to="`/chat/${chat.id}`" class="flex min-w-0 flex-1 items-center gap-2 text-(--strong)">
-        <span v-if="!showArchived" class="-ms-1 flex size-3.5 shrink-0"><ChatActivityIcon :unread="isUnread(chat)" /></span>
+        <span class="-ms-1 flex size-3.5 shrink-0"><ChatActivityIcon :unread="isUnread(chat)" :archived="showArchived" /></span>
         <span class="truncate" :class="isUnread(chat) ? 'font-semibold' : 'font-medium'">{{ chat.title }}</span>
       </NuxtLink>
       <span class="truncate text-(--text-2)">{{ agentName(chat.agentId) }}</span>

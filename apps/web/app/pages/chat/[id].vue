@@ -30,7 +30,7 @@ const notificationPrompt = useNotificationPrompt();
 const scheduledJobs = useScheduledJobs();
 const { find: findProject } = useProjects();
 const lastProject = useLastProject();
-const { unarchive, dialog } = useProjectActions();
+const { unarchive } = useProjectActions();
 const appMode = usePermissionMode();
 
 const agent = ref<Agent>();
@@ -428,17 +428,7 @@ onUnmounted(() => {
           <template #right>
             <ChatActions v-if="onPhone && session" :session="session" @artifacts="listOpen = true" />
             <template v-else-if="!onPhone">
-              <UButton
-                v-if="session"
-                icon="i-tabler-folder-share"
-                color="neutral"
-                variant="ghost"
-                square
-                :disabled="projectArchived || !!streamingReply"
-                aria-label="Move this chat to another project"
-                :ui="{ leadingIcon: 'size-4' }"
-                @click="dialog = { kind: 'move', session }"
-              />
+              <MoveChatButton v-if="session" :session="session" />
               <UButton
                 icon="i-tabler-layout-sidebar-right"
                 color="neutral"

@@ -6,7 +6,8 @@ import type { Session } from '@tippi/protocol';
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ artifacts: [] }>();
 const { update } = useSessions();
-const { attempt, dialog } = useProjectActions();
+const { attempt } = useProjectActions();
+const targets = useMoveTargets(() => props.session);
 const isRenaming = ref(false);
 const isDeleting = ref(false);
 const title = ref('');
@@ -16,18 +17,11 @@ const change = (what: Parameters<typeof update>[1]) =>
 
 const items = computed<DropdownMenuItem[][]>(() => [
   [{ label: 'Artifacts', icon: 'i-tabler-file', onSelect: () => emit('artifacts') }],
-  [
-    { label: 'Rename', icon: 'i-tabler-cursor-text', onSelect: startRenaming },
-    {
-      label: 'Move to a project',
-      icon: 'i-tabler-folder-share',
-      onSelect: () => (dialog.value = { kind: 'move', session: props.session }),
-    },
-    props.session.archivedAt
-      ? { label: 'Unarchive', icon: 'i-tabler-archive-off', onSelect: () => change({ archived: false }) }
-      : { label: 'Archive', icon: 'i-tabler-archive', onSelect: () => change({ archived: true }) },
-  ],
-  [{ label: 'Delete', icon: 'i-tabler-trash', color: 'error', onSelect: () => (isDeleting.value = true) }],
+  ...chatMenu(props.session, targets.value, {
+    rename: startRenaming,
+    setArchived: (archived) => change({ archived }),
+    remove: () => (isDeleting.value = true),
+  }),
 ]);
 
 function startRenaming() {
@@ -53,6 +47,9 @@ function rename() {
       class="size-9 justify-center"
       :ui="{ leadingIcon: 'size-4.5' }"
     />
+    <template #project-leading="{ item }: { item: DropdownMenuItem }">
+      <TablerIcon :name="item.projectIcon" class="size-3.5 text-(--icon)" />
+    </template>
   </UDropdownMenu>
   <UModal v-model:open="isRenaming" title="Rename chat">
     <template #body>

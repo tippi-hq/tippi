@@ -2,13 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { z } from 'zod';
+import { SIGN_IN_PAGE_POLICY, signInPage } from '../sign-in-page/sign-in-page.js';
 
 const AUTH_URL = 'https://openrouter.ai/auth';
 const KEYS_URL = 'https://openrouter.ai/api/v1/auth/keys';
 const Exchanged = z.object({ key: z.string().min(8).max(500) });
-
-const DONE_PAGE =
-  '<!doctype html><meta charset="utf-8"><title>tippi</title><p style="font:15px system-ui;text-align:center;margin-top:20vh">You’re signed in. You can close this tab and go back to tippi.</p>';
 
 /**
  * Signs in to OpenRouter in the browser (OAuth with PKCE) and returns the API key it makes for
@@ -35,8 +33,12 @@ export async function openRouterKey(options: {
       return;
     }
     response
-      .writeHead(200, { 'content-type': 'text/html; charset=utf-8', connection: 'close' })
-      .end(DONE_PAGE);
+      .writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': SIGN_IN_PAGE_POLICY,
+        connection: 'close',
+      })
+      .end(signInPage('done'));
     code.resolve(received);
   });
   const stop = () => code.reject(signal.reason);

@@ -35,10 +35,6 @@ const connecting = shallowRef<AppToConnect>();
 const selectedId = ref<string>();
 const keyOpen = ref(false);
 const mcpOpen = ref(false);
-/** The ready-made connector waiting for what the user has to enter. */
-const entering = ref<RegistryConnector>();
-/** Apart from `entering`, which the dialog still shows while it closes. */
-const enteringOpen = ref(false);
 /** The app the user tried to connect before there was a key: connected once the key is saved. */
 const waitingForKey = ref<Toolkit>();
 
@@ -149,25 +145,15 @@ function connect(toolkit: Toolkit) {
 }
 
 function connectServer(server: RegistryConnector) {
-  if (server.inputs?.length) {
-    entering.value = server;
-    enteringOpen.value = true;
-    return;
-  }
   connecting.value = {
     name: server.name,
     brand: { logo: server.logo },
     via: 'MCP',
-    begin: async () => mcpSignIn(await tippi.connectors.connectRegistry({ registryId: server.id })),
+    asks: server.inputs?.length ? server : undefined,
+    begin: async (inputs) =>
+      mcpSignIn(await tippi.connectors.connectRegistry({ registryId: server.id, inputs })),
   };
 }
-
-const connectWithInputs = (server: RegistryConnector, inputs: Record<string, string>) =>
-  run(async () => {
-    const connector = await tippi.connectors.connectRegistry({ registryId: server.id, inputs });
-    enteringOpen.value = false;
-    await connected(connector);
-  }, `Could not connect ${server.name}`);
 
 /** Sign in to an MCP server that is in the list already. */
 function signIn(connector: Connector) {
@@ -400,21 +386,6 @@ onMounted(() => {
         <template #footer>
           <UButton label="Cancel" color="neutral" variant="ghost" @click="renaming = undefined" />
           <UButton label="Save" type="submit" form="account-label" :loading="busy" />
-        </template>
-      </UModal>
-      <UModal
-        v-model:open="enteringOpen"
-        :title="`Connect ${entering?.name}`"
-        :description="entering?.description"
-      >
-        <template #body>
-          <RegistryConnectForm
-            v-if="entering"
-            :key="entering.id"
-            :connector="entering"
-            :busy="busy"
-            @connect="(inputs) => entering && connectWithInputs(entering, inputs)"
-          />
         </template>
       </UModal>
       <UModal v-model:open="mcpOpen" title="Add an MCP server">

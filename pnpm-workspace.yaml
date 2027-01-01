@@ -7,6 +7,9 @@ overrides:
   sharp: link:./apps/engine/stubs/sharp
   # The relay client takes this from its own workspace. Keep it at the client's tag.
   "@tippi/relay-protocol": github:tippi-hq/tippi-cloud#v0.1.0&path:/packages/protocol
+  # Nuxt's build only calls find() in this package, which never loads tar. The package asks for tar 7,
+  # and known vulnerabilities in it are fixed only in tar 8, which has a different API.
+  "@mapbox/node-pre-gyp>tar": "-"
 
 # Built when installed, because tippi cloud's repo holds only their source.
 onlyBuiltDependencies:

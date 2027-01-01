@@ -116,7 +116,7 @@ export const RegistryConnector = z.object({
   logo: HttpsUrl,
   /** The tool's own company publishes this server. */
   official: z.boolean().optional(),
-  /** What the user enters, such as an API key, when the server has no sign-in of its own. */
+  /** What to ask the user first: an API key, say, or a choice such as their data centre. */
   inputs: z
     .array(
       z.object({
@@ -124,6 +124,13 @@ export const RegistryConnector = z.object({
         label: z.string(),
         helpUrl: HttpsUrl.optional(),
         secret: z.boolean(),
+        /** The answers to choose from. Without it, the user types one. */
+        options: z
+          .array(
+            z.object({ value: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/), label: z.string() }),
+          )
+          .min(1)
+          .optional(),
       }),
     )
     .optional(),
@@ -138,7 +145,7 @@ export const RegistryList = z.object({
 });
 export type RegistryList = z.infer<typeof RegistryList>;
 
-/** Connect a registry server. `inputs` go into its headers, so only what a header can carry. */
+/** Connect a registry server. `inputs` go into its headers or URL, so only what a header can carry. */
 export const ConnectRegistry = z.object({
   registryId: RegistryConnector.shape.id,
   inputs: z

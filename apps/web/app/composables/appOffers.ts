@@ -68,5 +68,9 @@ export function firstOffers(offers: readonly AppOffer[]): AppOffer[] {
   );
 }
 
+/** Whether it connects with a key or password, rather than with a sign-in in the browser. */
+export const asksForSecret = ({ inputs }: Pick<RegistryConnector, 'inputs'>) =>
+  inputs?.some((input) => input.secret) ?? false;
+
 /** The key its connected accounts have. */
 export const registryKey = ({ id }: Pick<RegistryConnector, 'id'>) => `mcp:${id}`;

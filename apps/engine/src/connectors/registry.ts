@@ -35,10 +35,22 @@ const NO_SIGN_IN_YET = new Set([
   'wise',
 ]);
 
+const PLACEHOLDER = /\{inputs\.(\w+)\}/g;
+
 /** An entry with what only the engine needs: where the server is and what each request carries. */
 const HostedEntry = RegistryConnector.extend({
-  url: z.url({ protocol: /^https$/ }),
+  url: z.url({ protocol: /^https$/ }).optional(),
+  /** Instead of `url`, for a server with an address per data centre, say. */
+  urlTemplate: z.string().startsWith('https://').optional(),
   headers: z.record(z.string(), z.string()).optional(),
+}).refine(({ url, urlTemplate, inputs }) => {
+  if (urlTemplate === undefined) return url !== undefined;
+  // Only a listed choice may decide which server gets the user's sign-in, never what they type.
+  const isChoice = (id: string | undefined) =>
+    inputs?.some((input) => input.id === id && input.options) ?? false;
+  const used = [...urlTemplate.matchAll(PLACEHOLDER)];
+  const isFilled = !/[{}]/.test(urlTemplate.replace(PLACEHOLDER, ''));
+  return url === undefined && used.length > 0 && isFilled && used.every(([, id]) => isChoice(id));
 });
 type HostedEntry = z.infer<typeof HostedEntry>;
 
@@ -152,17 +164,27 @@ function parseIndex(text: string): Loaded {
   return { categories, entries };
 }
 
-/** The entry's headers with what the user entered in place of each `{inputs.<id>}`. */
-export function headersFor(
-  entry: Pick<HostedEntry, 'headers' | 'inputs'>,
+/** The entry's URL and headers, with the user's answers in place of each `{inputs.<id>}`. */
+export function requestFor(
+  entry: Pick<HostedEntry, 'url' | 'urlTemplate' | 'headers' | 'inputs'>,
   inputs: Record<string, string>,
-): Record<string, string> {
-  const missing = (entry.inputs ?? []).find((input) => !inputs[input.id]);
-  if (missing) throw new ConnectorError(`${missing.label} is needed`, 'invalid');
-  return Object.fromEntries(
-    Object.entries(entry.headers ?? {}).map(([name, template]) => [
-      name,
-      template.replace(/\{inputs\.(\w+)\}/g, (_match, id: string) => inputs[id] ?? ''),
-    ]),
-  );
+): { url: string; headers: Record<string, string> } {
+  const answers = new Map(Object.entries(inputs));
+  for (const { id, label, options } of entry.inputs ?? []) {
+    const answer = answers.get(id);
+    if (!answer) throw new ConnectorError(`${label} is needed`, 'invalid');
+    if (options && !options.some((option) => option.value === answer)) {
+      throw new ConnectorError(`${label} has to be one of the choices`, 'invalid');
+    }
+  }
+  const fill = (template: string) =>
+    template.replace(PLACEHOLDER, (_match, id: string) => answers.get(id) ?? '');
+  const url = entry.url ?? fill(entry.urlTemplate ?? '');
+  if (!URL.canParse(url)) throw new ConnectorError('That choice has no valid address', 'invalid');
+  return {
+    url,
+    headers: Object.fromEntries(
+      Object.entries(entry.headers ?? {}).map(([name, template]) => [name, fill(template)]),
+    ),
+  };
 }

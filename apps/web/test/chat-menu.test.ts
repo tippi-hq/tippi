@@ -1,21 +1,24 @@
+import type { Project } from '@tippi/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { chatMenu, whyNotMovable } from '../app/composables/chatMenu.js';
-
-const actions = () => ({ rename: vi.fn(), move: vi.fn(), setArchived: vi.fn(), remove: vi.fn() });
+import { chatMenu, moveTargets } from '../app/composables/chatMenu.js';
 
 describe('chat menu', () => {
-  it('offers to move a chat, with Delete in a group of its own', () => {
-    const groups = chatMenu({ archivedAt: null }, actions());
+  const actions = () => ({ rename: vi.fn(), setArchived: vi.fn(), remove: vi.fn() });
+
+  it('lists the projects to move to, with Delete in a group of its own', () => {
+    const targets = [{ label: 'Website' }];
+    const groups = chatMenu({ archivedAt: null }, targets, actions());
     expect(groups.map((group) => group.map((item) => item.label))).toEqual([
-      ['Rename', 'Move to a project', 'Archive'],
+      ['Rename', 'Move to', 'Archive'],
       ['Delete'],
     ]);
+    expect(groups[0]?.[1]?.children).toBe(targets);
   });
 
   it('offers Unarchive in place of Archive for an archived chat', () => {
     const on = actions();
     const find = (archivedAt: number | null, label: string) =>
-      chatMenu({ archivedAt }, on)
+      chatMenu({ archivedAt }, [], on)
         .flat()
         .find((item) => item.label === label);
     expect(find(5, 'Archive')).toBeUndefined();
@@ -26,21 +29,45 @@ describe('chat menu', () => {
   });
 });
 
-describe('moving a chat', () => {
-  const open = { name: 'Website', archivedAt: null };
+describe('where a chat can move', () => {
+  const project = (id: string, extra: Partial<Project> = {}) =>
+    ({ id, name: id, icon: 'folder', archivedAt: null, agentIds: ['maya'], ...extra }) as Project;
+  const chat = { projectId: 'Website', agentId: 'maya' };
+  const context = { activity: undefined, agentName: 'Maya', move: vi.fn() };
+  const website = project('Website');
 
-  it('is fine in an open project with nothing running', () => {
-    expect(whyNotMovable(open, undefined)).toBeUndefined();
+  it('moves to the project picked, leaving out its own and archived ones', () => {
+    const projects = [website, project('Launch'), project('Old', { archivedAt: 5 })];
+    const move = vi.fn();
+    const targets = moveTargets(chat, { ...context, projects, move });
+    expect(targets.map((item) => item.label)).toEqual(['Launch']);
+    targets[0]?.onSelect?.(new Event('select'));
+    expect(move).toHaveBeenCalledExactlyOnceWith('Launch');
   });
 
-  it('says what it waits for', () => {
-    expect(whyNotMovable(open, 'running')).toContain('Wait for the reply to finish');
-    expect(whyNotMovable(open, 'waiting')).toContain('waiting for your answer');
+  it('can’t be a project its agent is switched off in, and says so', () => {
+    const projects = [website, project('Launch', { agentIds: [] })];
+    expect(moveTargets(chat, { ...context, projects })).toMatchObject([
+      { label: 'Launch', disabled: true, description: 'Maya is switched off here' },
+    ]);
   });
 
-  it('names the archived project first, as its chats stay put whatever they do', () => {
-    expect(whyNotMovable({ name: 'Website', archivedAt: 5 }, 'running')).toBe(
-      'Website is archived. Unarchive it to move this chat.',
+  it('says why when it can’t move, in place of the projects', () => {
+    const only = (from: Project, activity?: 'running' | 'waiting') => {
+      const targets = moveTargets(chat, {
+        ...context,
+        activity,
+        projects: [from, project('Launch')],
+      });
+      expect(targets).toMatchObject([{ type: 'label' }]);
+      return targets[0]?.label;
+    };
+    expect(only(website, 'running')).toContain('Wait for the reply to finish');
+    expect(only(website, 'waiting')).toContain('waiting for your answer');
+    // Named first, as its chats stay put whatever they do.
+    expect(only(project('Website', { archivedAt: 5 }), 'running')).toContain('Website is archived');
+    expect(moveTargets(chat, { ...context, projects: [website] })[0]?.label).toContain(
+      'no other project',
     );
   });
 });

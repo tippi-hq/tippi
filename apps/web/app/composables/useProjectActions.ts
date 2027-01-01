@@ -1,10 +1,8 @@
-import type { Project, Session } from '@tippi/protocol';
+import type { Project } from '@tippi/protocol';
 
 /** The project dialog open now, shown by ProjectDialogs in the layout. */
 export type ProjectDialog =
-  | { kind: 'create' }
-  | { kind: 'delete' | 'duplicate' | 'only-project'; project: Project }
-  | { kind: 'move'; session: Session };
+  { kind: 'create' } | { kind: 'delete' | 'duplicate' | 'only-project'; project: Project };
 
 export const useProjectDialog = () =>
   useState<ProjectDialog | undefined>('project-dialog', () => undefined);

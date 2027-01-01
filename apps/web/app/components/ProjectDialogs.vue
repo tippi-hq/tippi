@@ -10,7 +10,6 @@ const close = () => {
   <ProjectCreateModal v-if="dialog?.kind === 'create'" @close="close" />
   <ProjectDeleteModal v-else-if="dialog?.kind === 'delete'" :project="dialog.project" @close="close" />
   <ProjectDuplicateModal v-else-if="dialog?.kind === 'duplicate'" :project="dialog.project" @close="close" />
-  <MoveChatModal v-else-if="dialog?.kind === 'move'" :session="dialog.session" @close="close" />
   <UModal
     v-else-if="dialog?.kind === 'only-project'"
     :open="true"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ContextMenuItem } from '@nuxt/ui';
 import type { Session } from '@tippi/protocol';
 
 /** A chat's right-click menu, around its row (TP-279). The row itself edits the name, on `rename`. */
@@ -6,21 +7,18 @@ const props = defineProps<{ session: Session; disabled?: boolean }>();
 const emit = defineEmits<{ rename: [] }>();
 
 const { update } = useSessions();
-const { attempt, dialog } = useProjectActions();
+const { attempt } = useProjectActions();
 const { close: closeTab } = useChatTabs();
 const route = useRoute();
+const targets = useMoveTargets(() => props.session);
 const deleting = ref(false);
 /** What the closing menu hands focus to, in place of the row it came from. */
 let next: 'rename' | 'dialog' | undefined;
 
 const items = computed(() => {
-  const [manage = [], remove = []] = chatMenu(props.session, {
+  const [manage = [], remove = []] = chatMenu(props.session, targets.value, {
     rename: () => {
       next = 'rename';
-    },
-    move: () => {
-      next = 'dialog';
-      dialog.value = { kind: 'move', session: props.session };
     },
     setArchived,
     remove: () => {
@@ -52,6 +50,9 @@ function onClosed(event: Event) {
 <template>
   <UContextMenu :items="items" :disabled="disabled" :content="{ onCloseAutoFocus: onClosed }">
     <slot />
+    <template #project-leading="{ item }: { item: ContextMenuItem }">
+      <TablerIcon :name="item.projectIcon" class="size-3.5 text-(--icon)" />
+    </template>
   </UContextMenu>
   <ChatDeleteModal v-model:open="deleting" :session="session" />
 </template>

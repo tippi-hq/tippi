@@ -218,9 +218,16 @@ export default defineAppConfig({
         separator: 'mx-0 my-1 h-px bg-(--border)',
         item: 'items-center text-(--text) before:inset-0 before:rounded-[5px] data-highlighted:not-data-disabled:before:bg-(--hover) data-highlighted:not-data-disabled:text-(--text)',
         itemLeadingIcon: 'text-(--icon)',
+        itemDescription: menu.itemDescription,
       },
       variants: {
-        size: { md: { item: 'h-7 px-2 py-0 gap-2 text-[12.5px]', itemLeadingIcon: 'size-3.5' } },
+        size: {
+          md: {
+            item: 'min-h-7 px-2 py-1 gap-2 text-[12.5px]',
+            itemLeadingIcon: 'size-3.5',
+            label: 'px-2 py-1 text-[12.5px] font-normal text-(--text-2)',
+          },
+        },
       },
       compoundVariants: [
         {

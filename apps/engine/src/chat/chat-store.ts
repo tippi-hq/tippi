@@ -20,6 +20,7 @@ import { type Tx, transaction } from '../db/transaction.js';
 import type { EngineEvents } from '../events.js';
 import { newId } from '../ids.js';
 import { forgetChats } from '../preferences.js';
+import { ChatError } from './chat-error.js';
 import { LiveReplies } from './live-replies.js';
 
 /** A tool step as replies stored it in `parts` before steps had their own column. */
@@ -101,6 +102,7 @@ function sessionFromRow(row: SessionRow): Session {
     unread: Number(row.updated_at) > Number(row.seen_at),
     permissionMode: PermissionMode.nullable().parse(row.permission_mode),
     archivedAt: row.archived_at === null ? null : Number(row.archived_at),
+    pinnedAt: row.pinned_at === null ? null : Number(row.pinned_at),
   };
 }
 
@@ -180,6 +182,7 @@ export class ChatStore {
       permission_mode: null,
       archived_at: null,
       unarchived_at: null,
+      pinned_at: null,
       pending_assignment: null,
     };
     await tx.db.insertInto('sessions').values(row).execute();
@@ -189,8 +192,8 @@ export class ChatStore {
   }
 
   /**
-   * The latest chats, of one agent or project if asked, then older ones still unread, which their
-   * projects show (TP-337). Apart from them the latest archived ones: archived chats never take
+   * The latest chats, of one agent or project if asked, then older ones still unread or pinned,
+   * which their projects show (TP-337, #17). Apart from them the latest archived ones: archived chats never take
    * the place of chats in the lists, and their open tabs still know them.
    */
   async listSessions(
@@ -208,18 +211,22 @@ export class ChatStore {
       if (filter.projectId) select = select.where('project_id', '=', filter.projectId);
       return select;
     };
-    const [latest, unread, archived] = await Promise.all([
+    const [latest, kept, archived] = await Promise.all([
       chats(false).limit(LIST_LIMIT).execute(),
-      chats(false).whereRef('updated_at', '>', 'seen_at').execute(),
+      chats(false)
+        .where((eb) =>
+          eb.or([eb('updated_at', '>', eb.ref('seen_at')), eb('pinned_at', 'is not', null)]),
+        )
+        .execute(),
       chats(true).limit(LIST_LIMIT).execute(),
     ]);
-    const listed = new Map([...latest, ...unread].map((row) => [row.id, row]));
+    const listed = new Map([...latest, ...kept].map((row) => [row.id, row]));
     return [...listed.values(), ...archived].map(sessionFromRow);
   }
 
   /**
-   * Rename the chat, or archive it or bring it back. Neither is activity: the chat keeps its place
-   * and read state. Undefined if there is no such chat.
+   * Rename the chat, archive it or bring it back, or pin or unpin it. None is activity: the chat
+   * keeps its time and read state. Undefined if there is no such chat.
    */
   async updateSession(
     tenantId: string,
@@ -227,18 +234,28 @@ export class ChatStore {
     change: UpdateSession,
   ): Promise<Session | undefined> {
     return transaction(this.db, async (tx) => {
-      const current = await this.getSession(tenantId, id, tx);
+      // Held, so a chat archived and pinned at once can't end up both.
+      const current = await this.lockSession(tx, tenantId, id);
       if (!current) return undefined;
       const now = this.clock.now();
       // Archiving an archived chat keeps the time it was first archived.
       const archivedAt = change.archived ? (current.archivedAt ?? now) : null;
       const unarchiving = change.archived === false && current.archivedAt !== null;
+      const isArchived = change.archived ?? current.archivedAt !== null;
+      if (change.pinned && isArchived) {
+        throw new ChatError('This chat is archived. Unarchive it to pin it.', 'conflict');
+      }
+      const isPinned = !isArchived && (change.pinned ?? current.pinnedAt !== null);
+      const unpinning = current.pinnedAt !== null && !isPinned;
       await tx.db
         .updateTable('sessions')
         .set({
           title: change.title,
           archived_at: change.archived === undefined ? undefined : archivedAt,
-          unarchived_at: unarchiving ? now : undefined,
+          // Unpinned after a long quiet, a chat would otherwise be archived within the hour.
+          unarchived_at: unarchiving || unpinning ? now : undefined,
+          // Pinning a pinned chat keeps its place.
+          pinned_at: isPinned ? (current.pinnedAt ?? now) : null,
         })
         .where('tenant_id', '=', tenantId)
         .where('id', '=', id)

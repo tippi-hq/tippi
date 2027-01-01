@@ -3,18 +3,24 @@ import type { ChatActivity, Project, Session } from '@tippi/protocol';
 
 interface ChatMenuActions {
   rename: () => void;
+  setPinned: (pinned: boolean) => void;
   setArchived: (archived: boolean) => void;
   remove: () => void;
 }
 
 /** What every menu of a chat offers, with deleting it in a group of its own. */
 export function chatMenu(
-  session: Pick<Session, 'archivedAt'>,
+  session: Pick<Session, 'archivedAt' | 'pinnedAt'>,
   targets: ContextMenuItem[],
-  { rename, setArchived, remove }: ChatMenuActions,
+  { rename, setPinned, setArchived, remove }: ChatMenuActions,
 ): ContextMenuItem[][] {
+  const pin = session.pinnedAt
+    ? { label: 'Unpin', icon: 'i-tabler-pinned-off', onSelect: () => setPinned(false) }
+    : { label: 'Pin', icon: 'i-tabler-pin', onSelect: () => setPinned(true) };
   return [
     [
+      // An archived chat can't be pinned.
+      ...(session.archivedAt === null ? [pin] : []),
       { label: 'Rename', icon: 'i-tabler-cursor-text', onSelect: rename },
       {
         label: 'Move to',

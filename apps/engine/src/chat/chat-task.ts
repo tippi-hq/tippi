@@ -28,6 +28,7 @@ import {
 import type { StageOutcome } from '../tasks/stage-machine.js';
 import type { StoredTask, TaskStore } from '../tasks/task-store.js';
 import { requestOutcomes } from '../team/requests.js';
+import { ChatError } from './chat-error.js';
 import { type ChatStore, titleFrom, UNTITLED } from './chat-store.js';
 import type { ChatNamer } from './chat-title.js';
 import { priorCliSession } from './cli-sessions.js';
@@ -55,16 +56,6 @@ export const ARCHIVED = 'This chat is archived';
 /** What is sent meanwhile would go to the agent the user is leaving. */
 const CHANGING_HANDS =
   'Another agent takes over this chat once the reply under way is done. Wait for it, or cancel the change.';
-
-export class ChatError extends Error {
-  constructor(
-    message: string,
-    readonly code: 'not-found' | 'conflict' | 'changing-hands',
-  ) {
-    super(message);
-    this.name = 'ChatError';
-  }
-}
 
 export interface ChatDeps extends RunAgentDeps {
   events: EngineEvents;

@@ -5,8 +5,9 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { HireAgent, Message, ServerEvent } from '@tippi/protocol';
+import type { HireAgent, Message, ServerEvent, UpdateSession } from '@tippi/protocol';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -657,6 +658,30 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect((await chat.getSession(TENANT, session.id))?.archivedAt).toBe(null);
   });
 
+  it('pins a chat without it counting as activity, and never an archived one (#17)', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    const change = (what: UpdateSession) => chat.updateSession(TENANT, session.id, what);
+    const before = await chat.getSession(TENANT, session.id);
+    expect(before?.pinnedAt).toBeNull();
+
+    const pinned = await change({ pinned: true });
+    expect(pinned).toEqual({ ...before, pinnedAt: expect.any(Number) });
+    expect(events).toContainEqual({ type: 'session', session: pinned });
+    // Pinned again, or renamed, it keeps its place.
+    await sleep(2);
+    expect(await change({ pinned: true })).toEqual(pinned);
+    expect((await change({ title: 'Launch plan' }))?.pinnedAt).toBe(pinned?.pinnedAt);
+    expect((await change({ pinned: false }))?.pinnedAt).toBeNull();
+
+    await change({ pinned: true });
+    expect(await change({ archived: true })).toMatchObject({
+      archivedAt: expect.any(Number),
+      pinnedAt: null,
+    });
+    await expect(change({ pinned: true })).rejects.toThrow('Unarchive it to pin it');
+    expect(await change({ archived: false })).toMatchObject({ archivedAt: null, pinnedAt: null });
+  });
+
   it('lists archived chats apart, so they never take the place of other chats', async () => {
     await harness.db.kysely.deleteFrom('sessions').execute();
     const row = (index: number, archived: boolean) => ({
@@ -687,9 +712,14 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect(await chat.listSessions(TENANT, { agentId: 'another-agent' })).toEqual([]);
   });
 
-  it('lists every unread chat, however many newer ones there are (TP-337)', async () => {
+  it('lists every unread or pinned chat, however many newer ones there are (TP-337, #17)', async () => {
     await harness.db.kysely.deleteFrom('sessions').execute();
-    const row = (title: string, updatedAt: number, seenAt = updatedAt, archived = false) => ({
+    const row = (
+      title: string,
+      updatedAt: number,
+      seenAt = updatedAt,
+      { archived = false, pinned = false } = {},
+    ) => ({
       id: newId(),
       tenant_id: TENANT,
       project_id: 'w',
@@ -699,6 +729,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       updated_at: updatedAt,
       seen_at: seenAt,
       archived_at: archived ? 1 : null,
+      pinned_at: pinned ? 1 : null,
     });
     await harness.db.kysely
       .insertInto('sessions')
@@ -707,13 +738,15 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
         row('Newest, unread', 1000, 1),
         row('Old, unread', 20, 1),
         row('Old, read', 10),
-        row('Archived, unread', 5, 1, true),
+        row('Old, pinned', 8, 8, { pinned: true }),
+        row('Archived, unread', 5, 1, { archived: true }),
       ])
       .execute();
     const titles = (await chat.listSessions(TENANT)).map((session) => session.title);
     expect(titles.filter((title) => title !== 'Newer')).toEqual([
       'Newest, unread',
       'Old, unread',
+      'Old, pinned',
       'Archived, unread',
     ]);
     expect(await chat.listSessions(TENANT, { projectId: 'another-project' })).toEqual([]);

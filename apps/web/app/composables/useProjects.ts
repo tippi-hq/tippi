@@ -28,6 +28,17 @@ export function chatsByProject(sessions: readonly Session[]): Map<string, Sessio
   return grouped;
 }
 
+/** One project's chats with the pinned ones first, latest pin first; the rest keep their order. */
+export const pinnedFirst = (chats: readonly Session[]): Session[] =>
+  chats.toSorted((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
+
+/** Chats the sidebar shows under a project besides its pinned ones. */
+const FIRST_CHATS = 8;
+
+/** One project's chats in the sidebar: every pinned one, then the latest others. */
+export const sidebarChats = (chats: readonly Session[]): Session[] =>
+  pinnedFirst(chats).slice(0, chats.filter((chat) => chat.pinnedAt).length + FIRST_CHATS);
+
 /** Whether a chat shows as unread at `path`: the open one is marked read as it changes, so never. */
 export const showsUnread = (session: Session, path: string) =>
   session.unread && path !== `/chat/${session.id}`;

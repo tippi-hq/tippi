@@ -146,6 +146,23 @@ describe.each(DATABASE_KINDS)('auto-archive (%s)', (kind) => {
     expect(await archivedAt(stale)).toBe(now);
   });
 
+  it('never archives a pinned chat, and counts its days again once unpinned (#17)', async () => {
+    const pinned = await chatIdle(300);
+    await chat.updateSession(TENANT, pinned, { pinned: true });
+    await autoArchive.sweep(TENANT);
+    expect(await archivedAt(pinned)).toBeNull();
+
+    await chat.updateSession(TENANT, pinned, { pinned: false });
+    now += 29 * DAY;
+    // Unpinning it again changes nothing, so its days go on.
+    await chat.updateSession(TENANT, pinned, { pinned: false });
+    await autoArchive.sweep(TENANT);
+    expect(await archivedAt(pinned)).toBeNull();
+    now += 2 * DAY;
+    await autoArchive.sweep(TENANT);
+    expect(await archivedAt(pinned)).toBe(now);
+  });
+
   it('never archives a chat with a job that will run, work under way, or a question for the user', async () => {
     const withJob = await chatIdle(40);
     await job(withJob, 'active');

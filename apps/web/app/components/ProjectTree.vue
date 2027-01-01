@@ -7,9 +7,6 @@ import type { Project } from '@tippi/protocol';
  */
 const props = defineProps<{ now: number }>();
 
-/** Chats shown under a project; View all opens the rest on the project's page. */
-const FIRST_CHATS = 8;
-
 const route = useRoute();
 const { projects } = useProjects();
 const { listed, loadProject } = useSessions();
@@ -52,14 +49,15 @@ const rows = computed(() =>
     .filter((project) => project.archivedAt === null)
     .map((project) => {
       const chats = byProject.value.get(project.id) ?? [];
+      const shown = sidebarChats(chats);
       return {
         project,
         open: opened.value.has(project.id),
         current: route.path === `/projects/${project.id}`,
-        more: chats.length > FIRST_CHATS,
+        more: chats.length > shown.length,
         count: chats.length,
         unread: unreadIds.value.has(project.id),
-        chats: chats.slice(0, FIRST_CHATS).map((session) => {
+        chats: shown.map((session) => {
           const state = activity.value[session.id];
           const current = route.path === `/chat/${session.id}`;
           const unread = showsUnread(session, route.path);

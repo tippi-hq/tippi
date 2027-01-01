@@ -215,7 +215,7 @@ onMounted(() =>
       <div class="flex items-start gap-2.5 px-3.5 py-2.5">
         <UIcon name="i-tabler-info-circle" class="mt-0.5 size-3.5 shrink-0 text-(--text-3)" />
         <span class="text-[12px] leading-[17px] text-(--text-3)">
-          Never auto-archived: chats with scheduled jobs, and chats waiting on you for an approval, a permission or a browser step.
+          Never auto-archived: pinned chats, chats with scheduled jobs, and chats waiting on you for an approval, a permission or a browser step.
         </span>
       </div>
     </SettingsSection>

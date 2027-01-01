@@ -17,6 +17,10 @@ const isComplete = computed(() => props.connector.inputs?.every((input) => value
       <template v-if="input.helpUrl" #hint>
         <ULink :to="input.helpUrl" target="_blank" class="text-[12px]">Where do I find it?</ULink>
       </template>
+      <!-- A sign-in at the wrong data centre, say, ends on the other company's error page. -->
+      <template v-if="input.options && !hasSecret" #help>
+        If {{ connector.name }} shows an error after you sign in, try another choice.
+      </template>
       <USelect v-if="input.options" v-model="values[input.id]" :items="input.options" placeholder="Choose one" class="w-full" />
       <UInput
         v-else

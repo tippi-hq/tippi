@@ -1,4 +1,4 @@
-import type { Connector } from '@tippi/protocol';
+import type { Connector, RegistryConnector } from '@tippi/protocol';
 import type { TippiClient } from '@tippi/sdk';
 import { ref } from 'vue';
 import type { Brand } from './logos.js';
@@ -19,8 +19,10 @@ export interface AppToConnect {
   name: string;
   brand: Brand;
   via: 'MCP' | 'Composio';
+  /** A ready-made connector that asks the user something first, such as an API key. */
+  asks?: RegistryConnector;
   /** Asks the engine for the account; again, for a new page, when the user tries again. */
-  begin: () => Promise<StartedSignIn>;
+  begin: (answers?: Record<string, string>) => Promise<StartedSignIn>;
 }
 
 /** An MCP server that takes anyone is connected at once, with no page to sign in on. */
@@ -101,7 +103,7 @@ export function appSignIn(
   }
 
   /** Resolves to the connected account, or to nothing if the sign-in failed or was cancelled. */
-  async function start(): Promise<Connector | undefined> {
+  async function start(answers?: Record<string, string>): Promise<Connector | undefined> {
     attempt = new AbortController();
     const { signal } = attempt;
     step.value = 'opening';
@@ -111,8 +113,11 @@ export function appSignIn(
       // Trying again replaces the last attempt, which the user may have finished since.
       const last = started && (await current(started));
       if (signal.aborted) return undefined;
-      if (last?.status === 'active') return last;
-      asked = begin();
+      if (last?.status === 'active') return connected(last);
+      // The engine leaves one still pending alone, and would add another next to it.
+      if (last?.status === 'pending' && !existing.has(last.id)) await connectors.remove(last.id);
+      if (signal.aborted) return undefined;
+      asked = begin(answers);
       started = await asked;
     } catch (error) {
       if (signal.aborted) return undefined;
@@ -121,9 +126,15 @@ export function appSignIn(
       return undefined;
     }
     if (signal.aborted) return undefined;
-    if (!started.redirectUrl) return started.connector;
+    if (!started.redirectUrl) return connected(started.connector);
     show();
     return finished(started.connector.id, signal);
+  }
+
+  /** Connected without the browser: there is nothing left to cancel. */
+  function connected(connector: Connector): Connector {
+    step.value = 'ready';
+    return connector;
   }
 
   async function finished(id: string, signal: AbortSignal): Promise<Connector | undefined> {
@@ -153,17 +164,39 @@ export function appSignIn(
     return undefined;
   }
 
-  /** Gives up: closes the window and takes back the account that was being added. */
-  async function cancel() {
+  /**
+   * Gives up: closes the window and takes back the account that was being added. Resolves to that
+   * account if the user had connected it after all.
+   */
+  async function cancel(): Promise<Connector | undefined> {
     attempt.abort();
     step.value = 'cancelling';
     await browser.close();
     // Without a new page, as when trying again failed, the account is the last attempt's.
     const link = (await asked?.catch(() => undefined)) ?? started;
-    if (!link || existing?.has(link.connector.id)) return;
+    if (!link || existing?.has(link.connector.id)) return undefined;
     // The user may have finished since the last check, even after tippi stopped waiting.
     const account = await current(link);
-    if (account && account.status !== 'active') await connectors.remove(account.id);
+    if (account?.status === 'active') return account;
+    if (account) await connectors.remove(account.id);
+    return undefined;
+  }
+
+  /** Cancels, so that the user can answer differently. Resolves to what `cancel` does. */
+  async function back(): Promise<Connector | undefined> {
+    problem.value = undefined;
+    try {
+      const account = await cancel();
+      asked = undefined;
+      started = undefined;
+      step.value = 'ready';
+      return account;
+    } catch (error) {
+      // Not back to the questions: the account is still there, and going back again may work.
+      step.value = 'failed';
+      problem.value = errorMessage(error);
+      return undefined;
+    }
   }
 
   /** Stops asking, but leaves the browser window, if one opened: the sign-in may still finish. */
@@ -172,5 +205,5 @@ export function appSignIn(
     else attempt.abort();
   }
 
-  return { step, problem, start, show, cancel, leave };
+  return { step, problem, start, show, cancel, back, leave };
 }

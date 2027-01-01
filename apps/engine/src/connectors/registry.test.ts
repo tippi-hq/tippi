@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { headersFor, Registry, RegistryError } from './registry.js';
+import { Registry, RegistryError, requestFor } from './registry.js';
 
 const linear = {
   id: 'linear',
@@ -20,6 +20,23 @@ const search = {
   url: 'https://mcp.search.example/mcp',
   inputs: [{ id: 'apiKey', label: 'Search API key', secret: true }],
   headers: { Authorization: 'Bearer {inputs.apiKey}' },
+};
+const { url: _url, ...local } = linear;
+const regional = {
+  ...local,
+  id: 'regional',
+  urlTemplate: 'https://mcp.regional.{inputs.region}/mcp',
+  inputs: [
+    {
+      id: 'region',
+      label: 'Data centre',
+      secret: false,
+      options: [
+        { value: 'com', label: 'United States' },
+        { value: 'com.au', label: 'Australia' },
+      ],
+    },
+  ],
 };
 
 function setUp() {
@@ -58,7 +75,6 @@ describe('Registry', () => {
 
   it('leaves out local servers, sign-ins it can’t do and entries it can’t read', async () => {
     const { cdn, registry } = setUp();
-    const { url: _url, ...local } = linear;
     cdn.connectors = [
       { ...local, id: 'local', package: 'npm:local@1.0.0' },
       { ...linear, id: 'github' },
@@ -68,6 +84,25 @@ describe('Registry', () => {
       linear,
     ];
     expect(await ids(registry)).toEqual(['linear']);
+  });
+
+  it('offers a server whose address depends on a listed choice, and on nothing else', async () => {
+    const { cdn, registry } = setUp();
+    const typed = [{ id: 'region', label: 'Data centre', secret: false }];
+    cdn.connectors = [
+      regional,
+      { ...regional, id: 'typed', inputs: typed },
+      { ...regional, id: 'undeclared', inputs: undefined },
+      { ...regional, id: 'both', url: linear.url },
+      { ...regional, id: 'misspelt', urlTemplate: 'https://mcp.regional.{input.region}/mcp' },
+      { ...regional, id: 'half-filled', urlTemplate: `${regional.urlTemplate}/{input.region}` },
+      { ...regional, id: 'no-choice', urlTemplate: linear.url },
+      { ...regional, id: 'plain-http', urlTemplate: 'http://mcp.regional.{inputs.region}/mcp' },
+    ];
+    const { connectors } = await registry.list();
+    expect(connectors.map((connector) => connector.id)).toEqual(['regional']);
+    expect(connectors[0]?.inputs).toEqual(regional.inputs);
+    expect(connectors[0]).not.toHaveProperty('urlTemplate');
   });
 
   it('asks the CDN again only once the list is no longer fresh', async () => {
@@ -91,12 +126,28 @@ describe('Registry', () => {
   });
 });
 
-describe('headersFor', () => {
+describe('requestFor', () => {
   it('puts what the user entered into the headers, as it is', () => {
-    expect(headersFor(search, { apiKey: "a$&b$'" })).toEqual({ Authorization: "Bearer a$&b$'" });
+    expect(requestFor(search, { apiKey: "a$&b$'" })).toEqual({
+      url: search.url,
+      headers: { Authorization: "Bearer a$&b$'" },
+    });
   });
 
   it('asks for what is missing', () => {
-    expect(() => headersFor(search, {})).toThrow('Search API key is needed');
+    expect(() => requestFor(search, {})).toThrow('Search API key is needed');
+    const inputs = [{ id: 'toString', label: 'Search API key', secret: true }];
+    expect(() => requestFor({ ...search, inputs }, {})).toThrow('Search API key is needed');
+  });
+
+  it('puts the choice into the address, if it is one of those listed', () => {
+    expect(requestFor(regional, { region: 'com.au' })).toEqual({
+      url: 'https://mcp.regional.com.au/mcp',
+      headers: {},
+    });
+    expect(() => requestFor(regional, {})).toThrow('Data centre is needed');
+    expect(() => requestFor(regional, { region: 'evil.example' })).toThrow(
+      'Data centre has to be one of the choices',
+    );
   });
 });

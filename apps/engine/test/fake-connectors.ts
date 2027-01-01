@@ -190,6 +190,8 @@ export async function fakeSignInServer() {
     registered: [] as Record<string, unknown>[],
     /** Whether anyone may see its tools, and only calling one takes a sign-in. */
     listsToAnyone: false,
+    /** What it asks for when it refuses a request. */
+    scope: 'read write',
     /** What else happens while tippi registers. */
     onRegister: async () => {},
     /** What else happens while it hands out a token. */
@@ -248,7 +250,7 @@ export async function fakeSignInServer() {
     }
     if (request.headers.authorization === `Bearer ${state.token}`) return false;
     if (state.listsToAnyone && !body.includes('"tools/call"')) return false;
-    response.writeHead(401, { 'www-authenticate': 'Bearer scope="read write"' }).end();
+    response.writeHead(401, { 'www-authenticate': `Bearer scope="${state.scope}"` }).end();
     return true;
   };
   return { ...(await fakeMcpServer(answer)), state };

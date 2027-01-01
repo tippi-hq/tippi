@@ -23,7 +23,10 @@ function setup(existing: Connector[] = []) {
   const engine = { status: 'pending' as Connector['status'] };
   const connectors = {
     list: vi.fn(async () => existing),
-    connect: vi.fn(async () => ({ connector: connector('pending'), redirectUrl: URL })),
+    connect: vi.fn(async (_answers?: Record<string, string>) => ({
+      connector: connector('pending'),
+      redirectUrl: URL,
+    })),
     refresh: vi.fn(async () => [connector(engine.status)]),
     remove: vi.fn(async () => {}),
   };
@@ -76,6 +79,9 @@ describe('signing in to an app', () => {
     const signIn = appSignIn(connectors, browser, async () => mcpSignIn(connector('active')));
     expect(await signIn.start()).toMatchObject({ status: 'active' });
     expect(browser.open).not.toHaveBeenCalled();
+    // Nor is there anything to cancel once its dialog closes.
+    await signIn.leave();
+    expect(browser.close).not.toHaveBeenCalled();
   });
 
   it('opens the same page again, and ignores the window it replaced', async () => {
@@ -210,6 +216,56 @@ describe('signing in to an app', () => {
     await signIn.start();
     await signIn.cancel();
     expect(connectors.remove).toHaveBeenCalledExactlyOnceWith(connector('failed').id);
+  });
+
+  it('takes the account back before the user answers differently, then starts anew', async () => {
+    const { engine, connectors, browser, signIn } = setup();
+    const first = signIn.start({ region: 'in' });
+    await vi.advanceTimersByTimeAsync(0);
+    await signIn.back();
+    expect(signIn.step.value).toBe('ready');
+    expect(browser.close).toHaveBeenCalledOnce();
+    expect(connectors.remove).toHaveBeenCalledExactlyOnceWith(connector('pending').id);
+
+    const second = signIn.start({ region: 'us' });
+    engine.status = 'active';
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(await first).toBeUndefined();
+    expect(await second).toMatchObject({ status: 'active' });
+    expect(connectors.connect.mock.calls).toEqual([[{ region: 'in' }], [{ region: 'us' }]]);
+  });
+
+  it('has nothing left to take back after going back', async () => {
+    const { connectors, signIn } = setup();
+    void signIn.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await signIn.back();
+    await signIn.cancel();
+    expect(connectors.remove).toHaveBeenCalledOnce();
+  });
+
+  it('gives the account if the user had finished connecting it before going back', async () => {
+    const { engine, connectors, signIn } = setup();
+    void signIn.start();
+    await vi.advanceTimersByTimeAsync(0);
+    engine.status = 'active';
+    expect(await signIn.back()).toMatchObject({ status: 'active' });
+    expect(connectors.remove).not.toHaveBeenCalled();
+  });
+
+  it('leaves no account behind when going back failed and the user starts again', async () => {
+    const { connectors, signIn } = setup();
+    void signIn.start({ region: 'in' });
+    await vi.advanceTimersByTimeAsync(0);
+    connectors.remove.mockRejectedValueOnce(new Error('offline'));
+    expect(await signIn.back()).toBeUndefined();
+    expect(signIn.step.value).toBe('failed');
+    expect(signIn.problem.value).toBe('offline');
+
+    void signIn.start({ region: 'us' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connectors.remove).toHaveBeenCalledTimes(2);
+    expect(connectors.connect).toHaveBeenLastCalledWith({ region: 'us' });
   });
 
   it('is cancelling until the account is gone, however slow that is', async () => {

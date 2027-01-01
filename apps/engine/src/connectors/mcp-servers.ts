@@ -20,7 +20,7 @@ import {
   SignInNeededError,
 } from './mcp-clients.js';
 import type { SignInAnswer, StartedSignIn } from './mcp-sign-in.js';
-import { headersFor, type Registry } from './registry.js';
+import { type Registry, requestFor } from './registry.js';
 import { connectorFromRow, freeLabel, McpConfig, rowToRetry, SIGN_IN_WINDOW_MS } from './rows.js';
 
 /** Where a sign-in sends the browser back to. */
@@ -76,15 +76,23 @@ export class McpServers {
   async connectRegistry(tenantId: string, input: ConnectRegistry): Promise<Connector> {
     const entry = await this.deps.registry.entry(input.registryId);
     if (!entry) throw new ConnectorError('That connector is no longer available', 'not-found');
-    const headers = headersFor(entry, input.inputs ?? {});
+    const { url, headers } = requestFor(entry, input.inputs ?? {});
     const key = `mcp:${entry.id}`;
     const accounts = await this.#rows(tenantId)
       .where('key', '=', key)
       .orderBy('created_at')
       .execute();
-    const config: McpConfig = { transport: 'http', url: entry.url, logo: entry.logo };
-    const retry = rowToRetry(accounts, this.deps.clock.now());
-    if (retry) return this.#connect(retry, config, headers, false);
+    const config: McpConfig = { transport: 'http', url, logo: entry.logo };
+    // With another choice, such as another data centre, an account that was signed in is not this one.
+    const isElsewhere = (row: ConnectorRow) => entry.urlTemplate && httpConfig(row).url !== url;
+    const retry = rowToRetry(
+      accounts.filter((row) => !isElsewhere(row) || !hasAccount(row)),
+      this.deps.clock.now(),
+    );
+    if (retry) {
+      if (isElsewhere(retry)) this.#refusals.delete(retry.id);
+      return this.#connect(retry, config, headers, false);
+    }
     const label = freeLabel(accounts.map((account) => account.label));
     const row = this.#newRow(tenantId, { id: newId(), key, name: entry.name, label, config });
     return this.#connect(row, config, headers, true);
@@ -253,15 +261,21 @@ export class McpServers {
     const saved = await transaction(this.deps.db, async (tx) => {
       // The last sign-in may have finished, or the user renamed it, since it was read.
       const current = isNew ? row : await this.#lockedRow(tx, row.tenant_id, row.id);
+      const isMoved =
+        !isNew && config.transport === 'http' && httpConfig(current).url !== config.url;
+      if (isMoved && !hasAccount(row) && hasAccount(current)) {
+        throw new ConnectorError(`${row.name} was just connected. Try again`, 'conflict');
+      }
+      const wasSignedIn = (!isNew && !isMoved && hasAccount(current)) || undefined;
       const next: ConnectorRow = {
         ...current,
         status: signIn ? 'pending' : 'active',
-        config: JSON.stringify({ ...config, signInId: undefined }),
+        config: JSON.stringify({ ...config, signInId: undefined, wasSignedIn }),
         secret_id: hasValues
           ? await this.deps.vault.put(tx, row.tenant_id, JSON.stringify(values))
           : null,
         // While the user signs in again, what it could do before is still worth showing.
-        permissions: signIn ? current.permissions : JSON.stringify(permissions),
+        permissions: signIn && !isMoved ? current.permissions : JSON.stringify(permissions),
         updated_at: now,
       };
       // After the new one is saved, as in `finishSignIn`.
@@ -446,6 +460,13 @@ function targetOf(config: McpConfig, values: Record<string, string>): McpTarget 
   return config.transport === 'http'
     ? { transport: 'http', url: config.url, headers: values }
     : { transport: 'stdio', command: config.command, args: config.args, env: values };
+}
+
+/** The user has been let in with it, so it stands for their account on that server. */
+function hasAccount(row: ConnectorRow): boolean {
+  const config = configOf(row);
+  const wasSignedIn = config.transport === 'http' && config.wasSignedIn === true;
+  return wasSignedIn || secretsOf(row).length > 0;
 }
 
 /** Its vault entries, to delete with it. */

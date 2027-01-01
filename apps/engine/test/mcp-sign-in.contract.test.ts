@@ -382,6 +382,85 @@ describe.each(DATABASE_KINDS)('ready-made MCP connectors (%s)', (kind) => {
     await expect(lookup()).rejects.toThrow("Tracker doesn't accept its key");
   });
 
+  describe('with an address per data centre', () => {
+    let other: typeof server;
+    const choose = ({ url }: { url: string }) =>
+      connectors.connectRegistry(TENANT, {
+        registryId: 'tracker',
+        inputs: { region: new URL(url).port },
+      });
+
+    beforeEach(async () => {
+      other = await fakeSignInServer();
+      const { port, origin } = new URL(server.url);
+      const options = [
+        { value: port, label: 'Here' },
+        { value: new URL(other.url).port, label: 'There' },
+      ];
+      entry = {
+        url: undefined,
+        urlTemplate: server.url.replace(origin, origin.replace(port, '{inputs.region}')),
+        inputs: [{ id: 'region', label: 'Data centre', secret: false, options }],
+      };
+    });
+
+    afterEach(() => other.close());
+
+    it('signs in at the one chosen, and at another if the first was wrong', async () => {
+      await expect(choose({ url: 'http://localhost:1' })).rejects.toThrow(
+        'Data centre has to be one of the choices',
+      );
+      const wrong = await choose(other);
+      expect(wrong).toMatchObject({ status: 'pending', detail: other.url });
+      expect(await signInAt(wrong.signInUrl, { code: undefined })).toBe(false);
+
+      const right = await choose(server);
+      expect(right).toMatchObject({ id: wrong.id, detail: server.url });
+      expect(await signInAt(right.signInUrl)).toBe(true);
+      expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
+    });
+
+    it('forgets what the first one asked for', async () => {
+      other.state.listsToAnyone = true;
+      const wrong = await choose(other);
+      expect(wrong.status).toBe('active');
+      await expect(lookup()).rejects.toThrow('The user needs to sign in to Tracker');
+      const right = await choose(server);
+      expect(right).toMatchObject({ id: wrong.id, status: 'pending', detail: server.url });
+      expect(await signInAt(right.signInUrl)).toBe(true);
+    });
+
+    it('keeps an account whose sign-in ended when another is added elsewhere', async () => {
+      const first = await choose(server);
+      await signInAt(first.signInUrl);
+      Object.assign(server.state, { token: 'revoked', refreshToken: 'revoked' });
+      await expect(lookup()).rejects.toThrow('The user needs to sign in to Tracker');
+
+      const second = await choose(other);
+      expect(second).toMatchObject({ label: 'Account 2', detail: other.url });
+      expect(second.id).not.toBe(first.id);
+      // Signing in again was started and left, so for now it has no sign-in at all.
+      const again = await choose(server);
+      expect(again).toMatchObject({ id: first.id, detail: server.url });
+      expect(await signInAt(again.signInUrl, { code: undefined })).toBe(false);
+      await connectors.remove(TENANT, second.id);
+      expect((await choose(other)).id).not.toBe(first.id);
+      expect(await choose(server)).toMatchObject({ id: first.id, detail: server.url });
+    });
+
+    it('doesn’t move an account that was signed in to meanwhile', async () => {
+      const left = await choose(server);
+      expect(await signInAt(left.signInUrl, { code: undefined })).toBe(false);
+      other.state.onRegister = async () => {
+        const { id, signInUrl } = await choose(server);
+        expect(id).toBe(left.id);
+        expect(await signInAt(signInUrl)).toBe(true);
+      };
+      await expect(choose(other)).rejects.toThrow('Tracker was just connected. Try again');
+      expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
+    });
+  });
+
   it('keeps the master key when a key replaces the only sign-in, in case saving fails', async () => {
     const { id, signInUrl } = await connect();
     await signInAt(signInUrl);

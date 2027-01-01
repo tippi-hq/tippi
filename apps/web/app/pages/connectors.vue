@@ -154,20 +154,33 @@ function connectServer(server: RegistryConnector) {
     enteringOpen.value = true;
     return;
   }
+  signInToServer(server);
+}
+
+function signInToServer(server: RegistryConnector, inputs?: Record<string, string>) {
   connecting.value = {
     name: server.name,
     brand: { logo: server.logo },
     via: 'MCP',
-    begin: async () => mcpSignIn(await tippi.connectors.connectRegistry({ registryId: server.id })),
+    begin: async () =>
+      mcpSignIn(await tippi.connectors.connectRegistry({ registryId: server.id, inputs })),
   };
 }
 
-const connectWithInputs = (server: RegistryConnector, inputs: Record<string, string>) =>
-  run(async () => {
+function connectWithInputs(server: RegistryConnector, inputs: Record<string, string>) {
+  // Without a key there may be a sign-in. Its dialog adds the account, so that cancelling a wrong
+  // choice, such as another data centre, takes it back.
+  if (!server.inputs?.some((input) => input.secret)) {
+    enteringOpen.value = false;
+    signInToServer(server, inputs);
+    return;
+  }
+  return run(async () => {
     const connector = await tippi.connectors.connectRegistry({ registryId: server.id, inputs });
     enteringOpen.value = false;
     await connected(connector);
   }, `Could not connect ${server.name}`);
+}
 
 /** Sign in to an MCP server that is in the list already. */
 function signIn(connector: Connector) {

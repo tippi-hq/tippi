@@ -20,6 +20,8 @@ export const McpConfig = z.discriminatedUnion('transport', [
     logo: z.string().optional(),
     /** Vault entry with the user's sign-in to the server. */
     signInId: z.string().optional(),
+    /** The user was signed in here before, though the sign-in itself is gone. */
+    wasSignedIn: z.boolean().optional(),
   }),
   z.object({ transport: z.literal('stdio'), command: z.string(), args: z.array(z.string()) }),
 ]);

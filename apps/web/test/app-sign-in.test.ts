@@ -79,6 +79,9 @@ describe('signing in to an app', () => {
     const signIn = appSignIn(connectors, browser, async () => mcpSignIn(connector('active')));
     expect(await signIn.start()).toMatchObject({ status: 'active' });
     expect(browser.open).not.toHaveBeenCalled();
+    // Nor is there anything to cancel once its dialog closes.
+    await signIn.leave();
+    expect(browser.close).not.toHaveBeenCalled();
   });
 
   it('opens the same page again, and ignores the window it replaced', async () => {
@@ -232,27 +235,37 @@ describe('signing in to an app', () => {
     expect(connectors.connect.mock.calls).toEqual([[{ region: 'in' }], [{ region: 'us' }]]);
   });
 
-  it('connects the next answer too when the first sign-in finished as the user went back', async () => {
-    const { engine, connectors, signIn } = setup();
-    void signIn.start({ region: 'in' });
-    await vi.advanceTimersByTimeAsync(0);
-    engine.status = 'active';
-    await signIn.back();
-    expect(connectors.remove).not.toHaveBeenCalled();
-    void signIn.start({ region: 'us' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connectors.connect).toHaveBeenLastCalledWith({ region: 'us' });
-  });
-
-  it('can still take the account back after going back failed', async () => {
+  it('has nothing left to take back after going back', async () => {
     const { connectors, signIn } = setup();
     void signIn.start();
     await vi.advanceTimersByTimeAsync(0);
-    connectors.remove.mockRejectedValueOnce(new Error('offline'));
-    await expect(signIn.back()).rejects.toThrow('offline');
-    expect(signIn.step.value).toBe('ready');
+    await signIn.back();
     await signIn.cancel();
+    expect(connectors.remove).toHaveBeenCalledOnce();
+  });
+
+  it('gives the account if the user had finished connecting it before going back', async () => {
+    const { engine, connectors, signIn } = setup();
+    void signIn.start();
+    await vi.advanceTimersByTimeAsync(0);
+    engine.status = 'active';
+    expect(await signIn.back()).toMatchObject({ status: 'active' });
+    expect(connectors.remove).not.toHaveBeenCalled();
+  });
+
+  it('leaves no account behind when going back failed and the user starts again', async () => {
+    const { connectors, signIn } = setup();
+    void signIn.start({ region: 'in' });
+    await vi.advanceTimersByTimeAsync(0);
+    connectors.remove.mockRejectedValueOnce(new Error('offline'));
+    expect(await signIn.back()).toBeUndefined();
+    expect(signIn.step.value).toBe('failed');
+    expect(signIn.problem.value).toBe('offline');
+
+    void signIn.start({ region: 'us' });
+    await vi.advanceTimersByTimeAsync(0);
     expect(connectors.remove).toHaveBeenCalledTimes(2);
+    expect(connectors.connect).toHaveBeenLastCalledWith({ region: 'us' });
   });
 
   it('is cancelling until the account is gone, however slow that is', async () => {

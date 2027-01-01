@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Connector } from '@tippi/protocol';
+import type { ComponentPublicInstance } from 'vue';
 
 /**
  * Connecting an app (J8): asks for what it needs, such as a data centre, says the browser takes
@@ -72,16 +73,17 @@ const promises = computed(() => {
 });
 
 async function open() {
-  if (!isAnswered.value) return;
-  const account = await start(asks && { ...answers.value });
-  // An attempt the user went back from ends too, perhaps after the next one has.
-  if (!account) return;
-  done.value = account;
-  setTimeout(close, DONE_MS);
+  // Enter and a click can both come before the button is disabled.
+  if (!isAnswered.value || done.value || (step.value !== 'ready' && step.value !== 'failed')) return;
+  finish(await start(asks && { ...answers.value }));
 }
 
-function cancelFailed(error: unknown) {
-  toast.add({ title: `Could not cancel ${props.app.name}`, description: errorMessage(error), color: 'error' });
+let closing: ReturnType<typeof setTimeout> | undefined;
+/** An attempt the user went back from gives no account, perhaps after the next one has. */
+function finish(account: Connector | undefined) {
+  if (!account || done.value) return;
+  done.value = account;
+  closing = setTimeout(close, DONE_MS);
 }
 
 async function close() {
@@ -94,21 +96,28 @@ async function close() {
   try {
     await cancel();
   } catch (error) {
-    cancelFailed(error);
+    toast.add({ title: `Could not cancel ${props.app.name}`, description: errorMessage(error), color: 'error' });
   }
   emit('cancelled');
 }
 
-/** Starts the keyboard on the first question, not on the help link before it. */
-function focusQuestion(event: Event) {
-  if (!asks || !(event.target instanceof HTMLElement)) return;
-  const question = event.target.querySelector<HTMLElement>('input, [role="combobox"]');
+const form = useTemplateRef<ComponentPublicInstance>('form');
+/** Puts the keyboard on the first question, not on the help link before it. */
+function focusQuestion(event?: Event) {
+  const question = (form.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>('input, [role="combobox"]');
   if (!question) return;
-  event.preventDefault();
+  event?.preventDefault();
   question.focus();
 }
+// The questions were disabled or gone meanwhile, which took the keyboard off them.
+watch(step, (now) => {
+  if (now === 'ready' && !done.value) focusQuestion();
+}, { flush: 'post' });
 
-onBeforeUnmount(leave);
+onBeforeUnmount(() => {
+  clearTimeout(closing);
+  return leave();
+});
 </script>
 
 <template>
@@ -149,6 +158,7 @@ onBeforeUnmount(leave);
           <template v-else>
             <RegistryConnectForm
               v-if="asks"
+              ref="form"
               v-model="answers"
               :connector="asks"
               :disabled="step === 'opening'"
@@ -187,7 +197,7 @@ onBeforeUnmount(leave);
           variant="ghost"
           size="md"
           block
-          @click="back().catch(cancelFailed)"
+          @click="back().then(finish)"
         />
         <UButton
           v-else

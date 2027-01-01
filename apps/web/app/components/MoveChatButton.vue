@@ -9,7 +9,7 @@ const targets = useMoveTargets(() => props.session);
 
 <template>
   <UDropdownMenu :items="targets" :content="{ align: 'end' }" :ui="{ content: 'w-56' }">
-    <UTooltip text="Move to another project">
+    <UTooltip text="Move to another project" ignore-non-keyboard-focus>
       <UButton
         icon="i-tabler-folder-share"
         color="neutral"

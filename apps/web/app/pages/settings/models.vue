@@ -11,13 +11,13 @@ import {
   SOURCE_NAMES,
   SubscriptionSourceKind,
 } from '@tippi/protocol';
-import { ACCOUNT_NAMES } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, subscriptionsOn } from '~/composables/useSignIn';
 
 type Subscription = (typeof SubscriptionSourceKind.options)[number];
 type Local = (typeof LocalSourceKind.options)[number];
 
 /** The command each subscription's app installs, as the user would type it. */
-const COMMANDS: Record<Subscription, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'agy' };
+const COMMANDS: Record<Subscription, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'agy', opencode: 'opencode' };
 const CODEX_POLL_MS = 1000;
 
 const tippi = useTippi();
@@ -40,8 +40,9 @@ const added = (kind: string) => sources.value.find((source) => source.kind === k
 const found = (kind: string) => detected.value.find((each) => each.kind === kind);
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
+const offered = subscriptionsOn(document.documentElement.dataset.shell);
 const subscriptions = computed(() =>
-  SubscriptionSourceKind.options.map((kind) => {
+  offered.map((kind) => {
     const source = added(kind);
     const tool = found(kind);
     const progress = settingUp.value === kind ? setup.value : undefined;
@@ -166,7 +167,7 @@ function toggleLocal(kind: Local, on: boolean) {
 
 onMounted(async () => {
   try {
-    const unfinished = await running(SubscriptionSourceKind.options);
+    const unfinished = await running(offered);
     if (unfinished) setUp(unfinished);
     await Promise.all([look(), loadModels(), refreshAgents(), loadRoles()]);
     const entries = await Promise.all(agents.value.map(async (agent) => [agent.id, await tippi.agents.usage(agent.id)] as const));

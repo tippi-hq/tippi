@@ -292,7 +292,8 @@ export class Engine {
       `vault-${install.installId}`,
       clock,
     );
-    const models = new ModelStore(db, vault, clock);
+    const sandbox = createSandbox(config, db, events);
+    const models = new ModelStore(db, vault, clock, sandbox);
     let roleList: Promise<readonly Role[]> | undefined;
     const roles = () => {
       // A failed read is not cached, so fixing the files and asking again works.
@@ -350,7 +351,6 @@ export class Engine {
         ? new CodexDownload(join(config.home, 'tools', 'codex'))
         : undefined;
     const codex = options.codex ?? new CodexInstall({ download });
-    const sandbox = createSandbox(config, db, events);
     sandbox
       .stopLeftovers()
       .catch((error: unknown) => log.warn('sandbox.leftovers_failed', { error: String(error) }));

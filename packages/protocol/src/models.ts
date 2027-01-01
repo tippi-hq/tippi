@@ -9,7 +9,7 @@ export const ApiKeySourceKind = z.enum([
   'openai-compatible',
 ]);
 export const LocalSourceKind = z.enum(['ollama', 'lmstudio', 'llamacpp']);
-export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity']);
+export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity', 'opencode']);
 export const ModelSourceKind = z.union([ApiKeySourceKind, LocalSourceKind, SubscriptionSourceKind]);
 export type ModelSourceKind = z.infer<typeof ModelSourceKind>;
 
@@ -26,6 +26,7 @@ export const SOURCE_NAMES: Record<ModelSourceKind, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
+  opencode: 'OpenCode',
 };
 
 /** OpenCode Zen's address: a key for it is saved as an OpenAI-compatible source (MOD-1). */

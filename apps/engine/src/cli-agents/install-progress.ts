@@ -38,6 +38,8 @@ export function installerDownload(kind: CliAgentKind): InstallDownload {
         ? { folder: join(windows, 'antigravity', 'staging'), pattern: 'agy*', bytes: 335 * MB }
         : { folder: join(home, '.cache/antigravity/staging'), pattern: 'agy*', bytes: 125 * MB };
     }
+    case 'opencode':
+      return { folder: tmpdir(), pattern: 'opencode_install_*/cli-*', bytes: 125 * MB };
   }
 }
 

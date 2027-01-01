@@ -15,6 +15,7 @@ import { parseJson } from '../db/json.js';
 import type { Database, ModelSourceRow } from '../db/schema.js';
 import { transaction } from '../db/transaction.js';
 import { newId } from '../ids.js';
+import type { SignInSandbox } from '../sandbox/sandbox.js';
 import type { Vault } from '../secrets/vault.js';
 import { DEFAULT_BASE_URLS } from './catalog.js';
 import { listModels } from './discovery.js';
@@ -75,6 +76,7 @@ export class ModelStore {
     private readonly db: Db,
     private readonly vault: Vault,
     private readonly clock: Clock,
+    private readonly sandbox: SignInSandbox,
   ) {}
 
   async listSources(tenantId: string): Promise<ModelSource[]> {
@@ -97,7 +99,7 @@ export class ModelStore {
     signal?: AbortSignal,
   ): Promise<ModelSource> {
     const { apiKey, baseUrl } = connectionOf(input);
-    const offered = await listModels(input.kind, baseUrl, apiKey);
+    const offered = await this.#offered(input.kind, baseUrl, apiKey);
     signal?.throwIfAborted();
     const defaultModelId = 'apiKey' in input ? input.defaultModelId : undefined;
     if (defaultModelId && !offered.some((model) => model.id === defaultModelId)) {
@@ -147,18 +149,18 @@ export class ModelStore {
   /** The models a source would offer, checked without saving it (MOD-1). */
   async verify(input: AddModelSource): Promise<AvailableModel[]> {
     const { apiKey, baseUrl } = connectionOf(input);
-    return listModels(input.kind, baseUrl, apiKey);
+    return this.#offered(input.kind, baseUrl, apiKey);
   }
 
   async removeSource(tenantId: string, id: string): Promise<void> {
-    await transaction(this.db, async (tx) => {
+    const removed = await transaction(this.db, async (tx) => {
       const row = await tx.db
         .selectFrom('model_sources')
         .selectAll()
         .where('tenant_id', '=', tenantId)
         .where('id', '=', id)
         .executeTakeFirst();
-      if (!row) return;
+      if (!row) return undefined;
       if (row.secret_id) await this.vault.delete(tx, tenantId, row.secret_id);
       await tx.db.deleteFrom('model_sources').where('id', '=', id).execute();
       if ((await this.#defaultModel(tx.db, tenantId))?.sourceId === id) {
@@ -187,12 +189,18 @@ export class ModelStore {
             .execute();
         }
       }
+      return row.kind;
     });
+    // tippi keeps this sign-in itself. The other CLIs' are the user's own, and stay.
+    if (removed === 'opencode') {
+      const { signOutOfOpenCode } = await import('../cli-agents/opencode.js');
+      await signOutOfOpenCode(this.sandbox);
+    }
   }
 
   async models(tenantId: string, sourceId: string): Promise<AvailableModel[]> {
     const connection = await this.#connection(tenantId, sourceId);
-    return listModels(connection.kind, connection.baseUrl, connection.apiKey);
+    return this.#offered(connection.kind, connection.baseUrl, connection.apiKey);
   }
 
   /** For a hire that names no models: the default model, else the first model of the first source. */
@@ -225,6 +233,28 @@ export class ModelStore {
       kind: connection.kind,
       model: await languageModel(connection, choice.modelId),
     };
+  }
+
+  /** A subscription's models come from its own CLI. */
+  async #offered(
+    kind: ModelSource['kind'],
+    baseUrl: string | null,
+    apiKey: string | undefined,
+  ): Promise<AvailableModel[]> {
+    switch (kind) {
+      case 'opencode': {
+        const { openCodeModels } = await import('../cli-agents/opencode.js');
+        return openCodeModels(this.sandbox);
+      }
+      case 'claude-code':
+      case 'codex':
+      case 'antigravity': {
+        const { cliModels } = await import('../cli-agents/cli-agents.js');
+        return cliModels(kind);
+      }
+      default:
+        return listModels(kind, baseUrl, apiKey);
+    }
   }
 
   async #defaultModel(db: Kysely<Database>, tenantId: string): Promise<ModelChoice | undefined> {

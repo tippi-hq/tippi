@@ -46,6 +46,7 @@ export async function languageModel(
     case 'claude-code':
     case 'codex':
     case 'antigravity':
+    case 'opencode':
       throw new Error(`${source.name} is not available as a model yet`);
   }
 }

@@ -7,8 +7,11 @@ import { promisify } from 'node:util';
 import type { McpServer } from '@agentclientprotocol/sdk';
 import type { AvailableModel } from '@tippi/protocol';
 import { COMPUTER } from '../platform.js';
+import { GRANT_SERVER_NAME } from './tool-grants.js';
 
-export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity';
+const run = promisify(execFile);
+
+export type CliAgentKind = 'claude-code' | 'codex' | 'antigravity' | 'opencode';
 
 export interface CliLaunch {
   command: string;
@@ -18,6 +21,8 @@ export interface CliLaunch {
   mcpServers: McpServer[];
   /** Where the CLI is installed, readable in its sandboxed runs. */
   readable: string[];
+  /** For a CLI told its model in the session: which of those it offers there. */
+  model?: (offered: readonly string[]) => string;
 }
 
 /**
@@ -38,6 +43,7 @@ export const CLI_NAMES: Record<CliAgentKind, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
+  opencode: 'OpenCode',
 };
 
 /**
@@ -52,10 +58,13 @@ function searchPath(): string[] {
     join(home, '.claude', 'local'),
     ...(process.platform === 'win32'
       ? [join(process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'agy', 'bin')]
-      : ['/opt/homebrew/bin', '/usr/local/bin']),
+      : [openCodeBin(), '/opt/homebrew/bin', '/usr/local/bin']),
   ];
   return [...new Set([...fromEnv, ...common])];
 }
+
+/** Where OpenCode's installer puts the command. */
+const openCodeBin = () => join(homedir(), '.opencode', 'bin');
 
 /** The environment for running a CLI outside a sandbox: the user's own, without tippi's settings. */
 export function cliEnv(): NodeJS.ProcessEnv {
@@ -176,6 +185,99 @@ export async function launchSpec(
         readable: [await installFolder(agy)],
       };
     }
+    case 'opencode': {
+      const opencode = await openCodePath();
+      if (!opencode) throw new CliMissingError(kind);
+      const settings = ownTools ? await openCodeSettings() : undefined;
+      return {
+        command: opencode,
+        args: ['acp'],
+        env: {
+          OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeConfig(mcpServers, ownTools)),
+          ...(settings ? { OPENCODE_CONFIG_DIR: settings } : {}),
+          // Settings can name commands to run, so an agent that may not run any gets none of them.
+          ...(ownTools ? {} : { OPENCODE_CONFIG_PROJECT_DISABLE: '1' }),
+        },
+        mcpServers: [],
+        readable: [await installFolder(opencode)],
+        model: (offered) => model || startingOpenCodeModel(offered),
+      };
+    }
+  }
+}
+
+/** The oldest OpenCode whose `acp` and settings work the way tippi uses them. */
+const OPENCODE_VERSION = '2.7.0';
+
+/** The first new enough: an old one on PATH mustn't hide the one we installed. */
+export async function openCodePath(): Promise<string | undefined> {
+  // Not on Windows yet: its sandbox can't give OpenCode a home of its own.
+  if (process.platform === 'win32') return undefined;
+  for (const path of [await which('opencode'), join(openCodeBin(), 'opencode')]) {
+    if (path && (await isAtLeast(path, OPENCODE_VERSION))) return path;
+  }
+  return undefined;
+}
+
+/** The user's own OpenCode settings, if they have any. By real path: dotfiles are often links. */
+function openCodeSettings(): Promise<string | undefined> {
+  return realpath(join(homedir(), '.config', 'opencode')).catch(() => undefined);
+}
+
+/** One of Zen's free models, for who has no Go subscription: the others may use credits. */
+export const FREE_OPENCODE_MODEL = 'opencode/big-pickle';
+
+/** The model for a job that names none: the subscription's first, or else a free one. */
+const startingOpenCodeModel = (offered: readonly string[]) =>
+  offered.find((id) => id.startsWith('opencode-go/')) ?? FREE_OPENCODE_MODEL;
+
+/** Our say over OpenCode's settings: it ranks above the user's and the project's. */
+function openCodeConfig(servers: McpServer[], ownTools: boolean): Record<string, unknown> {
+  const rule = (action: string, effect: 'allow' | 'deny') => ({ action, resource: '*', effect });
+  return {
+    permissions: ownTools
+      ? [rule('*', 'allow')]
+      : [rule('*', 'deny'), rule(`${GRANT_SERVER_NAME}_*`, 'allow')],
+    mcp: {
+      servers: Object.fromEntries(
+        httpServers(servers).map(({ name, url, headers }) => [
+          name,
+          {
+            type: 'remote',
+            url,
+            headers,
+            oauth: false,
+            // Each tool by itself, not as something to write code against.
+            codemode: false,
+            timeout: { execution: TOOL_WAIT_SECONDS * 1000 },
+          },
+        ]),
+      ),
+    },
+    // Set by the sandbox: a shell without what only OpenCode itself should be told.
+    shell: '{env:TIPPI_OPENCODE_SHELL}',
+    // One project's runs share their history with another's, and would start its timers.
+    automations: false,
+    update: 'disable',
+  };
+}
+
+/** Whether `<path> --version` is at least `minimum`. */
+export async function isAtLeast(path: string, minimum: string): Promise<boolean> {
+  try {
+    const { stdout } = await run(path, ['--version'], { timeout: 5_000 });
+    const found = /(\d+)\.(\d+)\.(\d+)/.exec(stdout);
+    if (!found) return false;
+    const have = found.slice(1).map(Number);
+    const want = minimum.split('.').map(Number);
+    for (let index = 0; index < 3; index++) {
+      const difference = (have[index] ?? 0) - (want[index] ?? 0);
+      if (difference !== 0) return difference > 0;
+    }
+    return true;
+  } catch {
+    // It didn't run: a broken install is the same as none.
+    return false;
   }
 }
 
@@ -190,30 +292,35 @@ export async function installFolder(binary: string): Promise<string> {
   return basename(folder) === 'bin' && real.endsWith('.js') ? dirname(folder) : folder;
 }
 
-/** Codex's config entry for each server we lend: all of ours are HTTP. */
-function codexServers(servers: McpServer[]): Record<string, unknown> {
-  return Object.fromEntries(
-    servers.flatMap((server) =>
-      'type' in server && server.type === 'http'
-        ? [
-            [
-              server.name,
-              {
-                url: server.url,
-                http_headers: Object.fromEntries(server.headers.map((h) => [h.name, h.value])),
-                tool_timeout_sec: TOOL_WAIT_SECONDS,
-              },
-            ],
-          ]
-        : [],
-    ),
+/** The servers we lend, for a CLI that takes them in its config: all of ours are HTTP. */
+function httpServers(servers: McpServer[]) {
+  return servers.flatMap((server) =>
+    'type' in server && server.type === 'http'
+      ? [
+          {
+            name: server.name,
+            url: server.url,
+            headers: Object.fromEntries(server.headers.map((h) => [h.name, h.value])),
+          },
+        ]
+      : [],
   );
 }
 
-const run = promisify(execFile);
+/** Codex's config entry for each server we lend. */
+function codexServers(servers: McpServer[]): Record<string, unknown> {
+  return Object.fromEntries(
+    httpServers(servers).map(({ name, url, headers }) => [
+      name,
+      { url, http_headers: headers, tool_timeout_sec: TOOL_WAIT_SECONDS },
+    ]),
+  );
+}
 
-/** Models a subscription offers, for the model picker. */
-export async function cliModels(kind: CliAgentKind): Promise<AvailableModel[]> {
+/** Models a subscription offers, for the model picker. OpenCode's are in `openCodeModels`. */
+export async function cliModels(
+  kind: Exclude<CliAgentKind, 'opencode'>,
+): Promise<AvailableModel[]> {
   switch (kind) {
     case 'claude-code':
       if (!(await which('claude'))) throw new CliMissingError(kind);

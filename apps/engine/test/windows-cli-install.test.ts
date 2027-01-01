@@ -185,7 +185,7 @@ describe.runIf(process.env.TIPPI_TEST_INSTALLERS)('the vendors’ real Windows i
     // Without an account, a made-up sign-in saved from inside, as the CLI itself does.
     const inSandbox = async (argv: string[]) => {
       const readable = [dirname(realpathSync.native(agy))];
-      const { command, args, env, cwd } = await sandbox.launchAntigravitySignIn(argv, readable);
+      const { command, args, env, cwd } = await sandbox.launchSignIn('antigravity', argv, readable);
       return run(command, args, { env, cwd });
     };
     const token = {

@@ -29,11 +29,12 @@ function statusOf(port: string, path: string): Promise<number | undefined> {
   });
 }
 
-/** Only Windows signs in from the sandbox: see windows-cli-install.test.ts. */
+/** Of these, only Windows signs in from the sandbox: see windows-cli-install.test.ts. */
 const sandbox = {
-  launchAntigravitySignIn: async () => {
+  launchSignIn: async () => {
     throw new Error('Signed in from the sandbox');
   },
+  forgetOpenCode: async () => undefined,
 };
 
 const PAGE = 'https://vendor.test/authorize?state=abc';

@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+// Stands in for OpenCode: signed in once `signed-in` is beside its database, which
+// `auth login` makes once `~/approve` is there. `FAKE_*` come from the test.
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const command = process.argv.slice(2).join(' ');
+const note = (text) => appendFileSync(join(process.env.HOME, 'calls'), `${text}\n`);
+
+if (command === '--version') {
+  console.log(process.env.FAKE_VERSION ?? 'opencode 2.7.0');
+  process.exit();
+}
+
+const signedIn = join(dirname(process.env.OPENCODE_DB ?? ''), 'signed-in');
+const models = [
+  'anthropic/claude-of-the-users-own',
+  'opencode/a-paid-one',
+  'opencode/big-pickle',
+  ...(existsSync(signedIn) ? ['opencode-go/glm', 'opencode-go/kimi'] : []),
+];
+
+if (command === 'acp') {
+  let model;
+  const answers = {
+    initialize: () => ({
+      protocolVersion: 1,
+      agentCapabilities: { sessionCapabilities: { resume: {} } },
+    }),
+    'session/new': () => session('new'),
+    'session/resume': () => session('resumed'),
+    'session/set_config_option': ({ configId, value }) => {
+      if (configId === 'model' && models.includes(value)) model = value;
+      else throw new Error(`model not found: ${value}`);
+      return { configOptions: [] };
+    },
+    'session/prompt': ({ sessionId }) => {
+      const content = { type: 'text', text: `${model} in ${sessionId}` };
+      send({
+        method: 'session/update',
+        params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content } },
+      });
+      return { stopReason: 'end_turn' };
+    },
+  };
+  const session = (sessionId) => {
+    model = undefined;
+    const options = models.map((value) => ({ value, name: value }));
+    const choice = { id: 'model', name: 'Model', type: 'select', currentValue: '', options };
+    return { sessionId, configOptions: [choice] };
+  };
+  const send = (message) => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params } = JSON.parse(line);
+    try {
+      send({ id, result: answers[method](params) });
+    } catch (error) {
+      send({ id, error: { code: -32602, message: error.message } });
+    }
+  }
+  process.exit();
+}
+
+note(command);
+if (command.startsWith('auth list')) {
+  const connections = [{ type: 'environment', name: 'OPENCODE_API_KEY' }];
+  if (existsSync(signedIn)) connections.push({ type: 'credential', id: 'cred_1', label: 'Ana' });
+  console.log(JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections }]));
+} else if (command.startsWith('auth login')) {
+  console.log('●  https://vendor.test/device?user_code=ABCD&client_id=opencode-cli\n');
+  while (!existsSync(join(process.env.HOME, 'approve'))) await delay(50);
+  writeFileSync(signedIn, '');
+} else if (command.startsWith('auth logout')) {
+  process.exitCode = process.env.FAKE_OFFLINE ? 1 : 0;
+} else if (command.startsWith('models')) {
+  console.log(models.join('\n'));
+}

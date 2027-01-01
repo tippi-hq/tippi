@@ -29,8 +29,8 @@ Sign in with the plan you already pay for. There is nothing to buy from tippi.
 
 | | |
 | --- | --- |
-| **Subscriptions** | Claude, ChatGPT and Gemini, through Claude Code, Codex and Antigravity |
-| **API keys** | Anthropic, OpenAI, Google, OpenRouter, OpenCode, Kimi, DeepSeek, or any OpenAI-compatible endpoint |
+| **Subscriptions** | Claude, ChatGPT and Gemini, through Claude Code, Codex and Antigravity, and OpenCode (Mac and Linux) |
+| **API keys** | Anthropic, OpenAI, Google, OpenRouter, OpenCode Zen, Kimi, DeepSeek, or any OpenAI-compatible endpoint |
 | **Local models** | Ollama, LM Studio and llama.cpp |
 
 An agent can also have up to two backup models, tried in order if its first one fails or hits a limit.
@@ -57,7 +57,7 @@ You don't have to take our word for it: the code is all here.
 - **Your apps.** Connect any MCP server, or apps such as Gmail and Linear through
   [Composio](https://composio.dev) with your own key.
 - **A browser.** Agents use websites in their own Chrome. You can watch live, and take over to sign in.
-- **Coding agents.** Claude Code, Codex and Antigravity can work on your code from a chat.
+- **Coding agents.** Claude Code, Codex, Antigravity and OpenCode can work on your code from a chat.
 - **Scheduled jobs.** Ask for something "every weekday at 9" and the result is posted in the chat.
 - **Memory.** Agents remember what you tell them. You can read, edit or delete any of it.
 

@@ -23,6 +23,7 @@ const NAMES: Record<CliAgentKind, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
+  opencode: 'OpenCode',
 };
 
 /**
@@ -34,7 +35,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
   return defineTool({
     name: 'coding_agent',
     group: 'coding',
-    description: `Give a self-contained coding job to a coding agent (Claude Code, Codex or Antigravity, with the user’s own subscription). It works on this ${COMPUTER}, sandboxed to this project’s folder, and reports back. Describe the goal, the folder (relative to the project), and what done means.`,
+    description: `Give a self-contained coding job to a coding agent (Claude Code, Codex, Antigravity or OpenCode, with the user’s own subscription). It works on this ${COMPUTER}, sandboxed to this project’s folder, and reports back. Describe the goal, the folder (relative to the project), and what done means.`,
     input: z.object({
       job: z.string().min(1).max(20_000),
       agent: SubscriptionSourceKind.optional(),
@@ -48,7 +49,7 @@ export function codingTool(deps: CodingToolDeps): EngineTool {
       const kind = agent && available.includes(agent) ? agent : available[0];
       if (!kind) {
         throw new Error(
-          'No coding agent is set up. The user can add Claude Code, Codex or Antigravity in Models.',
+          'No coding agent is set up. The user can add Claude Code, Codex, Antigravity or OpenCode in Models.',
         );
       }
       const root = deps.sandbox.root(projectId);

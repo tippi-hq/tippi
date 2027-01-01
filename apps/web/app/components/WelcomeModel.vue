@@ -8,7 +8,7 @@ import {
   SubscriptionSourceKind,
 } from '@tippi/protocol';
 import { type ApiKeyProvider, KNOWN_ENDPOINTS, type KnownEndpoint } from '~/composables/apiKeyProviders';
-import { ACCOUNT_NAMES, canSignInHere } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, canSignInHere, subscriptionsOn } from '~/composables/useSignIn';
 
 /** First run, step 1 (J1): sign in with an AI account, or add a key or a local model. */
 const emit = defineEmits<{ done: [source: ModelSource] }>();
@@ -16,10 +16,11 @@ const tippi = useTippi();
 const toast = useToast();
 const { view, signIn, cancel } = useSignIn();
 
-type Subscription = (typeof SubscriptionSourceKind.options)[number];
+const ACCOUNTS = ['claude-code', 'codex', 'antigravity'] as const;
+type Account = (typeof ACCOUNTS)[number];
 type Local = (typeof LocalSourceKind.options)[number];
 
-const MARKS: Record<Subscription, { icon: string; tint: string }> = {
+const MARKS: Record<Account, { icon: string; tint: string }> = {
   'claude-code': { icon: 'i-tabler-brand-claude', tint: '#d97757' },
   codex: { icon: 'i-tabler-brand-openai', tint: 'var(--strong)' },
   antigravity: { icon: 'i-tabler-brand-google-gemini', tint: '#5b8def' },
@@ -28,14 +29,14 @@ const OTHERS = ['opencode', 'openrouter', 'kimi', 'deepseek'] as const;
 
 const sources = ref<ModelSource[]>([]);
 const detected = ref<DetectedSource[]>([]);
-const picked = ref<Subscription | Local>();
+const picked = ref<Account | Local>();
 const provider = ref<ApiKeyProvider>('anthropic');
 const busy = ref(false);
 
 const added = (kind: string) => sources.value.find((source) => source.kind === kind);
 const found = (kind: string) => detected.value.find((each) => each.kind === kind);
 const accounts = computed(() =>
-  SubscriptionSourceKind.options.map((kind) => ({
+  ACCOUNTS.map((kind) => ({
     kind,
     name: ACCOUNT_NAMES[kind],
     ready: !!added(kind) || !!found(kind)?.ready,
@@ -88,6 +89,14 @@ function proceed() {
     const baseUrl = found(local.data)?.baseUrl ?? undefined;
     return (await tippi.models.addSource({ kind: local.data, baseUrl })).id;
   });
+}
+
+/** OpenCode signs in where tippi can run it. Elsewhere, as with these others, the user pastes a key. */
+function useOther(other: (typeof OTHERS)[number]) {
+  if (other === 'openrouter') return openRouter();
+  const signsIn = subscriptionsOn(document.documentElement.dataset.shell).includes('opencode');
+  if (other === 'opencode' && signsIn) return useAccount(other);
+  getKey(other);
 }
 
 /** These have no sign-in for other apps: the user makes a key on their page and pastes it here. */
@@ -170,13 +179,13 @@ onUnmounted(stop);
         <UButton
           v-for="other in OTHERS"
           :key="other"
-          :label="other === 'openrouter' ? ACCOUNT_NAMES[other] : KNOWN_ENDPOINTS[other].name"
+          :label="other === 'openrouter' || other === 'opencode' ? ACCOUNT_NAMES[other] : KNOWN_ENDPOINTS[other].name"
           color="neutral"
           variant="soft"
           size="md"
           block
           :disabled="busy"
-          @click="other === 'openrouter' ? openRouter() : getKey(other)"
+          @click="useOther(other)"
         />
       </fieldset>
       <WelcomeDivider label="or use an API key" />

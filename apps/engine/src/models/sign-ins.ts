@@ -1,15 +1,9 @@
 import type { ModelSource, SignInKind, SignInStatus } from '@tippi/protocol';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
-import {
-  installedCli,
-  isSignedIn,
-  SignInError,
-  type SignInSandbox,
-  signInCli,
-} from '../cli-agents/cli-sign-in.js';
+import { installedCli, isSignedIn, SignInError, signInCli } from '../cli-agents/cli-sign-in.js';
 import type { CodexInstall } from '../cli-agents/codex-install.js';
 import { log } from '../log.js';
-import { SandboxError } from '../sandbox/sandbox.js';
+import { SandboxError, type SignInSandbox } from '../sandbox/sandbox.js';
 import type { ModelStore } from './model-store.js';
 import { openRouterKey } from './openrouter-sign-in.js';
 

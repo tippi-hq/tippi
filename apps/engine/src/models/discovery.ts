@@ -1,5 +1,6 @@
 import type { AvailableModel, DetectedSource, ModelSourceKind } from '@tippi/protocol';
 import { z } from 'zod';
+import type { CliAgentKind } from '../cli-agents/cli-agents.js';
 import { ANTHROPIC_MODELS, DEFAULT_BASE_URLS } from './catalog.js';
 import { getJson } from './get-json.js';
 import { isZen, zenModels } from './opencode-zen.js';
@@ -21,7 +22,7 @@ const GoogleModels = z.object({
  * valid keys reject a bad one here, before it is saved.
  */
 export async function listModels(
-  kind: ModelSourceKind,
+  kind: Exclude<ModelSourceKind, CliAgentKind>,
   baseUrl: string | null,
   apiKey: string | undefined,
   timeoutMs = 10_000,
@@ -67,12 +68,6 @@ export async function listModels(
       return body.data
         .map((model) => ({ id: model.id, name: model.id }))
         .sort((a, b) => a.id.localeCompare(b.id));
-    }
-    case 'claude-code':
-    case 'codex':
-    case 'antigravity': {
-      const { cliModels } = await import('../cli-agents/cli-agents.js');
-      return cliModels(kind);
     }
   }
 }

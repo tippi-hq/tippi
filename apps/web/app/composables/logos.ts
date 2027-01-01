@@ -42,6 +42,7 @@ const SOURCE_DOMAINS: Partial<Record<ModelSourceKind, string>> = {
   codex: 'openai.com',
   google: 'google.com',
   antigravity: 'antigravity.google',
+  opencode: 'opencode.ai',
   openrouter: 'openrouter.ai',
   ollama: 'ollama.com',
   lmstudio: 'lmstudio.ai',

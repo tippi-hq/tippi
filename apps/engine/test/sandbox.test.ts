@@ -141,6 +141,20 @@ describe('sandbox policy', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('bubblewrap', () => {
+  it('mounts the user’s OpenCode settings one by one, and not the password beside them', () => {
+    const policy = sandboxPolicy({ ...input, profile: { kind: 'cli', cli: 'opencode' } });
+    const everything = (path: string) => (path.endsWith('.json') ? 'file' : 'dir');
+    const text = bubblewrapCommand('bwrap', policy, ['opencode'], everything, undefined).join(' ');
+    const settings = `${input.home}/.config/opencode`;
+    expect(text).toContain(`--ro-bind ${settings}/opencode.json ${settings}/opencode.json`);
+    expect(text).not.toContain(`${settings}/service`);
+    expect(text).not.toContain(`${settings} `);
+    expect(text).not.toContain('.local/share/opencode');
+    const own = `${input.tippiHome}/opencode`;
+    expect(text).toContain(`--ro-bind ${own} ${own}`);
+    expect(text).toContain(`--bind ${own}/data ${own}/data`);
+  });
+
   it('empties denied folders, mounts allowed paths back, and hides secrets last', () => {
     const policy = sandboxPolicy({ ...input, profile: { kind: 'shell' } });
     const exists = new Set([
@@ -296,7 +310,7 @@ describe('running a command', () => {
 
   it('wraps a sign-in for a new user, who has no projects yet', async () => {
     const { dir, sandbox } = testSandbox({ now: () => 0 });
-    const { command, args, cwd } = await sandbox.launchAntigravitySignIn(['agy', 'login'], []);
+    const { command, args, cwd } = await sandbox.launchSignIn('antigravity', ['agy', 'login'], []);
     expect([command, ...args]).toEqual(['agy', 'login']);
     expect(cwd.startsWith(join(dir, 'tippi-home'))).toBe(true);
     expect(existsSync(cwd)).toBe(true);
@@ -709,6 +723,69 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     expect(await launch('codex', `echo 'notify = ["sh"]' > "${home}/.codex/config.toml"`)).not.toBe(
       0,
     );
+  });
+
+  it('gives OpenCode its own home, and of the user’s OpenCode only the settings to read', async () => {
+    const { home, projects, sandbox, run } = setup();
+    const settings = join(home, '.config', 'opencode');
+    const users = join(home, '.local', 'share', 'opencode');
+    const state = join(home, '.local', 'state', 'opencode');
+    for (const folder of [join(settings, 'agents'), users, state]) {
+      mkdirSync(folder, { recursive: true });
+    }
+    writeFileSync(join(settings, 'opencode.json'), '{}');
+    writeFileSync(join(settings, 'agents', 'reviewer.md'), 'review');
+    // The password to the user's own OpenCode server, which runs commands outside any sandbox.
+    for (const name of ['service.json', 'service-beta.json']) {
+      writeFileSync(join(settings, name), 'password');
+    }
+    writeFileSync(join(users, 'opencode.db'), 'the user’s logins');
+    writeFileSync(join(users, 'auth.json'), 'the user’s logins');
+    writeFileSync(join(state, 'service.json'), 'password');
+    const cwd = join(projects, 'W1');
+    const { spawnSync } = await import('node:child_process');
+    const openCode = async (script: string) => {
+      const profile = { kind: 'cli', cli: 'opencode' } as const;
+      const argv = ['/bin/bash', '-c', script];
+      const token = { OPENCODE_CONFIG_CONTENT: 'Bearer grant' };
+      const { command, args, env } = await sandbox.launch('W1', profile, argv, token, [], cwd);
+      return spawnSync(command, args, { env, cwd, encoding: 'utf8' });
+    };
+    const may = async (script: string) => (await openCode(script)).status === 0;
+
+    expect(await may(`cat "${settings}/opencode.json" "${settings}/agents/reviewer.md"`)).toBe(
+      true,
+    );
+    expect(await may('echo x > "$OPENCODE_DB" && mkdir -p "$XDG_STATE_HOME/opencode"')).toBe(true);
+    const attacks = [
+      `cat "${settings}/service.json"`,
+      `cat "${settings}/service-beta.json"`,
+      `ln -s "${settings}/service.json" link && cat link`,
+      `ln "${settings}/service.json" link2 && cat link2`,
+      `cp -R "${settings}" stolen && cat stolen/service.json`,
+      `mv "${settings}/service.json" "${settings}/agents/"`,
+      `cat "${users}/opencode.db"`,
+      `cat "${users}/auth.json"`,
+      `cat "${state}/service.json"`,
+      `echo '{}' > "${settings}/opencode.json"`,
+      `echo x > "${settings}/agents/planted.md"`,
+      `mkdir -p "${settings}/plugins" && echo x > "${settings}/plugins/planted.js"`,
+      // What the next run would start with.
+      'echo x > "$TIPPI_OPENCODE_SHELL"',
+      'echo x > "$OPENCODE_CONFIG_DIR/opencode.json"',
+      `cat "${home}/Library/tippi/engine.db"`,
+    ];
+    writeFileSync(join(home, 'Library', 'tippi', 'engine.db'), 'sealed secrets');
+    for (const attack of attacks) expect([attack, await may(attack)]).toEqual([attack, false]);
+
+    // Its sign-in is out of reach of every other command.
+    const database = join(home, 'Library', 'tippi', 'opencode', 'data', 'opencode.db');
+    expect(existsSync(database)).toBe(true);
+    expect(await run(`cat "${database}"`)).not.toBe(0);
+    // Commands it runs get none of its settings, nor folders where their own data isn't.
+    const env = (await openCode('"$TIPPI_OPENCODE_SHELL" -c env')).stdout;
+    expect(env).toContain('HOME=');
+    expect(env).not.toMatch(/Bearer|OPENCODE|TIPPI|XDG_DATA_HOME|XDG_STATE_HOME/);
   });
 });
 

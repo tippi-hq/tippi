@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 import type { CliAgentKind } from '../cli-agents/cli-agents.js';
+import { openCodeData, openCodeHome } from './opencode-home.js';
 
 const WINDOWS = process.platform === 'win32';
 
@@ -89,6 +90,7 @@ const HOME_TOOLS = [
   '.local/share/fnm',
   '.local/share/uv',
   '.local/pipx',
+  '.opencode/bin',
   '.nvm',
   '.volta',
   '.fnm',
@@ -378,6 +380,30 @@ const CLI_HOME: Record<
       '.gemini/google_accounts.json',
     ],
   },
+  // The user's settings only, by name: beside them, `service.json` has the password to the user's
+  // own OpenCode server, which runs commands outside any sandbox. Its sign-in and history are in
+  // tippi's folder: see `openCodeHome`.
+  opencode: {
+    readable: [
+      'opencode.json',
+      'opencode.jsonc',
+      'AGENTS.md',
+      'agent',
+      'agents',
+      'command',
+      'commands',
+      'mode',
+      'modes',
+      'skill',
+      'skills',
+      'plugin',
+      'plugins',
+      'node_modules',
+      'package.json',
+    ].map((path) => `.config/opencode/${path}`),
+    writable: [],
+    readOnly: [],
+  },
 };
 
 /** Folders whose contents start programs outside the sandbox: at login, or in every shell. */
@@ -401,6 +427,7 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
   const { home, profile } = input;
   const inHome = (path: string) => join(home, path);
   const cli = profile.kind === 'cli' ? CLI_HOME[profile.cli] : undefined;
+  const openCode = profile.kind === 'cli' && profile.cli === 'opencode';
   return {
     home,
     writable: [
@@ -410,6 +437,7 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
       input.cache,
       ...(cli?.writable.map(inHome) ?? []),
       ...cliProjectFolders(input),
+      ...(openCode ? [openCodeData(input.tippiHome)] : []),
       ...LOGIN_STATE.map(({ folder }) => inHome(folder)),
     ],
     temporary: [input.temp],
@@ -449,7 +477,7 @@ export function sandboxPolicy(input: PolicyInput): SandboxPolicy {
     denied: [home, input.tippiHome, input.projectsRoot],
     readable: [...HOME_TOOLS, ...HOME_LOGINS, ...(cli?.readable ?? [])]
       .map(inHome)
-      .concat(input.engineFiles),
+      .concat(input.engineFiles, openCode ? [openCodeHome(input.tippiHome)] : []),
     hidden: HOME_SECRETS.map(inHome),
     revealed: [...HOME_REVEALED.map(inHome), ...input.sshFiles],
     sockets: input.sshAgentSocket ? [input.sshAgentSocket] : [],

@@ -71,6 +71,20 @@ describe('chat status', () => {
     track({ id: 't4', sessionId: 's1', state: 'running', waitingFor: null });
     expect(activity.value.s1).toBe('waiting');
   });
+
+  it('keeps a reply finished that ends while the tasks are read', async () => {
+    const running = { id: 't1', sessionId: 's1', state: 'running' as const, waitingFor: null };
+    let answer: (tasks: unknown[]) => void = () => undefined;
+    const list = ({ state }: { state: string }) =>
+      state === 'running' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve([]);
+    vi.stubGlobal('useTippi', () => ({ tasks: { list } }));
+    const { activity, track, refresh } = useChatStatus();
+    const read = refresh();
+    track({ ...running, state: 'done' });
+    answer([running, { ...running, id: 't2', sessionId: 's2' }]);
+    await read;
+    expect(activity.value).toEqual({ s2: 'running' });
+  });
 });
 
 describe('chat tabs', () => {

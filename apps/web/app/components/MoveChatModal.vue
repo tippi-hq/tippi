@@ -6,27 +6,37 @@ const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ close: [] }>();
 const tippi = useTippi();
 const { projects, find } = useProjects();
-const { refresh: refreshSessions } = useSessions();
+const { sessions, refresh: refreshSessions } = useSessions();
 const { attempt } = useProjectActions();
 const { activity } = useChatStatus();
-const lastProject = useLastProject();
+const { remember } = usePreferences();
 const jobs = ref(0);
 const moving = ref(false);
 
-const from = computed(() => find(props.session.projectId));
+/** As it is now: another agent may take it over while this is open. */
+const chat = computed(() => sessions.value.find((each) => each.id === props.session.id) ?? props.session);
+const from = computed(() => find(chat.value.projectId));
 /** Goes away by itself, such as when the reply finishes. */
-const reason = computed(() => whyNotMovable(from.value, activity.value[props.session.id]));
+const reason = computed(() => whyNotMovable(from.value, activity.value[chat.value.id]));
 const targets = computed(() =>
   projects.value
-    .filter((project) => project.archivedAt === null && project.id !== props.session.projectId)
+    .filter((project) => project.archivedAt === null && project.id !== chat.value.projectId)
     .map((project) => ({
       label: project.name,
       value: project.id,
       projectIcon: project.icon,
-      disabled: !project.agentIds.includes(props.session.agentId),
+      disabled: !project.agentIds.includes(chat.value.agentId),
     })),
 );
-const to = ref(targets.value.find((target) => !target.disabled)?.value);
+const to = ref<string>();
+watch(
+  targets,
+  (now) => {
+    const open = now.filter((target) => !target.disabled);
+    if (!open.some((target) => target.value === to.value)) to.value = open[0]?.value;
+  },
+  { immediate: true },
+);
 
 async function move() {
   const target = to.value;
@@ -38,9 +48,10 @@ async function move() {
   });
   moving.value = false;
   if (!moved) return;
-  lastProject.value = target;
-  await refreshSessions();
+  // Shows in the sidebar where it went.
+  remember({ openProjects: { [target]: true } });
   emit('close');
+  await refreshSessions();
 }
 
 onMounted(() =>

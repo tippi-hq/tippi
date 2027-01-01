@@ -9,15 +9,17 @@ const { attempt } = useProjectActions();
 const route = useRoute();
 const now = Date.now();
 const showArchived = ref(false);
-/** The chat whose name is being edited in its row. */
-const renaming = ref<string>();
+/** The chat whose name is being edited, and the order then: a row that moves takes focus from its box. */
+const renaming = ref<{ id: string; order: string[] }>();
 onMounted(() => attempt('Could not load the chats', () => loadProject(props.project.id)));
 
 const ofProject = computed(() => sessions.value.filter((session) => session.projectId === props.project.id));
 const archivedCount = computed(() => ofProject.value.filter((session) => session.archivedAt !== null).length);
-const chats = computed(() =>
-  ofProject.value.filter((session) => (session.archivedAt !== null) === showArchived.value),
-);
+const chats = computed(() => {
+  const shown = ofProject.value.filter((session) => (session.archivedAt !== null) === showArchived.value);
+  const order = renaming.value?.order;
+  return order ? shown.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) : shown;
+});
 /** Whether a chat shows as unread. Archived ones don't: the project's dot in the sidebar leaves them out too. */
 const isUnread = (chat: Session) => chat.archivedAt === null && showsUnread(chat, route.path);
 const agentName = (id: string) => agents.value.find((agent) => agent.id === id)?.name ?? 'Removed agent';
@@ -52,12 +54,12 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
       v-for="chat in chats"
       :key="chat.id"
       :session="chat"
-      :disabled="onPhone || project.archivedAt !== null || renaming === chat.id"
-      @rename="renaming = chat.id"
+      :disabled="onPhone || project.archivedAt !== null || renaming?.id === chat.id"
+      @rename="renaming = { id: chat.id, order: chats.map((each) => each.id) }"
     >
     <div class="tp-r flex h-11 items-center gap-3 px-3.5 text-[12.5px] data-[state=open]:bg-(--hover)">
       <ChatNameInput
-        v-if="renaming === chat.id"
+        v-if="renaming?.id === chat.id"
         :session="chat"
         class="-ms-2 h-7 rounded-md bg-(--input) px-2 text-(--strong) ring ring-inset ring-(--border-input)"
         @done="renaming = undefined"

@@ -28,15 +28,12 @@ const targets = computed(() =>
       disabled: !project.agentIds.includes(chat.value.agentId),
     })),
 );
-const to = ref<string>();
-watch(
-  targets,
-  (now) => {
-    const open = now.filter((target) => !target.disabled);
-    if (!open.some((target) => target.value === to.value)) to.value = open[0]?.value;
-  },
-  { immediate: true },
-);
+const open = computed(() => targets.value.filter((target) => !target.disabled));
+const to = ref(open.value[0]?.value);
+// Never swapped for another: the chat would go somewhere the user didn't pick.
+watch(open, (now) => {
+  if (!now.some((target) => target.value === to.value)) to.value = undefined;
+});
 
 async function move() {
   const target = to.value;
@@ -73,7 +70,7 @@ onMounted(() =>
           {{ reason }}
         </p>
         <UFormField label="To project" help="Projects where this chat’s agent is switched off can’t take it.">
-          <USelect v-model="to" :items="targets" placeholder="No other project" class="w-full">
+          <USelect v-model="to" :items="targets" :placeholder="open.length ? 'Choose a project' : 'No other project'" class="w-full">
             <template #leading="{ item, ui }">
               <TablerIcon v-if="item" :name="item.projectIcon" :class="ui.leadingIcon()" />
             </template>

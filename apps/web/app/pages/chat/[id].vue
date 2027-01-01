@@ -428,17 +428,17 @@ onUnmounted(() => {
           <template #right>
             <ChatActions v-if="onPhone && session" :session="session" @artifacts="listOpen = true" />
             <template v-else-if="!onPhone">
-              <UButton
-                v-if="session"
-                icon="i-tabler-folder-share"
-                color="neutral"
-                variant="ghost"
-                square
-                :disabled="projectArchived || !!streamingReply"
-                aria-label="Move this chat to another project"
-                :ui="{ leadingIcon: 'size-4' }"
-                @click="dialog = { kind: 'move', session }"
-              />
+              <UTooltip v-if="session" text="Move to another project">
+                <UButton
+                  icon="i-tabler-folder-share"
+                  color="neutral"
+                  variant="ghost"
+                  square
+                  aria-label="Move this chat to another project"
+                  :ui="{ leadingIcon: 'size-4' }"
+                  @click="dialog = { kind: 'move', session }"
+                />
+              </UTooltip>
               <UButton
                 icon="i-tabler-layout-sidebar-right"
                 color="neutral"

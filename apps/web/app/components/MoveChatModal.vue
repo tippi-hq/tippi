@@ -8,11 +8,14 @@ const tippi = useTippi();
 const { projects, find } = useProjects();
 const { refresh: refreshSessions } = useSessions();
 const { attempt } = useProjectActions();
+const { activity } = useChatStatus();
 const lastProject = useLastProject();
 const jobs = ref(0);
 const moving = ref(false);
 
 const from = computed(() => find(props.session.projectId));
+/** Goes away by itself, such as when the reply finishes. */
+const reason = computed(() => whyNotMovable(from.value, activity.value[props.session.id]));
 const targets = computed(() =>
   projects.value
     .filter((project) => project.archivedAt === null && project.id !== props.session.projectId)
@@ -27,7 +30,7 @@ const to = ref(targets.value.find((target) => !target.disabled)?.value);
 
 async function move() {
   const target = to.value;
-  if (!target) return;
+  if (!target || reason.value) return;
   moving.value = true;
   const moved = await attempt('Could not move the chat', async () => {
     await tippi.sessions.move(props.session.id, target);
@@ -51,6 +54,13 @@ onMounted(() =>
   <UModal :open="true" :title="`Move “${session.title}”`" @update:open="(open: boolean) => open || emit('close')">
     <template #body>
       <form id="move-chat" class="flex flex-col gap-4 text-[12.5px]" @submit.prevent="move">
+        <p
+          v-if="reason"
+          role="status"
+          class="rounded-lg border border-(--border) bg-(--raised) px-3 py-2.5 text-(--text)"
+        >
+          {{ reason }}
+        </p>
         <UFormField label="To project" help="Projects where this chat’s agent is switched off can’t take it.">
           <USelect v-model="to" :items="targets" placeholder="No other project" class="w-full">
             <template #leading="{ item, ui }">
@@ -76,7 +86,7 @@ onMounted(() =>
     </template>
     <template #footer>
       <UButton label="Cancel" color="neutral" variant="ghost" @click="emit('close')" />
-      <UButton label="Move chat" type="submit" form="move-chat" :disabled="!to" :loading="moving" />
+      <UButton label="Move chat" type="submit" form="move-chat" :disabled="!to || !!reason" :loading="moving" />
     </template>
   </UModal>
 </template>

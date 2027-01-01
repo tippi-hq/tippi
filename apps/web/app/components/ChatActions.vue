@@ -16,18 +16,12 @@ const change = (what: Parameters<typeof update>[1]) =>
 
 const items = computed<DropdownMenuItem[][]>(() => [
   [{ label: 'Artifacts', icon: 'i-tabler-file', onSelect: () => emit('artifacts') }],
-  [
-    { label: 'Rename', icon: 'i-tabler-cursor-text', onSelect: startRenaming },
-    {
-      label: 'Move to a project',
-      icon: 'i-tabler-folder-share',
-      onSelect: () => (dialog.value = { kind: 'move', session: props.session }),
-    },
-    props.session.archivedAt
-      ? { label: 'Unarchive', icon: 'i-tabler-archive-off', onSelect: () => change({ archived: false }) }
-      : { label: 'Archive', icon: 'i-tabler-archive', onSelect: () => change({ archived: true }) },
-  ],
-  [{ label: 'Delete', icon: 'i-tabler-trash', color: 'error', onSelect: () => (isDeleting.value = true) }],
+  ...chatMenu(props.session, {
+    rename: startRenaming,
+    move: () => (dialog.value = { kind: 'move', session: props.session }),
+    setArchived: (archived) => change({ archived }),
+    remove: () => (isDeleting.value = true),
+  }),
 ]);
 
 function startRenaming() {

@@ -3,7 +3,7 @@ import type { Project } from '@tippi/protocol';
 
 /**
  * The sidebar's projects, each with its chats. Clicking a name opens or closes its chats; the
- * project page and the rest are in the row's menu, from a right-click or its ⋯ button.
+ * project page opens from its ⋯ button, and the rest is in the row's right-click menu.
  */
 const props = defineProps<{ now: number }>();
 
@@ -101,7 +101,7 @@ async function finishRename(project: Project) {
       />
     </div>
     <template v-for="row in rows" :key="row.project.id">
-      <ProjectMenu v-slot="{ open }" :project="row.project" :disabled="renaming === row.project.id" @rename="startRename(row.project)">
+      <ProjectMenu :project="row.project" :disabled="renaming === row.project.id" @rename="startRename(row.project)">
       <div
         class="group tp-c flex h-7 shrink-0 items-center gap-1 rounded-md ps-2 pe-0.5 text-[12px] text-(--side) data-[state=open]:bg-(--hover)"
         :class="{ 'bg-(--selected) text-(--strong)': row.current }"
@@ -136,11 +136,10 @@ async function finishRename(project: Project) {
             color="neutral"
             variant="ghost"
             square
-            aria-haspopup="menu"
-            :aria-label="`More for ${row.project.name}`"
+            :to="`/projects/${row.project.id}`"
+            :aria-label="`Settings for ${row.project.name}`"
             class="size-6 text-(--text-3)"
             :ui="{ leadingIcon: 'size-3.5' }"
-            @click="open"
           />
           <UButton
             icon="i-tabler-plus"

@@ -9,6 +9,8 @@ const { attempt } = useProjectActions();
 const route = useRoute();
 const now = Date.now();
 const showArchived = ref(false);
+/** The chat whose name is being edited in its row. */
+const renaming = ref<string>();
 onMounted(() => attempt('Could not load the chats', () => loadProject(props.project.id)));
 
 const ofProject = computed(() => sessions.value.filter((session) => session.projectId === props.project.id));
@@ -45,8 +47,22 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
     <p v-if="chats.length === 0" class="px-3.5 py-3 text-[12.5px] text-(--text-3)">
       {{ showArchived ? 'No archived chats.' : 'No chats in this project yet.' }}
     </p>
-    <div v-for="chat in chats" :key="chat.id" class="tp-r flex h-11 items-center gap-3 px-3.5 text-[12.5px]">
-      <NuxtLink :to="`/chat/${chat.id}`" class="flex min-w-0 flex-1 items-center gap-2 text-(--strong)">
+    <!-- An archived project is read-only. A phone has the same menu in the chat itself. -->
+    <ChatMenu
+      v-for="chat in chats"
+      :key="chat.id"
+      :session="chat"
+      :disabled="onPhone || project.archivedAt !== null || renaming === chat.id"
+      @rename="renaming = chat.id"
+    >
+    <div class="tp-r flex h-11 items-center gap-3 px-3.5 text-[12.5px] data-[state=open]:bg-(--hover)">
+      <ChatNameInput
+        v-if="renaming === chat.id"
+        :session="chat"
+        class="-ms-2 h-7 rounded-md bg-(--input) px-2 text-(--strong) ring ring-inset ring-(--border-input)"
+        @done="renaming = undefined"
+      />
+      <NuxtLink v-else :to="`/chat/${chat.id}`" class="flex min-w-0 flex-1 items-center gap-2 text-(--strong)">
         <span class="-ms-1 flex size-3.5 shrink-0"><ChatActivityIcon :unread="isUnread(chat)" :archived="showArchived" /></span>
         <span class="truncate" :class="isUnread(chat) ? 'font-semibold' : 'font-medium'">{{ chat.title }}</span>
       </NuxtLink>
@@ -62,5 +78,6 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
         @click="unarchive(chat.id)"
       />
     </div>
+    </ChatMenu>
   </SettingsSection>
 </template>

@@ -1,0 +1,36 @@
+<script setup lang="ts">
+import type { Session } from '@tippi/protocol';
+
+/** Renames a chat where its name shows: Enter or leaving the box saves it, Escape doesn't. */
+const props = defineProps<{ session: Session }>();
+const emit = defineEmits<{ done: [] }>();
+const { update } = useSessions();
+const { attempt } = useProjectActions();
+const title = ref(props.session.title);
+const input = useTemplateRef('input');
+let isDone = false;
+onMounted(() => input.value?.select());
+
+function finish(save: boolean) {
+  // The box also loses focus as it goes away.
+  if (isDone) return;
+  isDone = true;
+  emit('done');
+  const next = title.value.trim();
+  if (!save || !next || next === props.session.title) return;
+  attempt('That didn’t work', () => update(props.session.id, { title: next }));
+}
+</script>
+
+<template>
+  <input
+    ref="input"
+    v-model="title"
+    aria-label="Chat name"
+    maxlength="200"
+    class="min-w-0 flex-1 bg-transparent outline-none"
+    @keydown.enter="!$event.isComposing && finish(true)"
+    @keydown.esc.prevent="finish(false)"
+    @blur="finish(true)"
+  >
+</template>

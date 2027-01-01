@@ -22,10 +22,20 @@ const field = {
 };
 const menu = {
   content: 'bg-(--raised) shadow-(--shadow) ring-0 rounded-lg',
-  item: 'min-h-7 px-2 py-1 gap-2 items-center text-[12.5px] text-(--text) before:inset-0 before:rounded-sm data-highlighted:not-data-disabled:before:bg-(--hover) data-highlighted:not-data-disabled:text-(--text)',
-  itemLeadingIcon: 'size-3.75 text-(--icon)',
+  item: 'min-h-7 items-center text-(--text) before:inset-0 before:rounded-sm data-highlighted:not-data-disabled:before:bg-(--hover) data-highlighted:not-data-disabled:text-(--text)',
+  itemLeadingIcon: 'text-(--icon)',
   itemDescription: 'text-[11.5px] leading-4 text-(--text-3)',
   separator: 'mx-0.5 my-1 bg-(--border)',
+};
+// Set per size, since Nuxt UI's own sizes override anything set in `slots`.
+const menuSize = {
+  item: 'px-2 py-1 gap-2 text-[12.5px]',
+  itemLeadingIcon: 'size-3.5',
+  itemTrailingIcon: 'size-3.5',
+};
+const selectSizes = {
+  sm: { ...field.sizes.sm, ...menuSize },
+  md: { ...field.sizes.md, ...menuSize },
 };
 
 export default defineAppConfig({
@@ -165,7 +175,7 @@ export default defineAppConfig({
         placeholder: 'text-(--text-3)',
       },
       variants: {
-        size: field.sizes,
+        size: selectSizes,
         variant: { outline: field.variant, ghost: 'bg-transparent text-(--text-2)' },
       },
       compoundVariants: [{ variant: 'outline', class: field.focus }],
@@ -179,7 +189,7 @@ export default defineAppConfig({
         placeholder: 'text-(--text-3)',
       },
       variants: {
-        size: field.sizes,
+        size: selectSizes,
         variant: {
           outline: field.variant,
           ghost: 'bg-transparent text-(--text-2) hover:bg-transparent',
@@ -188,7 +198,16 @@ export default defineAppConfig({
       compoundVariants: [{ variant: 'outline', class: field.focus }],
       defaultVariants: { size: 'sm' },
     },
-    dropdownMenu: { slots: { ...menu, group: 'p-1' } },
+    dropdownMenu: {
+      slots: { ...menu, group: 'p-1' },
+      variants: { size: { md: { ...menuSize, label: 'px-2 py-1 gap-2 text-[12.5px]' } } },
+      compoundVariants: [
+        {
+          color: 'error',
+          class: { item: 'data-highlighted:not-data-disabled:text-(--danger)' },
+        },
+      ],
+    },
     // A chat's right-click menu, as on the design: one 168px panel, hairline border, 28px rows.
     contextMenu: {
       slots: {

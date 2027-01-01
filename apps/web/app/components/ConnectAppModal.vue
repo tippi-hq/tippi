@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { Connector } from '@tippi/protocol';
 
-/** Signing in to an app (J8): says the browser takes over, waits there, and closes when it is done. */
+/**
+ * Connecting an app (J8): asks for what it needs, such as a data centre, says the browser takes
+ * over, waits there, and closes when it is done.
+ */
 const props = defineProps<{ app: AppToConnect }>();
 const emit = defineEmits<{ connected: [connector: Connector]; cancelled: [] }>();
 
@@ -12,8 +15,13 @@ const toast = useToast();
 const isMcp = props.app.via === 'MCP';
 const isElsewhere = isMcp && onPhone;
 const browser = isElsewhere ? elsewhere : signInWindow();
-const { step, problem, start, show, cancel, leave } = appSignIn(useTippi().connectors, browser, props.app.begin);
+const { step, problem, start, show, cancel, back, leave } = appSignIn(useTippi().connectors, browser, props.app.begin);
 const done = ref<Connector>();
+const platform = platformWords();
+const { asks } = props.app;
+const answers = ref<Record<string, string>>({});
+const isAnswered = computed(() => asks?.inputs?.every((input) => answers.value[input.id]?.trim()) ?? true);
+const hasSecret = asks !== undefined && asksForSecret(asks);
 
 const waiting = computed(() => !done.value && (step.value === 'waiting' || step.value === 'left'));
 const words = computed(() => {
@@ -52,14 +60,28 @@ const signInText = computed(() => {
     ? `${where} in a browser window. It closes by itself when you’re done.`
     : `${where} in your browser, then come back here.`;
 });
-const promises = computed(() => [
-  { icon: 'i-tabler-browser', text: signInText.value },
-  { icon: 'i-tabler-lock', text: 'tippi never sees your password, and you choose which agents get access.' },
-]);
+const promises = computed(() => {
+  if (hasSecret) {
+    const store = onPhone ? 'your computer’s own store for passwords' : platform.secrets;
+    return [{ icon: 'i-tabler-lock', text: `Stored encrypted, with the key in ${store}. You choose which agents get access.` }];
+  }
+  return [
+    { icon: 'i-tabler-browser', text: signInText.value },
+    { icon: 'i-tabler-lock', text: 'tippi never sees your password, and you choose which agents get access.' },
+  ];
+});
 
 async function open() {
-  done.value = await start();
-  if (done.value) setTimeout(close, DONE_MS);
+  if (!isAnswered.value) return;
+  const account = await start(asks && { ...answers.value });
+  // An attempt the user went back from ends too, perhaps after the next one has.
+  if (!account) return;
+  done.value = account;
+  setTimeout(close, DONE_MS);
+}
+
+function cancelFailed(error: unknown) {
+  toast.add({ title: `Could not cancel ${props.app.name}`, description: errorMessage(error), color: 'error' });
 }
 
 async function close() {
@@ -72,9 +94,18 @@ async function close() {
   try {
     await cancel();
   } catch (error) {
-    toast.add({ title: `Could not cancel ${props.app.name}`, description: errorMessage(error), color: 'error' });
+    cancelFailed(error);
   }
   emit('cancelled');
+}
+
+/** Starts the keyboard on the first question, not on the help link before it. */
+function focusQuestion(event: Event) {
+  if (!asks || !(event.target instanceof HTMLElement)) return;
+  const question = event.target.querySelector<HTMLElement>('input, [role="combobox"]');
+  if (!question) return;
+  event.preventDefault();
+  question.focus();
 }
 
 onBeforeUnmount(leave);
@@ -85,9 +116,10 @@ onBeforeUnmount(leave);
   <UModal
     :open="true"
     :title="`Connect ${app.name}`"
-    description="Sign in to the app in your browser."
+    :description="hasSecret ? 'Enter your key for the app.' : 'Sign in to the app in your browser.'"
     :dismissible="step === 'ready' || step === 'failed'"
-    :ui="{ content: 'max-w-90 gap-0 overflow-hidden p-0' }"
+    :content="{ onOpenAutoFocus: focusQuestion }"
+    :ui="{ content: 'max-w-90 gap-0 overflow-x-hidden overflow-y-auto p-0' }"
     @update:open="(open: boolean) => { if (!open) close(); }"
   >
     <template #content>
@@ -110,18 +142,28 @@ onBeforeUnmount(leave);
           </span>
         </div>
 
-        <!-- One height for every step, so the buttons stay under the pointer. -->
+        <!-- One height for every step without questions, so the buttons stay under the pointer. -->
         <div class="mt-5 flex min-h-32 w-full flex-col items-center" aria-live="polite">
           <h2 class="text-[17px] leading-6 font-semibold tracking-[-0.01em] text-balance text-(--strong)">{{ words.title }}</h2>
           <p v-if="words.text" class="mt-1.5 max-w-70 text-[13px] leading-5 text-pretty text-(--text-2)">{{ words.text }}</p>
-          <ul v-else class="mt-4.5 flex flex-col gap-3 text-start">
-            <li v-for="promise in promises" :key="promise.icon" class="flex items-start gap-3">
-              <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-(--btn2)">
-                <UIcon :name="promise.icon" class="size-4 text-(--icon)" />
-              </span>
-              <span class="text-[12.5px] leading-[18px] text-(--text-2)">{{ promise.text }}</span>
-            </li>
-          </ul>
+          <template v-else>
+            <RegistryConnectForm
+              v-if="asks"
+              v-model="answers"
+              :connector="asks"
+              :disabled="step === 'opening'"
+              class="mt-4.5 w-full text-start"
+              @submit="open"
+            />
+            <ul class="mt-4.5 flex flex-col gap-3 text-start">
+              <li v-for="promise in promises" :key="promise.icon" class="flex items-start gap-3">
+                <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-(--btn2)">
+                  <UIcon :name="promise.icon" class="size-4 text-(--icon)" />
+                </span>
+                <span class="text-[12.5px] leading-[18px] text-(--text-2)">{{ promise.text }}</span>
+              </li>
+            </ul>
+          </template>
           <p v-if="problem" class="mt-3 text-[12.5px] leading-[18px] text-(--danger) select-text">{{ problem }}</p>
         </div>
       </div>
@@ -130,15 +172,25 @@ onBeforeUnmount(leave);
         <UButton v-if="waiting && !isElsewhere" label="Open the page again" color="neutral" variant="soft" size="md" block @click="show" />
         <UButton
           v-else
-          :label="step === 'failed' ? 'Try again' : isMcp ? 'Continue' : 'Continue in browser'"
+          :label="step === 'failed' ? 'Try again' : hasSecret ? 'Connect' : isMcp ? 'Continue' : 'Continue in browser'"
           size="md"
           block
           :loading="step === 'opening'"
-          :disabled="done !== undefined || waiting || step === 'cancelling'"
+          :disabled="!isAnswered || done !== undefined || waiting || step === 'cancelling'"
           :class="{ invisible: done || waiting || step === 'cancelling' }"
           @click="open"
         />
         <UButton
+          v-if="asks && (waiting || step === 'failed')"
+          label="Back"
+          color="neutral"
+          variant="ghost"
+          size="md"
+          block
+          @click="back().catch(cancelFailed)"
+        />
+        <UButton
+          v-else
           label="Cancel"
           color="neutral"
           variant="ghost"
@@ -148,7 +200,10 @@ onBeforeUnmount(leave);
           :class="{ invisible: done }"
           @click="close"
         />
-        <p class="mt-1.5 text-center text-[11.5px] text-(--text-3)">{{ isMcp ? `Straight from ${thisComputer}, through MCP` : 'Through Composio, with your own key' }}</p>
+        <p class="mt-1.5 text-center text-[11.5px] text-(--text-3)">
+          {{ isMcp ? `Straight from ${thisComputer}, through MCP` : 'Through Composio, with your own key' }}
+          <template v-if="asks?.support"> · <ULink :to="asks.support" target="_blank" class="underline underline-offset-2">Get help</ULink></template>
+        </p>
       </div>
       <!-- Last, as the dialog puts the keyboard on its first button. -->
       <UButton

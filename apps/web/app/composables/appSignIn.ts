@@ -1,4 +1,4 @@
-import type { Connector } from '@tippi/protocol';
+import type { Connector, RegistryConnector } from '@tippi/protocol';
 import type { TippiClient } from '@tippi/sdk';
 import { ref } from 'vue';
 import type { Brand } from './logos.js';
@@ -19,8 +19,10 @@ export interface AppToConnect {
   name: string;
   brand: Brand;
   via: 'MCP' | 'Composio';
+  /** A ready-made connector that asks the user something first, such as an API key. */
+  asks?: RegistryConnector;
   /** Asks the engine for the account; again, for a new page, when the user tries again. */
-  begin: () => Promise<StartedSignIn>;
+  begin: (answers?: Record<string, string>) => Promise<StartedSignIn>;
 }
 
 /** An MCP server that takes anyone is connected at once, with no page to sign in on. */
@@ -101,7 +103,7 @@ export function appSignIn(
   }
 
   /** Resolves to the connected account, or to nothing if the sign-in failed or was cancelled. */
-  async function start(): Promise<Connector | undefined> {
+  async function start(answers?: Record<string, string>): Promise<Connector | undefined> {
     attempt = new AbortController();
     const { signal } = attempt;
     step.value = 'opening';
@@ -112,7 +114,7 @@ export function appSignIn(
       const last = started && (await current(started));
       if (signal.aborted) return undefined;
       if (last?.status === 'active') return last;
-      asked = begin();
+      asked = begin(answers);
       started = await asked;
     } catch (error) {
       if (signal.aborted) return undefined;
@@ -166,11 +168,23 @@ export function appSignIn(
     if (account && account.status !== 'active') await connectors.remove(account.id);
   }
 
+  /** Takes back the account, so that the user can answer differently and start again. */
+  async function back() {
+    try {
+      await cancel();
+      asked = undefined;
+      started = undefined;
+    } finally {
+      step.value = 'ready';
+      problem.value = undefined;
+    }
+  }
+
   /** Stops asking, but leaves the browser window, if one opened: the sign-in may still finish. */
   async function leave() {
     if (step.value === 'opening') await cancel();
     else attempt.abort();
   }
 
-  return { step, problem, start, show, cancel, leave };
+  return { step, problem, start, show, cancel, back, leave };
 }

@@ -682,6 +682,32 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
     expect(await change({ archived: false })).toMatchObject({ archivedAt: null, pinnedAt: null });
   });
 
+  it('never pins a chat that is being archived (#17)', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    let pinning: Promise<unknown> = Promise.resolve();
+    await transaction(harness.db, async (tx) => {
+      await chat.lockSession(tx, TENANT, session.id);
+      pinning = expect(chat.updateSession(TENANT, session.id, { pinned: true })).rejects.toThrow(
+        'Unarchive it to pin it',
+      );
+      await sleep(20);
+      await chat.archiveIn(tx, TENANT, session.id);
+    });
+    await pinning;
+  });
+
+  it('drops the pin of a chat an older engine archived (#17)', async () => {
+    const { session } = await agents.hire(TENANT, { roleId: 'content-writer' });
+    await harness.db.kysely
+      .updateTable('sessions')
+      .set({ archived_at: 2, pinned_at: 1 })
+      .where('id', '=', session.id)
+      .execute();
+    expect((await chat.getSession(TENANT, session.id))?.pinnedAt).toBeNull();
+    const back = await chat.updateSession(TENANT, session.id, { archived: false });
+    expect(back).toMatchObject({ archivedAt: null, pinnedAt: null });
+  });
+
   it('lists archived chats apart, so they never take the place of other chats', async () => {
     await harness.db.kysely.deleteFrom('sessions').execute();
     const row = (index: number, archived: boolean) => ({

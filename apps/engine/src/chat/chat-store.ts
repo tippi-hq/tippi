@@ -102,7 +102,8 @@ function sessionFromRow(row: SessionRow): Session {
     unread: Number(row.updated_at) > Number(row.seen_at),
     permissionMode: PermissionMode.nullable().parse(row.permission_mode),
     archivedAt: row.archived_at === null ? null : Number(row.archived_at),
-    pinnedAt: row.pinned_at === null ? null : Number(row.pinned_at),
+    // An older engine, back after a failed update, archives a chat without unpinning it.
+    pinnedAt: row.pinned_at === null || row.archived_at !== null ? null : Number(row.pinned_at),
   };
 }
 

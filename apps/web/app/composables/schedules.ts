@@ -53,20 +53,14 @@ export function formatWhen(at: number, calendar: Calendar): string {
 export const formatSent = (at: number, calendar: Calendar) =>
   relativeDay(at, calendar) === 'today' ? formatTime(at, calendar) : formatWhen(at, calendar);
 
-/** "Mon 21 Dec, then 28 Dec, 4 Jan". */
+/** "today, 13:00, 18:00 · tomorrow, 9:00": each day once, with its times. */
 export function formatNextRuns(runs: number[], calendar: Calendar): string {
-  const [first, ...rest] = runs;
-  if (first === undefined) return 'None';
-  const later = rest.map((at) =>
-    format(at, calendar, {
-      day: 'numeric',
-      month: 'short',
-      ...(otherYear(at, calendar) && { year: 'numeric' }),
-    }),
-  );
-  return later.length
-    ? `${formatDay(first, calendar)}, then ${later.join(', ')}`
-    : formatDay(first, calendar);
+  const days = new Map<string, string[]>();
+  for (const at of runs) {
+    const day = relativeDay(at, calendar) ?? formatDay(at, calendar);
+    days.set(day, [...(days.get(day) ?? []), formatTime(at, calendar)]);
+  }
+  return [...days].map(([day, times]) => [day, ...times].join(', ')).join(' · ') || 'None';
 }
 
 /** "42s", "4 min" or "1 h 5 min". */

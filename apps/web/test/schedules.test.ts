@@ -6,6 +6,7 @@ import {
   formatDuration,
   formatNextRuns,
   formatSent,
+  formatWhen,
   jobStatus,
   jobsListed,
   runStatus,
@@ -54,12 +55,24 @@ describe('a schedule in words', () => {
     expect(describeSchedule({ kind: 'once', at }, null, british, 'short')).toBe('Tomorrow 9:00');
   });
 
-  it('lists the next runs with the first in full', () => {
-    const runs = [Date.UTC(2026, 11, 21, 9), Date.UTC(2026, 11, 28, 9), Date.UTC(2027, 0, 4, 9)];
-    expect(formatNextRuns(runs, british)).toBe('Mon 21 Dec, then 28 Dec, 4 Jan');
+  it('names the day of a run and its time', () => {
+    expect(formatWhen(Date.UTC(2026, 11, 17, 13), american)).toBe('today, 1:00 PM');
+    expect(formatWhen(Date.UTC(2026, 11, 18, 9), american)).toBe('tomorrow, 9:00 AM');
+    expect(formatWhen(Date.UTC(2026, 11, 21, 9), british)).toBe('Mon 21 Dec, 9:00');
+  });
+
+  it('lists the next runs by time, with each day written once', () => {
+    const sameDay = [13, 15, 18].map((hour) => Date.UTC(2026, 11, 17, hour));
+    expect(formatNextRuns(sameDay, american)).toBe('today, 1:00 PM, 3:00 PM, 6:00 PM');
+    const overnight = [
+      Date.UTC(2026, 11, 17, 18),
+      Date.UTC(2026, 11, 18, 9),
+      Date.UTC(2026, 11, 18, 13),
+    ];
+    expect(formatNextRuns(overnight, british)).toBe('today, 18:00 · tomorrow, 9:00, 13:00');
+    const weekly = [Date.UTC(2026, 11, 21, 9), Date.UTC(2026, 11, 28, 9)];
+    expect(formatNextRuns(weekly, british)).toBe('Mon 21 Dec, 9:00 · Mon 28 Dec, 9:00');
     expect(formatNextRuns([], british)).toBe('None');
-    const yearly = [Date.UTC(2026, 11, 17, 12), Date.UTC(2027, 11, 17, 12)];
-    expect(formatNextRuns(yearly, british)).toBe('Thu 17 Dec, then 17 Dec 2027');
   });
 
   it('rounds a run time to what a person reads', () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { describeSchedule, formatDay, jobStatus, jobsListed } from '~/composables/schedules';
+import { describeSchedule, formatWhen, jobStatus, jobsListed } from '~/composables/schedules';
 
 /** The jobs an agent lists when asked what is scheduled in its chat's project: everyone's, or one agent's. */
 const props = defineProps<{ projectId: string; agentId: string | null; finished: boolean }>();
@@ -8,9 +8,10 @@ const tippi = useTippi();
 const toast = useToast();
 const scheduled = useScheduledJobs();
 const { agents } = useAgents();
-const calendar = useCalendar();
+const now = useNow();
+const calendar = computed(() => ({ now: now.value }));
 
-const COLUMNS = 'grid-cols-[minmax(0,1.6fr)_56px_minmax(0,1.1fr)_76px_96px_44px]';
+const COLUMNS = 'grid-cols-[minmax(0,1.6fr)_56px_minmax(0,1.1fr)_minmax(76px,1.15fr)_96px_44px]';
 
 const mine = computed(() => jobsListed(Object.values(scheduled.jobs.value), props));
 const shown = computed(() => mine.value.filter((job) => props.finished || job.status !== 'finished'));
@@ -51,7 +52,7 @@ onMounted(() =>
       <tr
         v-for="({ job, agent }, index) in rows"
         :key="job.id"
-        class="tp-r grid h-8 items-center gap-2.5 ps-2.5 pe-1.5 text-[12.5px]"
+        class="tp-r grid min-h-8 items-center gap-2.5 ps-2.5 pe-1.5 text-[12.5px]"
         :class="[COLUMNS, { 'border-t border-(--border)': index > 0 }]"
       >
         <td class="flex min-w-0 items-center gap-2 font-medium text-(--strong)">
@@ -65,8 +66,8 @@ onMounted(() =>
           </span>
         </td>
         <td class="truncate text-(--text-2)">{{ describeSchedule(job.rule, job.timeZone, calendar, 'short') }}</td>
-        <td class="text-[12px] whitespace-nowrap text-(--text)">
-          {{ job.nextRuns[0] === undefined ? 'None' : formatDay(job.nextRuns[0], calendar) }}
+        <td class="text-[12px] leading-4 text-(--text)">
+          {{ job.nextRuns[0] === undefined ? 'None' : formatWhen(job.nextRuns[0], calendar) }}
         </td>
         <td><JobStatus :word="jobStatus(job)" /></td>
         <td class="flex justify-end">

@@ -10,6 +10,8 @@ const title = ref(props.session.title);
 const input = useTemplateRef('input');
 let isDone = false;
 onMounted(() => input.value?.select());
+// The chat left the list, such as archived on a phone: half a name isn't saved.
+onBeforeUnmount(() => finish(false));
 
 function finish(save: boolean) {
   // The box also loses focus as it goes away.

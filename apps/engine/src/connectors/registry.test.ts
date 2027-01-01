@@ -86,6 +86,15 @@ describe('Registry', () => {
     expect(await ids(registry)).toEqual(['linear']);
   });
 
+  it('offers one it can’t sign in to once its entry takes a key instead', async () => {
+    const { cdn, clock, registry } = setUp();
+    cdn.connectors = [{ ...linear, id: 'github' }];
+    expect(await ids(registry)).toEqual([]);
+    cdn.connectors = [{ ...search, id: 'github' }];
+    clock.time += 5 * 60_000;
+    expect(await ids(registry)).toEqual(['github']);
+  });
+
   it('offers a server whose address depends on a listed choice, and on nothing else', async () => {
     const { cdn, registry } = setUp();
     const typed = [{ id: 'region', label: 'Data centre', secret: false }];

@@ -40,6 +40,7 @@ import {
   Project,
   ProjectEntry,
   RegistryList,
+  type ReplaceKey,
   RoleSummary,
   ScheduledJob,
   SearchHit,
@@ -332,6 +333,9 @@ export class TippiClient {
       this.#request(Connector, 'POST', '/v1/connectors/registry/connect', input),
     /** Sign in to an MCP server again, keeping the account. */
     signIn: (id: string) => this.#request(Connector, 'POST', `/v1/connectors/${id}/sign-in`),
+    /** Use another key with an MCP server, keeping the account. */
+    replaceKey: (id: string, input: ReplaceKey) =>
+      this.#request(Connector, 'PUT', `/v1/connectors/${id}/key`, input),
   };
 
   scheduledJobs = {

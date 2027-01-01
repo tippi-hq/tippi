@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Connectors } from '../src/connectors/connectors.js';
 import type { Db } from '../src/db/database.js';
 import type { ProjectStore } from '../src/projects/project-store.js';
@@ -380,6 +380,150 @@ describe.each(DATABASE_KINDS)('ready-made MCP connectors (%s)', (kind) => {
     expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
     server.state.token = 'another';
     await expect(lookup()).rejects.toThrow("Tracker doesn't accept its key");
+  });
+
+  it('knows a refused key by what the server says, when it answers 400 as GitHub does', async () => {
+    entry = { inputs: [KEY_INPUT], headers: { Authorization: 'Bearer {inputs.apiKey}' } };
+    server.state.badTokenStatus = 400;
+    const inputs = { apiKey: 'hello' };
+    await expect(
+      connectors.connectRegistry(TENANT, { registryId: 'tracker', inputs }),
+    ).rejects.toThrow('Tracker didn’t accept that key');
+    expect(await connectors.list(TENANT)).toEqual([]);
+  });
+
+  it('doesn’t take any other 400 for a refused key', async () => {
+    entry = { inputs: [KEY_INPUT], headers: { Authorization: 'Bearer {inputs.apiKey}' } };
+    const inputs = { apiKey: 'access-1' };
+    await connectors.connectRegistry(TENANT, { registryId: 'tracker', inputs });
+    Object.assign(server.state, { token: 'another', badTokenStatus: 400, badTokenError: 'odd' });
+    await expect(lookup()).rejects.toThrow('Could not connect to the MCP server');
+    expect(await statuses()).toEqual(['active']);
+  });
+
+  describe('with a key that stops working', () => {
+    const withKey = (apiKey: string) =>
+      connectors.connectRegistry(TENANT, { registryId: 'tracker', inputs: { apiKey } });
+    const secrets = () => db.kysely.selectFrom('secrets').selectAll().execute();
+
+    beforeEach(() => {
+      entry = { inputs: [KEY_INPUT], headers: { Authorization: 'Bearer {inputs.apiKey}' } };
+    });
+
+    it('takes another in its place, and keeps the account', async () => {
+      const { id, hasKey } = await withKey('access-1');
+      expect(hasKey).toBe(true);
+      await connectors.setLabel(TENANT, id, 'work');
+      const projectId = await projects.defaultProject(TENANT);
+      const [tool] = await connectors.toolsFor(TENANT, projectId, ['mcp:tracker']);
+      const use = () => tool?.run({ id: '42' }, context());
+
+      server.state.token = 'access-2';
+      await expect(use()).rejects.toThrow('The user needs to replace it');
+      expect(await statuses()).toEqual(['failed']);
+      await expect(use()).rejects.toThrow('The user needs to replace it');
+
+      const headers = { Authorization: 'Bearer access-2' };
+      await expect(connectors.replaceKey(TENANT, id, { headers })).rejects.toThrow('another kind');
+      const wrong = connectors.replaceKey(TENANT, id, { inputs: { apiKey: 'wrong' } });
+      await expect(wrong).rejects.toThrow('Tracker didn’t accept that key');
+      expect(await statuses()).toEqual(['failed']);
+
+      const replaced = await connectors.replaceKey(TENANT, id, { inputs: { apiKey: 'access-2' } });
+      expect(replaced).toMatchObject({ id, label: 'work', status: 'active', hasKey: true });
+      expect(await use()).toEqual({ text: 'lookup: {"id":"42"}' });
+      expect(await secrets()).toHaveLength(1);
+    });
+
+    it('can be given another before it stops, and keeps it if the new one is wrong', async () => {
+      const { id } = await withKey('access-1');
+      const replace = (apiKey: string) => connectors.replaceKey(TENANT, id, { inputs: { apiKey } });
+      await expect(replace('wrong')).rejects.toThrow('Tracker didn’t accept that key');
+      expect(await statuses()).toEqual(['active']);
+      expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
+
+      // Connected with the old key already: the next call has to use the new one.
+      server.state.token = 'access-2';
+      await replace('access-2');
+      expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
+    });
+
+    it('doesn’t take the new one for refused when the old one is refused late', async () => {
+      const { id } = await withKey('access-1');
+      const before = await secrets();
+      server.state.token = 'access-2';
+      let replacing: Promise<unknown> | undefined;
+      server.state.onRefusal = async () => {
+        server.state.onRefusal = async () => {};
+        clock.ahead += 1;
+        // Saved, it goes on to close the old connection, which waits for this very refusal.
+        replacing = connectors.replaceKey(TENANT, id, { inputs: { apiKey: 'access-2' } });
+        await vi.waitFor(async () => expect(await secrets()).not.toEqual(before));
+        expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
+      };
+      await expect(lookup()).rejects.toThrow("Tracker doesn't accept its key");
+      await replacing;
+      expect(await statuses()).toEqual(['active']);
+      expect(await lookup()).toEqual({ text: 'lookup: {"id":"42"}' });
+    });
+
+    it('is left alone when another account is connected', async () => {
+      const { id } = await withKey('access-1');
+      server.state.token = 'access-2';
+      await expect(lookup()).rejects.toThrow("Tracker doesn't accept its key");
+      const other = await withKey('access-2');
+      expect(other).toMatchObject({ label: 'Account 2', status: 'active' });
+      expect(other.id).not.toBe(id);
+      expect(await statuses()).toEqual(['failed', 'active']);
+    });
+
+    it('takes new headers for a server the user added', async () => {
+      const headers = (token: string) => ({ Authorization: `Bearer ${token}` });
+      const { id } = await connectors.addMcpServer(TENANT, {
+        transport: 'http',
+        name: 'Mine',
+        url: server.url,
+        headers: headers('access-1'),
+      });
+      server.state.token = 'access-2';
+      await expect(connectors.replaceKey(TENANT, id, { headers: {} })).rejects.toThrow(
+        'Mine needs a key',
+      );
+      const answers = { inputs: { apiKey: 'access-2' } };
+      await expect(connectors.replaceKey(TENANT, id, answers)).rejects.toThrow('another kind');
+      const replaced = await connectors.replaceKey(TENANT, id, { headers: headers('access-2') });
+      expect(replaced).toMatchObject({ id, status: 'active', hasKey: true });
+      expect(await secrets()).toHaveLength(1);
+    });
+
+    it('can’t be moved to another address', async () => {
+      const { port, origin } = new URL(server.url);
+      const options = [
+        { value: port, label: 'Here' },
+        { value: '1', label: 'There' },
+      ];
+      entry = {
+        ...entry,
+        url: undefined,
+        urlTemplate: server.url.replace(origin, origin.replace(port, '{inputs.region}')),
+        inputs: [KEY_INPUT, { id: 'region', label: 'Data centre', secret: false, options }],
+      };
+      const inputs = { apiKey: 'access-1', region: port };
+      const { id } = await connectors.connectRegistry(TENANT, { registryId: 'tracker', inputs });
+      await expect(
+        connectors.replaceKey(TENANT, id, { inputs: { ...inputs, region: '1' } }),
+      ).rejects.toThrow('To use another choice, connect another account');
+    });
+  });
+
+  it('has no key to replace on an account that is signed in to', async () => {
+    const { id, signInUrl } = await connect();
+    await signInAt(signInUrl);
+    const [account] = await connectors.list(TENANT);
+    expect(account).not.toHaveProperty('hasKey');
+    await expect(
+      connectors.replaceKey(TENANT, id, { inputs: { apiKey: 'access-1' } }),
+    ).rejects.toThrow('Tracker has no key to replace');
   });
 
   describe('with an address per data centre', () => {

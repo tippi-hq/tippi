@@ -3,7 +3,7 @@ import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 
 /** Tools taken from one MCP server, so the model isn't flooded. */
-export const TOOLS_PER_SERVER = 40;
+export const TOOLS_PER_SERVER = 50;
 const CALL_TIMEOUT_MS = 120_000;
 const SSE_CONNECT_TIMEOUT_MS = 30_000;
 
@@ -199,6 +199,10 @@ async function signedFetch(
   onRefusal: (error: SignInNeededError) => void,
 ): Promise<FetchLike> {
   const { extractWWWAuthenticateParams } = await import('@modelcontextprotocol/sdk/client/auth.js');
+  // GitHub answers 400, not 401, to a token that doesn't look like one of its own.
+  const isRefusal = (response: Response) =>
+    response.status === 401 ||
+    (response.status === 400 && extractWWWAuthenticateParams(response).error === 'invalid_token');
   return async (url, init) => {
     const send = (value: string | undefined) => {
       const headers = new Headers(init?.headers);
@@ -207,12 +211,12 @@ async function signedFetch(
     };
     const value = await token?.current();
     let response = await send(value);
-    if (response.status !== 401) return response;
+    if (!isRefusal(response)) return response;
     const renewed = value && (await token?.renew(value));
     if (renewed) {
       await response.body?.cancel();
       response = await send(renewed);
-      if (response.status !== 401) return response;
+      if (!isRefusal(response)) return response;
     }
     const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
     await response.body?.cancel();

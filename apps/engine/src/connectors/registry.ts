@@ -15,7 +15,8 @@ const TIMEOUT_MS = 10_000;
 
 /**
  * Servers whose sign-in tippi can't use yet: they take only apps they know, or ones that publish a
- * page about themselves, or their sign-in is set up wrong. Left out, rather than offered to fail.
+ * page about themselves, or their sign-in is set up wrong. Left out, rather than offered to fail,
+ * unless their entry has headers: those take a key instead.
  */
 const NO_SIGN_IN_YET = new Set([
   'bill',
@@ -159,7 +160,9 @@ function parseIndex(text: string): Loaded {
   const entries = connectors.flatMap((each) => {
     // Servers that run on this computer have a `package` instead of a `url`, and aren't offered yet.
     const parsed = HostedEntry.safeParse(each);
-    return parsed.success && !NO_SIGN_IN_YET.has(parsed.data.id) ? [parsed.data] : [];
+    if (!parsed.success) return [];
+    const { id, headers } = parsed.data;
+    return headers || !NO_SIGN_IN_YET.has(id) ? [parsed.data] : [];
   });
   return { categories, entries };
 }

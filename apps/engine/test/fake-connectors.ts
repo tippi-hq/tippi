@@ -117,8 +117,8 @@ type AnswerFirst = (
 
 /** A streamable-HTTP MCP server with one read-only tool and one that changes things. */
 export async function fakeMcpServer(answer?: AnswerFirst) {
-  /** What it says of its tools: that looking a ticket up only reads, and that it has the other. */
-  const says = { lookupReads: true, canCreate: true };
+  /** What it says of its tools: that looking a ticket up only reads, and which others it has. */
+  const says = { lookupReads: true, canCreate: true, others: 0 };
   const seen: IncomingHttpHeaders[] = [];
   const server = createServer((request, response) => {
     let raw = '';
@@ -146,6 +146,10 @@ export async function fakeMcpServer(answer?: AnswerFirst) {
                 },
               ]
             : []),
+          ...Array.from({ length: says.others }, (_, index) => ({
+            name: `other_${index}`,
+            inputSchema: { type: 'object', properties: {} },
+          })),
         ],
       }));
       mcp.setRequestHandler(CallToolRequestSchema, (call) => ({
@@ -192,6 +196,11 @@ export async function fakeSignInServer() {
     listsToAnyone: false,
     /** What it asks for when it refuses a request. */
     scope: 'read write',
+    /** How it refuses a token. */
+    badTokenStatus: 401,
+    badTokenError: 'invalid_token',
+    /** What else happens while it refuses one. */
+    onRefusal: async () => {},
     /** What else happens while tippi registers. */
     onRegister: async () => {},
     /** What else happens while it hands out a token. */
@@ -250,7 +259,13 @@ export async function fakeSignInServer() {
     }
     if (request.headers.authorization === `Bearer ${state.token}`) return false;
     if (state.listsToAnyone && !body.includes('"tools/call"')) return false;
-    response.writeHead(401, { 'www-authenticate': `Bearer scope="${state.scope}"` }).end();
+    await state.onRefusal();
+    const reason = request.headers.authorization ? `error="${state.badTokenError}", ` : '';
+    response
+      .writeHead(reason ? state.badTokenStatus : 401, {
+        'www-authenticate': `Bearer ${reason}scope="${state.scope}"`,
+      })
+      .end();
     return true;
   };
   return { ...(await fakeMcpServer(answer)), state };

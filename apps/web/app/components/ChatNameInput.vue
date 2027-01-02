@@ -12,26 +12,50 @@ const before = props.session.title;
 const title = ref(before);
 const input = useTemplateRef('input');
 let isDone = false;
+/** A click that leaves the box: the rows may move once it goes, so it waits for the click to land. */
+let isPressed = false;
+const listening = new AbortController();
 onMounted(() => {
+  const { signal } = listening;
+  const released = () => {
+    isPressed = false;
+    if (isDone) setTimeout(close);
+  };
+  document.addEventListener('pointerdown', ({ button }) => (isPressed = button === 0), { capture: true, signal });
+  document.addEventListener('pointerup', released, { capture: true, signal });
+  document.addEventListener('pointercancel', released, { capture: true, signal });
   input.value?.focus();
   input.value?.select();
 });
-// The chat left the list, such as archived on a phone: half a name isn't saved.
-onBeforeUnmount(() => finish(false));
+onBeforeUnmount(() => {
+  // The chat left the list, such as archived on a phone: half a name isn't saved.
+  finish(false);
+  close();
+});
 
 function finish(save: boolean, byKey = false) {
   // The box also loses focus as it goes away.
   if (isDone) return;
   isDone = true;
-  emit('done', byKey);
   const next = title.value.trim();
-  if (!save || !next || next === before) return;
-  attempt('That didn’t work', () => update(props.session.id, { title: next }));
+  if (save && next && next !== before) {
+    attempt('That didn’t work', () => update(props.session.id, { title: next }));
+  }
+  if (!isPressed) close(byKey);
 }
 
-/** While text is composed, as in Japanese, Enter and Escape belong to that. */
+function close(byKey = false) {
+  if (listening.signal.aborted) return;
+  listening.abort();
+  emit('done', byKey);
+}
+
+/**
+ * While text is composed, as in Japanese, Enter and Escape belong to that. WebKit, so the Mac app,
+ * has ended composing by the time it sends the key: only the code 229 still tells.
+ */
 function onKey(event: KeyboardEvent, save: boolean) {
-  if (event.isComposing) return;
+  if (event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
   finish(save, true);
 }

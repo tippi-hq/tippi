@@ -173,7 +173,7 @@ async function finishRename(project: Project) {
           :unread="chat.unread"
           :color="chat.color"
           :age="chat.age"
-          :renaming="renamingChat?.id === chat.session.id"
+          :renaming="renamingChat?.id === chat.session.id && renamingChat.projectId === row.project.id"
           @rename="startRenameChat(chat.session, row.chats)"
           @renamed="renamingChat = undefined"
         />

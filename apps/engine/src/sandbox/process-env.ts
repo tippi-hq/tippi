@@ -59,6 +59,8 @@ export function processEnv(input: ProcessEnvInput): Record<string, string> {
     TERM: 'dumb',
     TMPDIR: input.temp,
     CLAUDE_CODE_TMPDIR: input.temp,
+    // zsh keeps its here-documents in /tmp, whatever TMPDIR says, and the sandbox denies that.
+    TMPPREFIX: join(input.temp, 'zsh'),
     XDG_CACHE_HOME: cache,
     npm_config_cache: join(cache, 'npm'),
     npm_config_store_dir: join(cache, 'pnpm'),

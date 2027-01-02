@@ -459,6 +459,8 @@ describe.runIf(process.platform === 'darwin')('Seatbelt on this Mac', () => {
     const { home, run } = setup();
     expect(await run('echo hi > notes.txt && cat notes.txt')).toBe(0);
     expect(await run('echo hi > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"')).toBe(0);
+    // Coding agents run theirs with zsh, which has a temp folder of its own.
+    expect(await run(`/bin/zsh -c 'cat <<< hi'`)).toBe(0);
     expect(await run(`echo hi > "${home}/escaped.txt"`)).not.toBe(0);
     expect(await run('echo hi > /tmp/escaped.txt')).not.toBe(0);
     expect(await run('echo hi > ../W2/escaped.txt')).not.toBe(0);

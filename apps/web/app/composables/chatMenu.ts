@@ -70,10 +70,12 @@ export function moveTargets(
   });
 }
 
+/** An item that does nothing, not a label: a screen reader reads only what the keyboard reaches. */
 const note = (label: string): ContextMenuItem => ({
-  type: 'label',
   label,
-  ui: { itemLabel: 'whitespace-normal' },
+  'aria-disabled': true,
+  onSelect: (event) => event.preventDefault(),
+  ui: { item: 'cursor-default text-(--text-2)', itemLabel: 'whitespace-normal' },
 });
 
 function whyNotMovable(

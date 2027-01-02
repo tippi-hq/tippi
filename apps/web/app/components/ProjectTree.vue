@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import type { Project } from '@tippi/protocol';
+import type { Project, Session } from '@tippi/protocol';
 
 /**
  * The sidebar's projects, each with its chats. Clicking a name opens or closes its chats; the
  * project page opens from its ⋯ button, and the rest is in the row's right-click menu.
  */
 const props = defineProps<{ now: number }>();
+
+/** Chats shown under a project besides its pinned ones; View all opens the rest on the project's page. */
+const FIRST_CHATS = 8;
 
 const route = useRoute();
 const { projects } = useProjects();
@@ -18,6 +21,8 @@ const { preferences, remember } = usePreferences();
 const opened = computed(() => new Set(Object.keys(preferences.value.openProjects)));
 const renaming = ref<string>();
 const newName = ref('');
+/** The chat whose name is being edited, and the chats its project showed then. */
+const renamingChat = ref<{ id: string; projectId: string; shown: string[] }>();
 
 function toggle(id: string) {
   remember({ openProjects: { [id]: opened.value.has(id) ? null : true } });
@@ -49,7 +54,8 @@ const rows = computed(() =>
     .filter((project) => project.archivedAt === null)
     .map((project) => {
       const chats = byProject.value.get(project.id) ?? [];
-      const shown = sidebarChats(chats);
+      const held = renamingChat.value?.projectId === project.id ? renamingChat.value.shown : undefined;
+      const shown = chatsShown(chats, FIRST_CHATS, held);
       return {
         project,
         open: opened.value.has(project.id),
@@ -69,6 +75,15 @@ const rows = computed(() =>
       };
     }),
 );
+
+function startRenameChat({ id, projectId }: Session, shown: { session: Session }[]) {
+  renamingChat.value = { id, projectId, shown: shown.map((chat) => chat.session.id) };
+}
+
+/** Another chat's rename may have begun since. */
+function endRenameChat(id: string) {
+  if (renamingChat.value?.id === id) renamingChat.value = undefined;
+}
 
 const renameInput = useTemplateRef<{ inputRef?: HTMLInputElement }[]>('renameInput');
 async function startRename(project: Project) {
@@ -164,6 +179,9 @@ async function finishRename(project: Project) {
           :unread="chat.unread"
           :color="chat.color"
           :age="chat.age"
+          :renaming="renamingChat?.id === chat.session.id && renamingChat.projectId === row.project.id"
+          @rename="startRenameChat(chat.session, row.chats)"
+          @renamed="endRenameChat(chat.session.id)"
         />
         <NuxtLink
           v-if="row.more"

@@ -12,42 +12,28 @@ const before = props.session.title;
 const title = ref(before);
 const input = useTemplateRef('input');
 let isDone = false;
-/** A click that leaves the box: the rows may move once it goes, so it waits for the click to land. */
-let isPressed = false;
-const listening = new AbortController();
+/** Longer than a click takes, from press to release. */
+const CLICK_MS = 300;
 onMounted(() => {
-  const { signal } = listening;
-  const released = () => {
-    isPressed = false;
-    if (isDone) setTimeout(close);
-  };
-  document.addEventListener('pointerdown', ({ button }) => (isPressed = button === 0), { capture: true, signal });
-  document.addEventListener('pointerup', released, { capture: true, signal });
-  document.addEventListener('pointercancel', released, { capture: true, signal });
   input.value?.focus();
   input.value?.select();
 });
 onBeforeUnmount(() => {
   // The chat left the list, such as archived on a phone: half a name isn't saved.
   finish(false);
-  close();
+  emit('done', false);
 });
 
 function finish(save: boolean, byKey = false) {
   // The box also loses focus as it goes away.
   if (isDone) return;
   isDone = true;
+  // The rows may move once it's done: a click that left the box must land first.
+  if (byKey) emit('done', true);
+  else setTimeout(() => emit('done', false), CLICK_MS);
   const next = title.value.trim();
-  if (save && next && next !== before) {
-    attempt('That didn’t work', () => update(props.session.id, { title: next }));
-  }
-  if (!isPressed) close(byKey);
-}
-
-function close(byKey = false) {
-  if (listening.signal.aborted) return;
-  listening.abort();
-  emit('done', byKey);
+  if (!save || !next || next === before) return;
+  attempt('That didn’t work', () => update(props.session.id, { title: next }));
 }
 
 /**

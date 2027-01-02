@@ -79,6 +79,11 @@ function startRenameChat({ id, projectId }: Session, shown: { session: Session }
   renamingChat.value = { id, projectId, shown: shown.map((chat) => chat.session.id) };
 }
 
+/** Another chat's rename may have begun since. */
+function endRenameChat(id: string) {
+  if (renamingChat.value?.id === id) renamingChat.value = undefined;
+}
+
 const renameInput = useTemplateRef<{ inputRef?: HTMLInputElement }[]>('renameInput');
 async function startRename(project: Project) {
   newName.value = project.name;
@@ -175,7 +180,7 @@ async function finishRename(project: Project) {
           :age="chat.age"
           :renaming="renamingChat?.id === chat.session.id && renamingChat.projectId === row.project.id"
           @rename="startRenameChat(chat.session, row.chats)"
-          @renamed="renamingChat = undefined"
+          @renamed="endRenameChat(chat.session.id)"
         />
         <NuxtLink
           v-if="row.more"

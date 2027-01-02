@@ -1,10 +1,12 @@
 import type {
   AddMcpServer,
+  AuthConfig,
   ComposioSetup,
   Connector,
   ConnectorStatus,
   ConnectRegistry,
   ConnectStarted,
+  ConnectToolkit,
   RegistryList,
   ReplaceKey,
   Toolkit,
@@ -71,6 +73,31 @@ export function accountNames(labels: readonly string[]): string[] {
 }
 
 /**
+ * Which of the user's own auth configs to sign in with: their only one, or the one they chose.
+ * They set it up on purpose, so it comes before a Composio-managed one.
+ */
+function chosenAuthConfig(
+  custom: readonly AuthConfig[],
+  app: string,
+  chosen: string | undefined,
+): string | undefined {
+  if (chosen !== undefined) {
+    if (custom.some(({ id }) => id === chosen)) return chosen;
+    throw new ConnectorError(
+      `That auth config for ${app} is no longer enabled in Composio. Close this and connect ${app} again.`,
+      'invalid',
+    );
+  }
+  if (custom.length > 1) {
+    throw new ConnectorError(
+      `You have several auth configs for ${app} in Composio. Close this and connect ${app} again to choose one.`,
+      'invalid',
+    );
+  }
+  return custom[0]?.id;
+}
+
+/**
  * Connectors (J8): Composio toolkits signed in through Composio, and MCP servers, ready-made or
  * the user's own. Each declares its tools (CON-4); agents get the tools of the connectors in their
  * `access.connectors`, and only those, through the accounts switched on in their project. An
@@ -114,11 +141,22 @@ export class Connectors {
     return (await this.#composio(tenantId)).client.toolkits(search);
   }
 
+  /** The user's own auth configs to choose from before connecting; none if there is no choice. */
+  async authConfigChoices(tenantId: string, toolkit: string): Promise<AuthConfig[]> {
+    const { client } = await this.#composio(tenantId);
+    const { custom } = await client.authConfigs(toolkit);
+    return custom.length > 1 ? custom.map(({ id, name }) => ({ id, name })) : [];
+  }
+
   /**
    * Start signing in to a toolkit, as a new account of it. The connector is pending until
    * `refresh` sees it active. It is switched on in `projectId`, and wherever the app had none.
    */
-  async connect(tenantId: string, toolkit: string, projectId?: string): Promise<ConnectStarted> {
+  async connect(
+    tenantId: string,
+    toolkit: string,
+    { projectId, authConfigId }: Omit<ConnectToolkit, 'toolkit'> = {},
+  ): Promise<ConnectStarted> {
     const { client, userId } = await this.#composio(tenantId);
     const accounts = await this.#rows(tenantId)
       .where('key', '=', toolkit)
@@ -127,7 +165,12 @@ export class Connectors {
     const now = this.deps.clock.now();
     const retry = rowToRetry(accounts, now);
     const name = await client.toolkitName(toolkit);
-    const link = await client.link(await client.authConfig(toolkit), userId);
+    const { custom, managed } = await client.authConfigs(toolkit);
+    const authConfig =
+      chosenAuthConfig(custom, name, authConfigId) ??
+      managed[0] ??
+      (await client.createAuthConfig(toolkit));
+    const link = await client.link(authConfig, userId);
     const row: ConnectorRow = {
       id: retry?.id ?? newId(),
       tenant_id: tenantId,

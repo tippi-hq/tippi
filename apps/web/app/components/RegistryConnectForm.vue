@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import type { RegistryConnector } from '@tippi/protocol';
-
-/** What a ready-made connector needs from the user, such as an API key or their data centre. */
-defineProps<{ connector: RegistryConnector; disabled: boolean }>();
+/** What an app needs from the user before it connects, such as an API key or their data centre. */
+defineProps<{ connector: AppQuestions; disabled: boolean }>();
 const emit = defineEmits<{ submit: [] }>();
 const values = defineModel<Record<string, string>>({ required: true });
 </script>

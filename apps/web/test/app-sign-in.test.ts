@@ -1,6 +1,11 @@
 import type { Connector } from '@tippi/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appSignIn, mcpSignIn, signInWindow } from '../app/composables/appSignIn.js';
+import {
+  appSignIn,
+  authConfigQuestion,
+  mcpSignIn,
+  signInWindow,
+} from '../app/composables/appSignIn.js';
 
 vi.stubGlobal('errorMessage', (error: unknown) => (error instanceof Error ? error.message : ''));
 
@@ -47,6 +52,26 @@ function setup(existing: Connector[] = []) {
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
+
+describe('choosing an auth config', () => {
+  it('lists them by name, and tells ones named alike or not at all apart by ID', () => {
+    const { name, inputs } = authConfigQuestion('Gmail', [
+      { id: 'ac_aaaaaa111111', name: 'Work' },
+      { id: 'ac_bbbbbb222222', name: 'Home' },
+      { id: 'ac_cccccc333333', name: 'Home ' },
+      { id: 'ac_dddddd444444', name: ' ' },
+    ]);
+    expect(name).toBe('Gmail');
+    expect(inputs).toHaveLength(1);
+    expect(inputs?.[0]).toMatchObject({ id: 'authConfigId', secret: false });
+    expect(inputs?.[0]?.options).toEqual([
+      { value: 'ac_aaaaaa111111', label: 'Work' },
+      { value: 'ac_bbbbbb222222', label: 'Home (…222222)' },
+      { value: 'ac_cccccc333333', label: 'Home (…333333)' },
+      { value: 'ac_dddddd444444', label: '(…444444)' },
+    ]);
+  });
+});
 
 describe('signing in to an app', () => {
   it('waits for the browser, then closes its window and gives the account', async () => {

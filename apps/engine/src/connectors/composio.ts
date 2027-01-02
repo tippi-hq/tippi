@@ -1,11 +1,14 @@
-import type { Toolkit } from '@tippi/protocol';
+import { type AuthConfig, type Toolkit, ToolkitSlug } from '@tippi/protocol';
 import { z } from 'zod';
+import { log } from '../log.js';
 
 /** Composio's public API. The relay (RLY-3) will stand in for it through TIPPI_COMPOSIO_URL. */
 export const COMPOSIO_URL = 'https://backend.composio.dev/api/v3';
 
 const TIMEOUT_MS = 30_000;
 const TOOLKIT_PAGE = 40;
+/** The most Composio gives at once. */
+const AUTH_CONFIG_PAGE = 200;
 /** Tools offered per toolkit: Composio's "important" ones, so the model isn't flooded. */
 export const TOOLS_PER_TOOLKIT = 30;
 
@@ -34,7 +37,14 @@ const ToolkitItem = z.object({
     .optional(),
   composio_managed_auth_schemes: z.array(z.string()).optional(),
 });
-const AuthConfigItem = z.object({ id: z.string(), status: z.string() });
+const AuthConfigItem = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.string(),
+  is_composio_managed: z.boolean().nullish(),
+  toolkit: z.object({ slug: z.string() }),
+});
+const AuthConfigPage = Page(AuthConfigItem).extend({ next_cursor: z.string().nullish() });
 const CreatedAuthConfig = z.object({ auth_config: z.object({ id: z.string() }) });
 const Link = z.object({ redirect_url: z.url(), connected_account_id: z.string() });
 const Account = z.object({ id: z.string(), status: z.string() });
@@ -53,6 +63,9 @@ const Execution = z.object({
   successful: z.boolean(),
   error: z.string().nullish(),
 });
+
+/** An auth config the user set up in Composio themselves. */
+export type OwnAuthConfig = AuthConfig & { toolkit: string };
 
 export interface ComposioOptions {
   baseUrl: string;
@@ -73,35 +86,80 @@ export class ComposioClient {
     await this.#request(Page(AuthConfigItem), 'GET', '/auth_configs', { limit: '1' });
   }
 
-  /** Toolkits a user can sign in to with Composio's own OAuth apps, most used first. */
+  /**
+   * Toolkits a user can sign in to, with Composio's own OAuth apps or an auth config of theirs,
+   * most used first. Those with their own auth config are there however little used they are.
+   */
   async toolkits(search: string | undefined): Promise<Toolkit[]> {
-    const page = await this.#request(Page(ToolkitItem), 'GET', '/toolkits', {
-      limit: String(TOOLKIT_PAGE),
-      sort_by: 'usage',
-      ...(search ? { search } : {}),
-    });
-    return page.items
-      .filter((item) => (item.composio_managed_auth_schemes ?? []).length > 0)
-      .map((item) => ({
-        slug: item.slug,
-        name: item.name,
-        description: item.meta?.description ?? '',
-        categories: item.meta?.categories?.map((category) => categoryId(category.name)),
-      }));
+    const [page, { custom }] = await Promise.all([
+      this.#request(Page(ToolkitItem), 'GET', '/toolkits', {
+        limit: String(TOOLKIT_PAGE),
+        sort_by: 'usage',
+        ...(search ? { search } : {}),
+      }),
+      this.authConfigs(),
+    ]);
+    const own = new Set(custom.map((config) => config.toolkit).filter(isConnectable));
+    const listed = page.items.filter(
+      ({ slug, composio_managed_auth_schemes: managed = [] }) =>
+        own.has(slug) || (managed.length > 0 && isConnectable(slug)),
+    );
+    for (const { slug } of page.items) own.delete(slug);
+    const others = await Promise.all([...own].map((slug) => this.#ownToolkit(slug)));
+    const found = others
+      .filter((item) => item !== undefined)
+      .filter((item) => matches(item, search));
+    return [...listed, ...found].map((item) => ({
+      slug: item.slug,
+      name: item.name,
+      description: item.meta?.description ?? '',
+      categories: item.meta?.categories?.map((category) => categoryId(category.name)),
+    }));
   }
 
   async toolkitName(slug: string): Promise<string> {
-    return (await this.#request(ToolkitItem, 'GET', `/toolkits/${encodeURIComponent(slug)}`)).name;
+    return (await this.#toolkit(slug)).name;
   }
 
-  /** The project's Composio-managed auth config for a toolkit, created on first use. */
-  async authConfig(toolkit: string): Promise<string> {
-    const existing = await this.#request(Page(AuthConfigItem), 'GET', '/auth_configs', {
-      toolkit_slug: toolkit,
-      is_composio_managed: 'true',
-    });
-    const enabled = existing.items.find((item) => item.status === 'ENABLED');
-    if (enabled) return enabled.id;
+  #toolkit(slug: string) {
+    return this.#request(ToolkitItem, 'GET', `/toolkits/${encodeURIComponent(slug)}`);
+  }
+
+  /** Undefined if Composio can't say, as for a toolkit it has dropped: that must not hide the rest. */
+  async #ownToolkit(slug: string) {
+    try {
+      return await this.#toolkit(slug);
+    } catch (error) {
+      if (!(error instanceof ComposioError)) throw error;
+      log.warn('composio.toolkit_left_out', { toolkit: slug, status: error.status });
+      return undefined;
+    }
+  }
+
+  /** The project's enabled auth configs, for one toolkit or all: the user's own, and Composio's. */
+  async authConfigs(toolkit?: string): Promise<{ custom: OwnAuthConfig[]; managed: string[] }> {
+    const items: z.infer<typeof AuthConfigItem>[] = [];
+    let cursor: string | null | undefined;
+    do {
+      const page = await this.#request(AuthConfigPage, 'GET', '/auth_configs', {
+        limit: String(AUTH_CONFIG_PAGE),
+        ...(toolkit ? { toolkit_slug: toolkit } : {}),
+        ...(cursor ? { cursor } : {}),
+      });
+      items.push(...page.items);
+      cursor = page.items.length > 0 ? page.next_cursor : undefined;
+    } while (cursor);
+    const enabled = items.filter((item) => item.status === 'ENABLED');
+    return {
+      custom: enabled
+        .filter((item) => !item.is_composio_managed)
+        .map(({ id, name, toolkit: { slug } }) => ({ id, name, toolkit: slug })),
+      managed: enabled.filter((item) => item.is_composio_managed).map(({ id }) => id),
+    };
+  }
+
+  /** Create an auth config that signs in to a toolkit with Composio's own OAuth app. */
+  async createAuthConfig(toolkit: string): Promise<string> {
     const created = await this.#request(CreatedAuthConfig, 'POST', '/auth_configs', undefined, {
       toolkit: { slug: toolkit },
       auth_config: { type: 'use_composio_managed_auth' },
@@ -210,6 +268,14 @@ export class ComposioClient {
     }
     return parsed.data;
   }
+}
+
+/** The page refuses a whole list with one slug in it that tippi can't connect. */
+const isConnectable = (slug: string) => ToolkitSlug.safeParse(slug).success;
+
+/** Whether a search finds a toolkit, looking where Composio's own does. */
+function matches({ slug, name, meta }: z.infer<typeof ToolkitItem>, search = ''): boolean {
+  return `${slug} ${name} ${meta?.description ?? ''}`.toLowerCase().includes(search.toLowerCase());
 }
 
 /** The tippi Registry's ID for a category: it names them as Composio does. */

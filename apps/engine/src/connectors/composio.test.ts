@@ -12,7 +12,8 @@ it('names categories as the tippi Registry does', async () => {
   const client = new ComposioClient({
     baseUrl: 'https://composio.test',
     apiKey: 'key',
-    fetch: async () => Response.json({ items: [gmail] }),
+    fetch: async (url) =>
+      Response.json({ items: String(url).includes('/toolkits') ? [gmail] : [] }),
   });
   const [toolkit] = await client.toolkits(undefined);
   expect(toolkit?.categories).toEqual(['developer-tools-and-devops', 'e-commerce', 'crm']);

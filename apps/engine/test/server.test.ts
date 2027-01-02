@@ -385,12 +385,38 @@ describe('engine API v1', () => {
     });
     expect(connect.statusCode).toBe(400);
     expect(connect.json()).toMatchObject({ error: 'Add your Composio API key first' });
+    const authConfigs = (toolkit: string) =>
+      inject('GET', `/v1/connectors/composio/toolkits/${toolkit}/auth-configs`);
+    expect((await authConfigs('gmail')).json()).toMatchObject({
+      error: 'Add your Composio API key first',
+    });
+    // Composio would take a list, and answer for both.
+    expect((await authConfigs('gmail,slack')).body).toContain('expected a toolkit slug');
     const badServer = await inject('POST', '/v1/connectors/mcp', auth, {
       transport: 'http',
       name: 'x',
       url: 'file:///etc/passwd',
     });
     expect(badServer.statusCode).toBe(400);
+  });
+
+  it('offers the user’s auth configs, and connects with the one they choose', async () => {
+    const choices = [{ id: 'ac_1', name: 'Work' }];
+    const list = vi.spyOn(engine.connectors, 'authConfigChoices').mockResolvedValue(choices);
+    const connect = vi
+      .spyOn(engine.connectors, 'connect')
+      .mockRejectedValue(new Error('far enough'));
+    try {
+      const offered = await inject('GET', '/v1/connectors/composio/toolkits/gmail/auth-configs');
+      expect(offered.statusCode).toBe(200);
+      expect(offered.json()).toEqual(choices);
+      const choice = { toolkit: 'gmail', authConfigId: 'ac_1' };
+      await inject('POST', '/v1/connectors/composio/connect', auth, choice);
+      expect(connect).toHaveBeenCalledWith(engine.tenantId, 'gmail', { authConfigId: 'ac_1' });
+    } finally {
+      list.mockRestore();
+      connect.mockRestore();
+    }
   });
 
   it('takes a connector’s sign-in back from the browser, which has no session', async () => {

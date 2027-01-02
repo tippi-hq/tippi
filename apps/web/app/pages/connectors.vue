@@ -138,18 +138,27 @@ async function findToolkits() {
   toolkits.value = await tippi.connectors.toolkits(search.value.trim() || undefined);
 }
 
+/** Counts the apps asked for: a slow answer for one must not replace the dialog of a later one. */
+let lookups = 0;
 function connect(toolkit: Toolkit) {
   if (!setup.value.hasKey) {
     waitingForKey.value = toolkit;
     keyOpen.value = true;
     return;
   }
-  connecting.value = {
-    name: toolkit.name,
-    brand: appBrand(toolkit.slug),
-    via: 'Composio',
-    begin: () => tippi.connectors.connect({ toolkit: toolkit.slug }),
-  };
+  lookups += 1;
+  const lookup = lookups;
+  return run(async () => {
+    const choices = await tippi.connectors.authConfigs(toolkit.slug);
+    if (lookup !== lookups || connecting.value) return;
+    connecting.value = {
+      name: toolkit.name,
+      brand: appBrand(toolkit.slug),
+      via: 'Composio',
+      asks: choices.length ? authConfigQuestion(toolkit.name, choices) : undefined,
+      begin: (answers) => tippi.connectors.connect({ toolkit: toolkit.slug, authConfigId: answers?.authConfigId }),
+    };
+  }, `Could not connect ${toolkit.name}`);
 }
 
 function connectServer(server: RegistryConnector) {
@@ -245,7 +254,7 @@ async function keySaved() {
   const toolkit = waitingForKey.value;
   keyOpen.value = false;
   await run(load, 'Could not load connectors');
-  if (toolkit && setup.value.hasKey) connect(toolkit);
+  if (toolkit && setup.value.hasKey) await connect(toolkit);
 }
 watch(keyOpen, (open) => {
   if (!open) waitingForKey.value = undefined;

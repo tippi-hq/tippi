@@ -149,12 +149,27 @@ describe('TippiClient', () => {
         return new Response(JSON.stringify({ connector, redirectUrl: 'https://link.test/a' }));
       },
     });
-    const started = await client.connectors.connect({ toolkit: 'gmail' });
+    const input = { toolkit: 'gmail', authConfigId: 'ac_1' };
+    const started = await client.connectors.connect(input);
     expect(started.redirectUrl).toBe('https://link.test/a');
     expect(seen).toEqual({
       url: 'http://x/v1/connectors/composio/connect',
-      body: { toolkit: 'gmail' },
+      body: input,
     });
+  });
+
+  it('asks which auth configs an app can be connected with', async () => {
+    const choices = [{ id: 'ac_1', name: 'Work' }];
+    let seen: string | undefined;
+    const client = new TippiClient({
+      baseUrl: 'http://x',
+      fetch: async (url) => {
+        seen = String(url);
+        return Response.json(choices);
+      },
+    });
+    expect(await client.connectors.authConfigs('gmail')).toEqual(choices);
+    expect(seen).toBe('http://x/v1/connectors/composio/toolkits/gmail/auth-configs');
   });
 
   it('reads update status and saves the install setting', async () => {

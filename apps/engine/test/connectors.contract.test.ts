@@ -25,6 +25,7 @@ import { type ToolCatalog, toolCatalog } from '../src/tools/catalog.js';
 import { offlineCodex } from './codex-harness.js';
 import { DATABASE_KINDS, freshDatabase } from './databases.js';
 import {
+  authConfig,
   COMPOSIO_KEY,
   COMPOSIO_URL,
   emptyRegistry,
@@ -251,6 +252,86 @@ describe.each(DATABASE_KINDS)('connectors (%s)', (kind) => {
     const second = await connectors.connect(TENANT, 'gmail');
     expect(second.connector).toMatchObject({ key: 'gmail', label: 'Account 2' });
     expect(second.connector.id).not.toBe(gmail?.id);
+  });
+
+  describe('with auth configs in Composio', () => {
+    const managed = authConfig('ac_managed', 'gmail', { is_composio_managed: true });
+    const disabled = authConfig('ac_off', 'gmail', { status: 'DISABLED' });
+    const managedOff = { ...managed, id: 'ac_managed_off', status: 'DISABLED' };
+    const work = authConfig('ac_work', 'gmail', { name: 'Work' });
+    const home = authConfig('ac_home', 'gmail', { name: 'Home' });
+
+    beforeEach(() => connectors.setComposioKey(TENANT, COMPOSIO_KEY));
+
+    it.each([
+      ['the user’s only one, before a managed one', [managed, disabled, work], ['ac_work'], []],
+      ['the managed one when it is the only one', [managedOff, managed], ['ac_managed'], []],
+      ['a new managed one when that is disabled', [managedOff], ['ac_1'], ['gmail']],
+      ['a new managed one when there is none', [], ['ac_1'], ['gmail']],
+      ['a new managed one when the user’s is disabled', [disabled], ['ac_1'], ['gmail']],
+      [
+        'a new managed one when the only one is another app’s',
+        [authConfig('ac_slack', 'slack')],
+        ['ac_1'],
+        ['gmail'],
+      ],
+    ])('signs in with %s', async (_, authConfigs, linked, created) => {
+      composio.state.authConfigs = authConfigs;
+      expect(await connectors.authConfigChoices(TENANT, 'gmail')).toEqual([]);
+      await connectors.connect(TENANT, 'gmail');
+      expect(composio.state).toMatchObject({ linked, created });
+    });
+
+    it('lets the user choose between several of their own', async () => {
+      composio.state.authConfigs = [managed, work, disabled, home];
+      expect(await connectors.authConfigChoices(TENANT, 'gmail')).toEqual([
+        { id: 'ac_work', name: 'Work' },
+        { id: 'ac_home', name: 'Home' },
+      ]);
+      await expect(connectors.connect(TENANT, 'gmail')).rejects.toThrow('to choose one');
+      await connectors.connect(TENANT, 'gmail', { authConfigId: 'ac_home' });
+      expect(composio.state).toMatchObject({ linked: ['ac_home'], created: [] });
+    });
+
+    it.each(['ac_off', 'ac_slack', 'ac_managed', 'ac_gone'])(
+      'refuses %s, which isn’t one of the choices, and adds nothing',
+      async (authConfigId) => {
+        composio.state.authConfigs = [
+          managed,
+          work,
+          disabled,
+          home,
+          authConfig('ac_slack', 'slack'),
+        ];
+        await expect(connectors.connect(TENANT, 'gmail', { authConfigId })).rejects.toThrow(
+          'no longer enabled',
+        );
+        expect(composio.state).toMatchObject({ linked: [], created: [] });
+        expect(await connectors.list(TENANT)).toEqual([]);
+      },
+    );
+
+    it('offers apps that only the user’s own auth config can sign in to', async () => {
+      const slugs = async (search?: string) =>
+        (await connectors.toolkits(TENANT, search)).map((toolkit) => toolkit.slug);
+      composio.state.authConfigs = [authConfig('ac_off', 'shopify', { status: 'DISABLED' })];
+      expect(await slugs()).toEqual(['gmail']);
+      composio.state.authConfigs = [
+        authConfig('ac_shop', 'shopify'),
+        authConfig('ac_acme', 'acme', { is_composio_managed: undefined, auth_scheme: 'API_KEY' }),
+        authConfig('ac_dropped', 'dropped'),
+        // tippi can't connect one with such a slug.
+        authConfig('ac_odd', 'Odd.Own'),
+        work,
+      ];
+      expect(await slugs()).toEqual(['gmail', 'shopify', 'acme']);
+      expect(await slugs('shop')).toEqual(['shopify']);
+      // Composio's search leaves it out, as it would one below the most used.
+      expect(await slugs('Acm')).toEqual(['acme']);
+
+      await connectors.connect(TENANT, 'acme');
+      expect(composio.state).toMatchObject({ linked: ['ac_acme'], created: [] });
+    });
   });
 
   it('offers connector tools only to agents granted the connector', async () => {

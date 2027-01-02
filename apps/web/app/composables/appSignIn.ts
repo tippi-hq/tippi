@@ -1,4 +1,4 @@
-import type { Connector, RegistryConnector } from '@tippi/protocol';
+import type { AuthConfig, Connector, RegistryConnector } from '@tippi/protocol';
 import type { TippiClient } from '@tippi/sdk';
 import { ref } from 'vue';
 import type { Brand } from './logos.js';
@@ -14,13 +14,16 @@ export interface StartedSignIn {
   redirectUrl?: string;
 }
 
+/** What to ask the user before an app connects, and where they can get help with it. */
+export type AppQuestions = Pick<RegistryConnector, 'name' | 'inputs' | 'support'>;
+
 /** An app to connect, by either route. */
 export interface AppToConnect {
   name: string;
   brand: Brand;
   via: 'MCP' | 'Composio';
-  /** A ready-made connector that asks the user something first, such as an API key. */
-  asks?: RegistryConnector;
+  /** What the app needs to know first, such as an API key. */
+  asks?: AppQuestions;
   /** Asks the engine for the account; again, for a new page, when the user tries again. */
   begin: (answers?: Record<string, string>) => Promise<StartedSignIn>;
 }
@@ -30,6 +33,20 @@ export const mcpSignIn = (connector: Connector): StartedSignIn => ({
   connector,
   redirectUrl: connector.signInUrl,
 });
+
+/** Asks which of the user's own Composio auth configs to use. Ones named alike show their IDs' ends. */
+export function authConfigQuestion(name: string, choices: readonly AuthConfig[]): AppQuestions {
+  const labels = choices.map((each) => each.name.trim());
+  const options = choices.map(({ id }, index) => {
+    const label = labels[index] ?? '';
+    const isClear = label !== '' && labels.filter((each) => each === label).length === 1;
+    return { value: id, label: isClear ? label : `${label} (…${id.slice(-6)})`.trim() };
+  });
+  return {
+    name,
+    inputs: [{ id: 'authConfigId', label: 'Your auth config in Composio', secret: false, options }],
+  };
+}
 
 /** The browser window a sign-in happens in. */
 export interface SignInWindow {

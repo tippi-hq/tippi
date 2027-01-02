@@ -37,25 +37,27 @@ const FREE_MODEL = 'opencode/deepseek-v4.1-flash-free';
  * Zen's free models whose prompts aren't trained on, by https://opencode.ai/docs/zen#privacy. Its
  * list doesn't say, so a free one that isn't here counts as one that may.
  */
-const PRIVATE_FREE_MODELS = new Set([
+const PRIVATE_FREE_MODELS = [
   FREE_MODEL,
   'opencode/hy4-flash-free',
   'opencode/mimo-v2.6-flash-free',
   'opencode/muse-ember-1.1-free',
-]);
-
-/** By its name, for what no list says: Go's "contributor" models are free in exchange for it. */
-const mayTrain = (id: string) =>
-  id.includes('contributor') ||
-  ((id === 'opencode/big-pickle' || id.endsWith('-free')) && !PRIVATE_FREE_MODELS.has(id));
+];
 
 /** What a service's public list adds to the IDs the CLI prints. Only Go's has `go`. */
-const Details = z.object({
+const Detail = z.object({
   id: z.string(),
   name: z.string(),
   go: z.object({ training: z.boolean(), featured: z.boolean() }).optional(),
 });
-type Details = z.infer<typeof Details>;
+type Detail = z.infer<typeof Detail>;
+type Details = ReadonlyMap<string, Detail>;
+
+/** As its list says, or else by its name: Go's "contributor" models are free in exchange for it. */
+const mayTrain = (id: string, details: Details) =>
+  details.get(id)?.go?.training ??
+  (id.includes('contributor') ||
+    ((id === 'opencode/big-pickle' || id.endsWith('-free')) && !PRIVATE_FREE_MODELS.includes(id)));
 
 /** tippi's sign-ins at OpenCode, by OpenCode's own ID. One that `expired` needs the browser again. */
 export async function openCodeSignIns(
@@ -72,8 +74,7 @@ export async function openCodeSignIns(
 
 /**
  * The models of OpenCode's own services: Go is the subscription, and Zen has free models and ones
- * that use credits. Agents start on the first, so it is one OpenCode recommends for Go, and a free
- * one for Zen. Others that may train on prompts come last.
+ * that use credits. Agents start on the first. Each service's that may train on prompts come last.
  */
 export async function openCodeModels(sandbox: SignInSandbox): Promise<AvailableModel[]> {
   const path = await openCodePath();
@@ -87,47 +88,58 @@ export async function openCodeModels(sandbox: SignInSandbox): Promise<AvailableM
     return [DEFAULT_MODEL];
   }
   const ids = answer.split('\n').map((line) => line.trim());
-  const services = await Promise.all(
-    [GO, ZEN].map(async ({ prefix, name: service, list }) => {
-      const own = ids.filter((id) => id.startsWith(prefix));
-      const details = own.length ? await publicDetails(list) : [];
-      const models = own.map((id) => {
-        const known = details.find((each) => prefix + each.id === id);
-        const trainsOnPrompts = known?.go?.training ?? mayTrain(id);
-        return { id, name: known?.name ?? id.slice(prefix.length), service, trainsOnPrompts };
-      });
-      const start = startingModel(own, details);
-      const rank = (model: AvailableModel) =>
-        model.id === start ? 0 : model.trainsOnPrompts ? 2 : 1;
-      return models.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-    }),
+  const details = await publicDetails(ids);
+  const start = startingModel(ids, details);
+  const services = [GO, ZEN].map(({ prefix, name: service }) =>
+    ids
+      .filter((id) => id.startsWith(prefix))
+      .map((id) => ({
+        id,
+        name: details.get(id)?.name ?? id.slice(prefix.length),
+        service,
+        trainsOnPrompts: mayTrain(id, details),
+      }))
+      .sort(
+        (a, b) =>
+          Number(a.trainsOnPrompts) - Number(b.trainsOnPrompts) || a.name.localeCompare(b.name),
+      ),
   );
-  return services.flat();
+  return services.flat().sort((a, b) => Number(b.id === start) - Number(a.id === start));
 }
 
 /** The model for a job that names none, out of those the user has. */
 export async function startingOpenCodeModel(offered: readonly string[]): Promise<string> {
-  const hasGo = offered.some((id) => id.startsWith(GO.prefix));
-  return startingModel(offered, hasGo ? await publicDetails(GO.list) : []);
+  return startingModel(offered, await publicDetails(offered));
 }
 
-/** One of Go's that OpenCode recommends, or else any of Go's, or a free one. */
-function startingModel(offered: readonly string[], details: Details[]): string {
-  const recommended = details
-    .filter(({ go }) => go?.featured && !go.training)
-    .map(({ id }) => GO.prefix + id)
-    .find((id) => offered.includes(id));
-  const any = offered.find((id) => id.startsWith(GO.prefix) && !mayTrain(id));
-  return recommended ?? any ?? FREE_MODEL;
+/** One of Go's that OpenCode recommends, or else any of Go's, or a free one: none that may train. */
+function startingModel(offered: readonly string[], details: Details): string {
+  const go = offered.filter((id) => id.startsWith(GO.prefix) && !mayTrain(id, details));
+  const recommended = [...details.keys()].find(
+    (id) => go.includes(id) && details.get(id)?.go?.featured,
+  );
+  const free = PRIVATE_FREE_MODELS.find((id) => offered.includes(id));
+  return recommended ?? go[0] ?? free ?? FREE_MODEL;
 }
 
-async function publicDetails(list: string): Promise<Details[]> {
+/** What the public lists of the services these models are from say, by the CLI's IDs. */
+async function publicDetails(ids: readonly string[]): Promise<Details> {
+  const services = [GO, ZEN].filter(({ prefix }) => ids.some((id) => id.startsWith(prefix)));
+  const lists = await Promise.all(
+    services.map(async ({ prefix, list }) =>
+      (await publicList(list)).map((detail) => [prefix + detail.id, detail] as const),
+    ),
+  );
+  return new Map(lists.flat());
+}
+
+async function publicList(list: string): Promise<Detail[]> {
   try {
     const { data } = z
       .object({ data: z.array(z.unknown()) })
       .parse(await getJson(list, {}, DETAILS_TIMEOUT_MS));
     // One we can't read mustn't hide the rest.
-    return data.flatMap((entry) => Details.safeParse(entry).data ?? []);
+    return data.flatMap((entry) => Detail.safeParse(entry).data ?? []);
   } catch (error) {
     // The models still work, by their IDs.
     log.warn('opencode.no_details', { error: error instanceof Error ? error.name : 'unknown' });

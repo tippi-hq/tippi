@@ -32,6 +32,18 @@ export function modelOption(
   };
 }
 
+/** The options under a heading for each account. */
+export function groupOptions(options: readonly ModelOption[]) {
+  const groups = new Map<string | undefined, ModelOption[]>();
+  // Not Map.groupBy, which iOS has only since 17.4.
+  for (const option of options) {
+    groups.set(option.group, [...(groups.get(option.group) ?? []), option]);
+  }
+  return [...groups].map(([group, own]) =>
+    group ? [{ type: 'label' as const, label: group, value: group }, ...own] : own,
+  );
+}
+
 /** The user's model sources and every model they offer, as choices for an agent's models. */
 export function useModelChoices() {
   const tippi = useTippi();

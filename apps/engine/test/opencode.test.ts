@@ -8,7 +8,11 @@ import { runAcpPrompt } from '../src/cli-agents/acp-run.js';
 import { DEFAULT_MODEL, launchSpec, openCodePath } from '../src/cli-agents/cli-agents.js';
 import { detectCliAgents } from '../src/cli-agents/cli-sign-in.js';
 import { openPage } from '../src/cli-agents/open-page.js';
-import { openCodeModels, signOutOfOpenCode } from '../src/cli-agents/opencode.js';
+import {
+  openCodeModels,
+  signOutOfOpenCode,
+  startingOpenCodeModel,
+} from '../src/cli-agents/opencode.js';
 import { newId } from '../src/ids.js';
 import { SignIns } from '../src/models/sign-ins.js';
 import { prepareOpenCodeHome } from '../src/sandbox/opencode-home.js';
@@ -88,12 +92,12 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
       { id: 'opencode-go/kimi', name: 'Kimi K3', ...go },
       { id: 'opencode-go/glm', name: 'GLM', ...go },
       { id: 'opencode-go/beam-contributor', name: 'Beam', service: 'Go', trainsOnPrompts: true },
+      { id: 'opencode/a-paid-one', name: 'a-paid-one', ...zen(false) },
       {
         id: 'opencode/deepseek-v4.1-flash-free',
         name: 'deepseek-v4.1-flash-free',
         ...zen(false),
       },
-      { id: 'opencode/a-paid-one', name: 'a-paid-one', ...zen(false) },
       { id: 'opencode/hy4-flash-free', name: 'hy4-flash-free', ...zen(false) },
       { id: 'opencode/big-pickle', name: 'Big Pickle', ...zen(true) },
       // Nothing says it doesn't, and it is free.
@@ -109,12 +113,26 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
       'glm',
       'kimi',
       'beam-contributor',
-      'deepseek-v4.1-flash-free',
       'a-paid-one',
+      'deepseek-v4.1-flash-free',
       'hy4-flash-free',
       'big-pickle',
       'crux-free',
     ]);
+  });
+
+  it('starts on a free model when every one of Go’s trains on prompts, whatever its name', async () => {
+    await install();
+    await signedIn();
+    const go = { training: true, featured: true };
+    lists(() => Response.json({ data: ['glm', 'kimi'].map((id) => ({ id, name: id, go })) }));
+    const [first] = await openCodeModels(box.sandbox);
+    expect(first?.id).toBe('opencode/deepseek-v4.1-flash-free');
+  });
+
+  it('starts on another free model, not one that costs credits, once the usual one is gone', async () => {
+    const left = ['opencode/a-paid-one', 'opencode/crux-free', 'opencode/hy4-flash-free'];
+    expect(await startingOpenCodeModel(left)).toBe('opencode/hy4-flash-free');
   });
 
   describe('in a run', () => {

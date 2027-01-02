@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Add an API key (MOD-1): check it, choose the model new agents start with, then save it. */
 import type { AvailableModel } from '@tippi/protocol';
-import { API_KEY_PROVIDERS, type ApiKeyFields, apiKeySource } from '~/composables/apiKeyProviders';
+import { API_KEY_PROVIDERS, type ApiKeyFields, apiKeySource, startingModel } from '~/composables/apiKeyProviders';
 
 const open = defineModel<boolean>('open', { required: true });
 const emit = defineEmits<{ added: [] }>();
@@ -41,8 +41,9 @@ watch(open, (isOpen) => {
 async function verify() {
   verifying.value = true;
   try {
-    offered.value = await tippi.models.verify(apiKeySource(form));
-    modelId.value = offered.value[0]?.id;
+    const source = apiKeySource(form);
+    offered.value = await tippi.models.verify(source);
+    modelId.value = startingModel(source, offered.value)?.id;
   } catch (error) {
     toast.add({ title: 'That key didn’t work', description: errorMessage(error), color: 'error' });
   } finally {

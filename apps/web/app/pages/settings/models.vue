@@ -49,7 +49,7 @@ const subscriptions = computed(() =>
     // tippi keeps OpenCode's sign-in itself, so only here can the user put it right.
     const broken = kind === 'opencode' && !!source && looked.value && !tool?.ready;
     let status = `Not found on ${thisComputer}`;
-    if (progress) status = progress.code ? progress.detail : progress.title;
+    if (progress) status = progress.code ? `${progress.title}. ${progress.detail}` : progress.title;
     else if (broken) status = tool ? 'Signed out' : status;
     else if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
     else if (tool?.ready) status = `Found on ${thisComputer}`;

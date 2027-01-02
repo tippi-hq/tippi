@@ -38,20 +38,20 @@ export const KNOWN_ENDPOINTS = {
 export type KnownEndpoint = keyof typeof KNOWN_ENDPOINTS;
 
 /**
- * The model the first agents start with, where the first one listed won't do: OpenRouter lists
- * every maker's models, image and speech ones included, and OpenCode Zen's first may be one of the dearest.
+ * The model new agents start with, where the first one listed won't do: OpenRouter lists every
+ * maker's models, image and speech ones included, and OpenCode Zen's first may be one of the dearest.
  */
 const STARTING_MODELS: Record<string, string> = {
   'https://openrouter.ai/api/v1': 'openrouter/auto',
   [KNOWN_ENDPOINTS.opencode.baseUrl]: 'deepseek-v4.1-flash',
 };
 
-/** The model a source's first agents start with, or nothing when it offers none. */
+/** The model a source's new agents start with, or nothing when it offers none. */
 export function startingModel(
-  source: Pick<ModelSource, 'baseUrl'>,
+  source: Pick<ModelSource, 'baseUrl'> | AddModelSource,
   models: readonly AvailableModel[],
 ): AvailableModel | undefined {
-  const preferred = STARTING_MODELS[source.baseUrl ?? ''];
+  const preferred = STARTING_MODELS[('baseUrl' in source && source.baseUrl) || ''];
   return models.find((model) => model.id === preferred) ?? models[0];
 }
 

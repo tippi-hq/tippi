@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { modelOption } from '../app/composables/useModelChoices.js';
+import { groupOptions, modelOption } from '../app/composables/useModelChoices.js';
 
 const source = { id: 's1', kind: 'opencode', name: 'OpenCode' } as const;
 
@@ -18,4 +18,16 @@ it('warns about a model only if it trains on what it is sent', () => {
     modelOption(source, { id: 'a', name: 'A', trainsOnPrompts }).description;
   expect(described(true)).toContain('train');
   expect(described(false)).toBeUndefined();
+});
+
+it('puts each model under its account, and an entry like "None" under no heading', () => {
+  const none = { label: 'None', value: '|' };
+  const option = (value: string, group: string) => ({ label: value, value, group });
+  const [a, b, c] = [option('a', 'Go'), option('b', 'Zen'), option('c', 'Go')];
+  const heading = (label: string) => ({ type: 'label', label, value: label });
+  expect(groupOptions([none, a, b, c])).toEqual([
+    [none],
+    [heading('Go'), a, c],
+    [heading('Zen'), b],
+  ]);
 });

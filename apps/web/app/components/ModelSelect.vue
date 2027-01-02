@@ -1,16 +1,12 @@
 <script setup lang="ts">
-import type { ModelOption } from '~/composables/useModelChoices';
+import { groupOptions, type ModelOption } from '~/composables/useModelChoices';
 
 /** A menu of models to search, under the account each one runs on. */
 const value = defineModel<string>();
 const props = defineProps<{ options: ModelOption[] }>();
 
 const picked = computed(() => props.options.find((option) => option.value === value.value));
-const groups = computed(() =>
-  [...Map.groupBy(props.options, ({ group }) => group)].map(([group, options]) =>
-    group ? [{ type: 'label' as const, label: group, value: group }, ...options] : options,
-  ),
-);
+const groups = computed(() => groupOptions(props.options));
 </script>
 
 <template>

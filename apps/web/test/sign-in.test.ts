@@ -288,6 +288,8 @@ describe('API keys for providers tippi knows', () => {
     const openRouter = { baseUrl: 'https://openrouter.ai/api/v1' };
     expect(startingModel(openRouter, models)?.id).toBe('openrouter/auto');
     expect(startingModel(openRouter, models.slice(0, 1))?.id).toBe('aion-labs/aion-2.0');
+    const zen = ['claude-fable-5-2', 'deepseek-v4.1-flash'].map((id) => ({ id, name: id }));
+    expect(startingModel(apiKeySource(fields('opencode')), zen)?.id).toBe('deepseek-v4.1-flash');
     expect(startingModel({ baseUrl: null }, models)?.id).toBe('aion-labs/aion-2.0');
     expect(startingModel({ baseUrl: null }, [])).toBeUndefined();
   });

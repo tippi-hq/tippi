@@ -290,8 +290,10 @@ onMounted(load);
               Tried in this order when the primary is down or hits its limit. Drag to reorder.
             </span>
           </span>
+          <!-- A new one for each backup: the menu remembers what was picked, and would show it. -->
           <ModelSelect
             v-if="primary && backups.length < 2"
+            :key="backups.length"
             :model-value="undefined"
             :options="backupOptions"
             placeholder="Add backup"

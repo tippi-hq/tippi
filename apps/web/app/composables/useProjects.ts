@@ -28,6 +28,19 @@ export function chatsByProject(sessions: readonly Session[]): Map<string, Sessio
   return grouped;
 }
 
+/**
+ * The chats that show under a project: its latest few, or those `held` while one is renamed.
+ * A row that moves takes focus from its box, which would save half a name.
+ */
+export function chatsShown(
+  chats: readonly Session[],
+  limit: number,
+  held?: readonly string[],
+): Session[] {
+  if (!held) return chats.slice(0, limit);
+  return held.flatMap((id) => chats.find((chat) => chat.id === id) ?? []);
+}
+
 /** Whether a chat shows as unread at `path`: the open one is marked read as it changes, so never. */
 export const showsUnread = (session: Session, path: string) =>
   session.unread && path !== `/chat/${session.id}`;

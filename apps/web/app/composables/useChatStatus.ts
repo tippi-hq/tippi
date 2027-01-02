@@ -8,6 +8,10 @@ type TaskStatus = Pick<Task, 'id' | 'sessionId' | 'state' | 'waitingFor'>;
 /** What changed while the tasks were read, one list per read: newer than what it read. */
 const arrivedWhileLoading = new Set<TaskStatus[]>();
 
+/** Reads of the tasks, counted as they start, and the latest one shown. */
+let lastStarted = 0;
+let lastShown = 0;
+
 /** What each chat is doing, from its unfinished tasks. */
 export function useChatStatus() {
   const tasks = useState<Record<string, { sessionId: string; activity: ChatActivity }>>(
@@ -39,11 +43,15 @@ export function useChatStatus() {
   async function refresh() {
     const tippi = useTippi();
     const arrived: TaskStatus[] = [];
+    const read = ++lastStarted;
     arrivedWhileLoading.add(arrived);
     try {
       const lists = await Promise.all(
         ACTIVE_STATES.map((state) => tippi.tasks.list({ state, limit: 200 })),
       );
+      // Started before the one shown, it may still have replies that ended since.
+      if (read < lastShown) return;
+      lastShown = read;
       tasks.value = {};
       for (const task of [...lists.flat(), ...arrived]) apply(task);
     } finally {

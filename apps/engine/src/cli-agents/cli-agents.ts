@@ -268,7 +268,7 @@ function openCodeConfig(servers: McpServer[], ownTools: boolean): Record<string,
 /** Whether `<path> --version` is at least `minimum`. */
 export async function isAtLeast(path: string, minimum: string): Promise<boolean> {
   try {
-    const { stdout } = await run(path, ['--version'], { timeout: 5_000 });
+    const { stdout } = await run(path, ['--version'], { env: cliEnv(), timeout: 5_000 });
     const found = /(\d+)\.(\d+)\.(\d+)/.exec(stdout);
     if (!found) return false;
     const have = found.slice(1).map(Number);

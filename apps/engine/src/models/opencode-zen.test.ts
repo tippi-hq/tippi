@@ -17,6 +17,7 @@ const model = (id: string, name: string, type: string, ...formats: string[]) => 
 const cost = (price: number) => ({ text: { input: { price }, output: { price } } });
 const LISTED = [
   { ...model('pickle', 'Pickle', 'chat', 'chat-completions'), cost: cost(0.1) },
+  model('deepseek-v4.1-flash', 'Seek', 'chat', 'chat-completions'),
   model('gpt', 'GPT', 'chat', 'responses'),
   model('claude', 'Claude', 'chat', 'messages'),
   model('gemini', 'Gemini', 'chat', 'generate-content', 'interactions'),
@@ -93,9 +94,10 @@ const zen = (modelId: string, baseUrl: string = OPENCODE_ZEN_URL) =>
 const ask = async (modelId: string, baseUrl?: string) =>
   generateText({ model: await zen(modelId, baseUrl), prompt: 'hi', maxRetries: 0 });
 
-it('offers the chat models a key can call, by their names', async () => {
+it('offers the chat models a key can call, by their names, after the one agents start on', async () => {
   const models = await listModels('openai-compatible', OPENCODE_ZEN_URL, 'sk-zen');
   expect(models).toEqual([
+    { id: 'deepseek-v4.1-flash', name: 'Seek' },
     { id: 'claude', name: 'Claude' },
     { id: 'gemini', name: 'Gemini' },
     { id: 'gpt', name: 'GPT' },
@@ -103,9 +105,11 @@ it('offers the chat models a key can call, by their names', async () => {
   ]);
 });
 
-it('refuses a key that OpenCode refuses', async () => {
-  const listing = listModels('openai-compatible', OPENCODE_ZEN_URL, 'wrong');
-  await expect(listing).rejects.toThrow(SourceAuthError);
+it('refuses a key that OpenCode refuses, and none at all, which it would take', async () => {
+  for (const key of ['wrong', '', undefined]) {
+    const listing = listModels('openai-compatible', OPENCODE_ZEN_URL, key);
+    await expect(listing).rejects.toThrow(SourceAuthError);
+  }
 });
 
 it.each([

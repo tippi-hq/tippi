@@ -232,7 +232,7 @@ onMounted(async () => {
           variant="soft"
           @click="followCodex(tippi.models.downloadCodex())"
         />
-        <UDropdownMenu v-if="each.source" :items="sourceActions(each.source)" :content="{ align: 'end' }">
+        <UDropdownMenu v-if="each.source && !each.progress" :items="sourceActions(each.source)" :content="{ align: 'end' }">
           <UButton icon="i-tabler-dots" color="neutral" variant="ghost" square class="size-6.5" :aria-label="`More actions for ${each.name}`" />
         </UDropdownMenu>
       </SettingsRow>

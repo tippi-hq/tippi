@@ -104,8 +104,10 @@ function saveInstructions() {
 // Models: the primary, then up to two backups, tried in that order (AGT-3).
 const primary = computed(() => agent.value?.models[0]);
 const backups = computed(() => agent.value?.models.slice(1) ?? []);
-const modelLabel = (choice: ModelChoice) =>
-  options.value.find((option) => option.value === choiceValue(choice))?.label ?? choice.modelId;
+function modelLabel(choice: ModelChoice) {
+  const option = options.value.find((each) => each.value === choiceValue(choice));
+  return option ? `${option.group} · ${option.label}` : choice.modelId;
+}
 /** How a source is paid for, in the words the backups list uses. */
 function kindNote(kind: ModelSourceKind | undefined) {
   if (SubscriptionSourceKind.safeParse(kind).success) return 'Subscription';
@@ -136,7 +138,10 @@ function setPrimary(value = '') {
 const backupOptions = computed(() =>
   options.value.filter((option) => !agent.value?.models.some((choice) => choiceValue(choice) === option.value)),
 );
+/** Each pick gets a new menu: the old one remembers what was picked, and would show it. */
+const backupPicks = ref(0);
 function addBackup(value = '') {
+  backupPicks.value++;
   const choice = choiceFrom(value);
   if (choice && primary.value) return setModels([primary.value, ...backups.value, choice]);
 }
@@ -290,10 +295,9 @@ onMounted(load);
               Tried in this order when the primary is down or hits its limit. Drag to reorder.
             </span>
           </span>
-          <!-- A new one for each backup: the menu remembers what was picked, and would show it. -->
           <ModelSelect
             v-if="primary && backups.length < 2"
-            :key="backups.length"
+            :key="backupPicks"
             :model-value="undefined"
             :options="backupOptions"
             placeholder="Add backup"

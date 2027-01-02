@@ -2,7 +2,7 @@ import { type AvailableModel, OPENCODE_ZEN_URL } from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
 import { EscalationError } from '../tasks/stage-context.js';
-import { getJson } from './get-json.js';
+import { getJson, SourceAuthError } from './get-json.js';
 import { ownNotes } from './own-notes.js';
 
 /** The API formats tippi speaks, in the order it prefers them for a model that answers in several. */
@@ -18,6 +18,9 @@ const BASE_URLS: Record<Format, string> = {
 };
 
 const Price = z.object({ price: z.number() });
+/** Listed first, as new agents start on the first: one of the cheapest. */
+const STARTING_MODEL = 'deepseek-v4.1-flash';
+
 const ZenModels = z.object({ data: z.array(z.unknown()) });
 const ZenModel = z.object({
   id: z.string(),
@@ -41,7 +44,9 @@ export async function zenModels(
   apiKey: string | undefined,
   timeoutMs = 10_000,
 ): Promise<AvailableModel[]> {
-  const headers: Record<string, string> = apiKey ? { authorization: `Bearer ${apiKey}` } : {};
+  // It lists them without a key too, but answers none.
+  if (!apiKey) throw new SourceAuthError('OpenCode Zen');
+  const headers = { authorization: `Bearer ${apiKey}` };
   const { data } = ZenModels.parse(await getJson(`${OPENCODE_ZEN_URL}/models`, headers, timeoutMs));
   const models: AvailableModel[] = [];
   const found: typeof calls = new Map();
@@ -57,7 +62,8 @@ export async function zenModels(
     models.push({ id, name });
   }
   calls = found;
-  return models.sort((a, b) => a.name.localeCompare(b.name));
+  const rank = ({ id }: AvailableModel) => Number(id !== STARTING_MODEL);
+  return models.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
 /** A Zen model, called in the format its maker's API has: Zen translates between none of them. */

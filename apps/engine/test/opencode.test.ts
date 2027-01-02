@@ -56,6 +56,7 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
   afterEach(() => {
     Object.assign(process.env, original);
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   async function install(folder = installed, edit = (script: string) => script) {
@@ -71,6 +72,14 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
     await writeFile(join(data(), 'signed-in'), '');
   }
   const calls = async () => (await readFile(join(home, 'calls'), 'utf8')).trim().split('\n');
+
+  it('asks its version without giving it tippi’s own settings, such as the engine’s token', async () => {
+    vi.stubEnv('TIPPI_TOKEN', 'secret');
+    const path = await install(installed, (script) =>
+      script.replace("'opencode 2.7.0'", "process.env.TIPPI_TOKEN ?? 'opencode 2.7.0'"),
+    );
+    expect(await openCodePath()).toBe(path);
+  });
 
   it('offers only its own services’ models, by name, and starts on one that is recommended', async () => {
     await install();

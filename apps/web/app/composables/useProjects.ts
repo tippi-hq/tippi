@@ -28,8 +28,13 @@ export function chatsByProject(sessions: readonly Session[]): Map<string, Sessio
   return grouped;
 }
 
+/** One project's chats with the pinned ones first, latest pin first; the rest keep their order. */
+export const pinnedFirst = (chats: readonly Session[]): Session[] =>
+  chats.toSorted((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
+
 /**
- * The chats that show under a project: its latest few, or those `held` while one is renamed.
+ * The chats that show under a project: every pinned one, then its latest few others, or those
+ * `held` while one is renamed.
  * A row that moves takes focus from its box, which would save half a name.
  */
 export function chatsShown(
@@ -37,7 +42,10 @@ export function chatsShown(
   limit: number,
   held?: readonly string[],
 ): Session[] {
-  if (!held) return chats.slice(0, limit);
+  if (!held) {
+    const pins = chats.filter((chat) => chat.pinnedAt).length;
+    return pinnedFirst(chats).slice(0, pins + limit);
+  }
   return held.flatMap((id) => chats.find((chat) => chat.id === id) ?? []);
 }
 

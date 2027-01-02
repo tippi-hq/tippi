@@ -66,7 +66,7 @@ export class ChatController {
     );
   }
 
-  /** Rename the chat, or archive it or bring it back. */
+  /** Rename the chat, archive it or bring it back, or pin or unpin it. */
   @Patch('sessions/:id')
   async updateSession(@Param('id') id: string, @Body() body: unknown): Promise<Session> {
     await this.#refuseArchivedProject(parseInput(Id, id));

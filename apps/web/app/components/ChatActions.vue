@@ -19,6 +19,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
   [{ label: 'Artifacts', icon: 'i-tabler-file', onSelect: () => emit('artifacts') }],
   ...chatMenu(props.session, targets.value, {
     rename: startRenaming,
+    setPinned: (pinned) => change({ pinned }),
     setArchived: (archived) => change({ archived }),
     remove: () => (isDeleting.value = true),
   }),

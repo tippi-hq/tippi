@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Project, Session } from '@tippi/protocol';
 
-/** A project's chats, most recently active first: the active ones, or those archived. */
+/** A project's chats, pinned ones first, then most recently active: the active ones, or those archived. */
 const props = defineProps<{ project: Project }>();
 const { sessions, loadProject, update } = useSessions();
 const { agents } = useAgents();
@@ -73,9 +73,10 @@ const unarchive = (id: string) => attempt('Could not unarchive the chat', () => 
       <NuxtLink v-else ref="links" :to="`/chat/${chat.id}`" class="flex min-w-0 flex-1 items-center gap-2 text-(--strong)">
         <span class="-ms-1 flex size-3.5 shrink-0"><ChatActivityIcon :unread="isUnread(chat)" :archived="showArchived" /></span>
         <span class="truncate" :class="isUnread(chat) ? 'font-semibold' : 'font-medium'">{{ chat.title }}</span>
+        <PinnedIcon v-if="chat.pinnedAt" />
       </NuxtLink>
       <span class="truncate text-(--text-2)">{{ agentName(chat.agentId) }}</span>
-      <span class="w-14 shrink-0 text-end text-(--text-3)">{{ ago(chat.updatedAt, now) }}</span>
+      <span class="w-16 shrink-0 text-end text-(--text-3)">{{ ago(chat.updatedAt, now) }}</span>
       <UButton
         v-if="showArchived"
         label="Unarchive"

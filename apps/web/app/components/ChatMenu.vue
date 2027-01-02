@@ -20,6 +20,8 @@ const items = computed(() => {
     rename: () => {
       next = 'rename';
     },
+    setPinned: (pinned) =>
+      attempt('That didn’t work', () => update(props.session.id, { pinned })),
     setArchived,
     remove: () => {
       next = 'dialog';

@@ -6,6 +6,7 @@ import { projectTab, tabPath, tabProject } from '../app/composables/useChatTabs.
 import {
   chatsByProject,
   chatsShown,
+  pinnedFirst,
   sortProjects,
   startingProject,
   toggled,
@@ -71,6 +72,32 @@ describe('projects', () => {
     expect(ids(chatsShown(chats('c', 'a', 'b'), 2, ['a', 'b']))).toEqual(['a', 'b']);
     // a was archived elsewhere.
     expect(ids(chatsShown(chats('c', 'b'), 2, ['a', 'b']))).toEqual(['b']);
+  });
+
+  describe('with pinned chats (#17)', () => {
+    const chat = (id: string, updatedAt: number, pinnedAt: number | null = null) =>
+      ({ id, updatedAt, pinnedAt }) as Session;
+    const ids = (chats: Session[]) => chats.map((each) => each.id);
+
+    it('puts the latest pin first, and keeps pins in place as messages arrive', () => {
+      const chats = [chat('new', 9), chat('first', 8, 20), chat('old', 2), chat('second', 1, 30)];
+      expect(ids(pinnedFirst(chats))).toEqual(['second', 'first', 'new', 'old']);
+      const after = mergeSessions(chats, [chat('first', 50, 20), chat('old', 60)]);
+      expect(ids(pinnedFirst(after))).toEqual(['second', 'first', 'old', 'new']);
+    });
+
+    it('shows every pin in the sidebar, then the 8 latest others', () => {
+      const others = Array.from({ length: 12 }, (_, index) => chat(`chat-${index}`, 100 - index));
+      const pins = Array.from({ length: 10 }, (_, index) => chat(`pin-${index}`, 1, 50 - index));
+      expect(ids(chatsShown([...others, ...pins], 8))).toEqual(
+        ids([...pins, ...others.slice(0, 8)]),
+      );
+      expect(chatsShown(others, 8)).toHaveLength(8);
+      expect(chatsShown(pins, 8)).toHaveLength(10);
+      // A chat pinned elsewhere while another is renamed moves once that ends.
+      const held = ids(others.slice(0, 8));
+      expect(ids(chatsShown([...others, ...pins], 8, held))).toEqual(held);
+    });
   });
 
   it('shows a project as unread while any of its chats is, other than the one open (TP-337)', () => {

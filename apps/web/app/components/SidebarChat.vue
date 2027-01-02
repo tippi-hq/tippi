@@ -41,6 +41,7 @@ async function endRename(byKey: boolean) {
     >
       <ChatActivityIcon :activity="activity" :unread="unread" />
       <span class="flex-1 truncate">{{ session.title }}</span>
+      <PinnedIcon v-if="session.pinnedAt" />
       <span class="text-[11px] font-normal text-(--text-3)">{{ age }}</span>
     </NuxtLink>
   </ChatMenu>

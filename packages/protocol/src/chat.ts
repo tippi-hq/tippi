@@ -22,6 +22,8 @@ export const Session = z.object({
   permissionMode: PermissionMode.nullable(),
   /** Hidden from the chat lists, and closed to new messages. Work already running finishes. */
   archivedAt: Timestamp.nullable(),
+  /** When the user pinned it to the top of its project; null while it isn't pinned. */
+  pinnedAt: Timestamp.nullable().default(null),
 });
 export type Session = z.infer<typeof Session>;
 
@@ -228,15 +230,16 @@ export const NewSession = z.object({
 });
 export type NewSession = z.infer<typeof NewSession>;
 
-/** Rename a chat, or archive it or bring it back. */
+/** Rename a chat, archive it or bring it back, or pin or unpin it. Archiving unpins it. */
 export const UpdateSession = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
     archived: z.boolean().optional(),
+    pinned: z.boolean().optional(),
   })
   // A misspelt field would otherwise change nothing and still succeed.
-  .refine((change) => change.title !== undefined || change.archived !== undefined, {
-    message: 'Give a title or archived',
+  .refine((change) => Object.values(change).some((value) => value !== undefined), {
+    message: 'Give a title, archived or pinned',
   });
 export type UpdateSession = z.infer<typeof UpdateSession>;
 

@@ -41,7 +41,7 @@ export function useSessions() {
     const chats = await tippi.sessions.list({ projectId });
     sessions.value = mergeSessions(sessions.value, chats);
   };
-  /** Rename a chat, or archive it or bring it back. */
+  /** Rename a chat, archive it or bring it back, or pin or unpin it. */
   const update = async (id: string, change: UpdateSession) => {
     upsert(await tippi.sessions.update(id, change));
   };

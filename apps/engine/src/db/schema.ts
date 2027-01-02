@@ -130,8 +130,10 @@ export interface SessionRow {
   permission_mode: string | null;
   /** When the chat was archived, by the user or by auto-archive; null while it is listed. */
   archived_at: number | null;
-  /** When the chat was last unarchived: auto-archive counts its days from then too. */
+  /** When the chat was last unarchived or unpinned: auto-archive counts its days from then too. */
   unarchived_at: number | null;
+  /** When the user pinned the chat; null while it isn't pinned. Never set on an archived one. */
+  pinned_at: number | null;
   /** The change of agent waiting for the reply under way, as `PendingAssignment` JSON. */
   pending_assignment: string | null;
 }

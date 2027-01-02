@@ -23,7 +23,7 @@ export interface AutoArchiveDeps {
 
 /**
  * Archives chats left without activity for their project's number of days (TP-246), hourly.
- * Never a chat with a live scheduled job, or with work unfinished or waiting on the user.
+ * Never a pinned chat, or one with a live scheduled job, or work unfinished or waiting on the user.
  */
 export class AutoArchive {
   constructor(private readonly deps: AutoArchiveDeps) {}
@@ -105,13 +105,14 @@ export class AutoArchive {
 
 interface Swept {
   id: string;
-  /** Chats with no activity since, nor unarchived since, are idle. */
+  /** Chats with no activity since, nor unarchived or unpinned since, are idle. */
   cutoff: number;
 }
 
 /**
- * Open chats in the project with no activity since its cutoff, nor unarchived since, that nothing
- * keeps open: a scheduled job that will run again, work under way, or a question for the user.
+ * Open chats in the project with no activity since its cutoff, nor unarchived or unpinned since,
+ * that nothing keeps open: a pin, a scheduled job that will run again, work under way, or a
+ * question for the user.
  */
 function idleChats(db: Kysely<Database>, tenantId: string, { id: projectId, cutoff }: Swept) {
   return db
@@ -120,6 +121,7 @@ function idleChats(db: Kysely<Database>, tenantId: string, { id: projectId, cuto
     .where('sessions.tenant_id', '=', tenantId)
     .where('sessions.project_id', '=', projectId)
     .where('sessions.archived_at', 'is', null)
+    .where('sessions.pinned_at', 'is', null)
     .where('sessions.updated_at', '<', cutoff)
     .where((eb) =>
       eb.or([eb('sessions.unarchived_at', 'is', null), eb('sessions.unarchived_at', '<', cutoff)]),

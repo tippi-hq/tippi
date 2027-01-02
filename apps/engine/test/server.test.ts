@@ -187,6 +187,20 @@ describe('engine API v1', () => {
     expect((await inject('DELETE', url)).statusCode).toBe(404);
   });
 
+  it('pins a chat, and says why an archived one can’t be (#17)', async () => {
+    const { session } = (
+      await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })
+    ).json();
+    const url = `/v1/sessions/${session.id}`;
+    const pinned = await inject('PATCH', url, auth, { pinned: true });
+    expect(pinned.json().pinnedAt).toEqual(expect.any(Number));
+    await inject('PATCH', url, auth, { archived: true });
+    const refused = await inject('PATCH', url, auth, { pinned: true });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toContain('Unarchive it to pin it');
+    expect((await inject('PATCH', url, auth, { pined: true })).statusCode).toBe(400);
+  });
+
   it('assigns a chat to another agent, and refuses one that can’t take it', async () => {
     const hire = async () =>
       (await inject('POST', '/v1/agents', auth, { roleId: 'content-writer' })).json();

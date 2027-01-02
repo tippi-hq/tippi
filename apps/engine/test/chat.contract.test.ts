@@ -762,6 +762,7 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       .values([
         ...Array.from({ length: LIST_LIMIT - 1 }, (_, index) => row('Newer', 100 + index)),
         row('Newest, unread', 1000, 1),
+        row('New, pinned', 900, 900, { pinned: true }),
         row('Old, unread', 20, 1),
         row('Old, read', 10),
         row('Old, pinned', 8, 8, { pinned: true }),
@@ -769,8 +770,11 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       ])
       .execute();
     const titles = (await chat.listSessions(TENANT)).map((session) => session.title);
+    // The pinned ones take no other chat's place.
+    expect(titles.filter((title) => title === 'Newer')).toHaveLength(LIST_LIMIT - 1);
     expect(titles.filter((title) => title !== 'Newer')).toEqual([
       'Newest, unread',
+      'New, pinned',
       'Old, unread',
       'Old, pinned',
       'Archived, unread',

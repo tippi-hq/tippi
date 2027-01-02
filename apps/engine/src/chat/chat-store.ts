@@ -193,9 +193,9 @@ export class ChatStore {
   }
 
   /**
-   * The latest chats, of one agent or project if asked, then older ones still unread or pinned,
-   * which their projects show (TP-337, #17). Apart from them the latest archived ones: archived chats never take
-   * the place of chats in the lists, and their open tabs still know them.
+   * The latest chats, of one agent or project if asked, with every pinned one and older ones still
+   * unread, which their projects show (TP-337, #17). Then the latest archived ones. Neither pinned
+   * nor archived chats take the place of others, and the archived ones' open tabs still know them.
    */
   async listSessions(
     tenantId: string,
@@ -213,7 +213,7 @@ export class ChatStore {
       return select;
     };
     const [latest, kept, archived] = await Promise.all([
-      chats(false).limit(LIST_LIMIT).execute(),
+      chats(false).where('pinned_at', 'is', null).limit(LIST_LIMIT).execute(),
       chats(false)
         .where((eb) =>
           eb.or([eb('updated_at', '>', eb.ref('seen_at')), eb('pinned_at', 'is not', null)]),
@@ -222,7 +222,8 @@ export class ChatStore {
       chats(true).limit(LIST_LIMIT).execute(),
     ]);
     const listed = new Map([...latest, ...kept].map((row) => [row.id, row]));
-    return [...listed.values(), ...archived].map(sessionFromRow);
+    const open = [...listed.values()].sort((a, b) => Number(b.updated_at) - Number(a.updated_at));
+    return [...open, ...archived].map(sessionFromRow);
   }
 
   /**
@@ -247,7 +248,7 @@ export class ChatStore {
         throw new ChatError('This chat is archived. Unarchive it to pin it.', 'conflict');
       }
       const isPinned = !isArchived && (change.pinned ?? current.pinnedAt !== null);
-      const unpinning = current.pinnedAt !== null && !isPinned;
+      const unpinning = change.pinned === false && current.pinnedAt !== null;
       await tx.db
         .updateTable('sessions')
         .set({
@@ -271,7 +272,7 @@ export class ChatStore {
   async archiveIn(tx: Tx, tenantId: string, id: string): Promise<void> {
     await tx.db
       .updateTable('sessions')
-      .set({ archived_at: this.clock.now() })
+      .set({ archived_at: this.clock.now(), pinned_at: null })
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();

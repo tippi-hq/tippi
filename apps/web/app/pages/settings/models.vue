@@ -11,13 +11,13 @@ import {
   SOURCE_NAMES,
   SubscriptionSourceKind,
 } from '@tippi/protocol';
-import { ACCOUNT_NAMES } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, offeredSubscriptions } from '~/composables/useSignIn';
 
 type Subscription = (typeof SubscriptionSourceKind.options)[number];
 type Local = (typeof LocalSourceKind.options)[number];
 
 /** The command each subscription's app installs, as the user would type it. */
-const COMMANDS: Record<Subscription, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'agy' };
+const COMMANDS: Record<Subscription, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'agy', opencode: 'opencode' };
 const CODEX_POLL_MS = 1000;
 
 const tippi = useTippi();
@@ -40,20 +40,24 @@ const added = (kind: string) => sources.value.find((source) => source.kind === k
 const found = (kind: string) => detected.value.find((each) => each.kind === kind);
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
+const offered = ref<Subscription[]>([]);
 const subscriptions = computed(() =>
-  SubscriptionSourceKind.options.map((kind) => {
+  offered.value.map((kind) => {
     const source = added(kind);
     const tool = found(kind);
     const progress = settingUp.value === kind ? setup.value : undefined;
+    // tippi keeps OpenCode's sign-in itself, so only here can the user put it right.
+    const broken = kind === 'opencode' && !!source && looked.value && !tool?.ready;
     let status = `Not found on ${thisComputer}`;
-    if (progress) status = progress.title;
+    if (progress) status = progress.code ? `${progress.title}. ${progress.detail}` : progress.title;
+    else if (broken) status = tool ? 'Signed out' : status;
     else if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
     else if (tool?.ready) status = `Found on ${thisComputer}`;
     // Codex is only found once it is signed in.
     else if (tool || kind === 'codex') status = `Not signed in on ${thisComputer}`;
     const install = kind === 'codex' && source ? codexInstall(codex.value) : undefined;
-    const action = tool?.ready ? 'Use' : 'Set up';
-    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, status, progress, action, install };
+    const action = tool?.ready ? 'Use' : broken && tool ? 'Sign in' : 'Set up';
+    return { kind, name: SOURCE_NAMES[kind], command: COMMANDS[kind], source, broken, status, progress, action, install };
   }),
 );
 
@@ -128,7 +132,11 @@ async function run(action: () => Promise<unknown>) {
 }
 
 const remove = (source: ModelSource) =>
-  run(() => tippi.models.removeSource(source.id));
+  run(async () => {
+    await tippi.models.removeSource(source.id);
+    // Removing OpenCode also ends its sign-in.
+    if (source.kind === 'opencode') await look();
+  });
 const sourceActions = (source: ModelSource): DropdownMenuItem[] => [
   { label: 'Remove', icon: 'i-tabler-trash', color: 'error', onSelect: () => remove(source) },
 ];
@@ -166,7 +174,8 @@ function toggleLocal(kind: Local, on: boolean) {
 
 onMounted(async () => {
   try {
-    const unfinished = await running(SubscriptionSourceKind.options);
+    offered.value = await offeredSubscriptions(tippi.models);
+    const unfinished = await running(offered.value);
     if (unfinished) setUp(unfinished);
     await Promise.all([look(), loadModels(), refreshAgents(), loadRoles()]);
     const entries = await Promise.all(agents.value.map(async (agent) => [agent.id, await tippi.agents.usage(agent.id)] as const));
@@ -190,7 +199,7 @@ onMounted(async () => {
     </SettingsSection>
 
     <SettingsSection title="Subscriptions" description="Use a plan you already pay for, through its own app.">
-      <SettingsRow v-for="each in subscriptions" :key="each.kind" :label="each.name" :description="each.status">
+      <SettingsRow v-for="each in subscriptions" :key="each.kind" :label="each.name" :description="each.status" :wrap="!!each.progress?.code">
         <template #leading>
           <span class="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-(--border) bg-(--panel)">
             <BrandLogo :brand="sourceBrand(each.kind, each.name)" :name="each.name" class="size-4 rounded-sm text-[9px]" />
@@ -201,12 +210,13 @@ onMounted(async () => {
           <span class="ms-1 font-mono text-[11px] font-normal text-(--text-3) select-text">{{ each.command }}</span>
         </template>
         <template v-if="each.progress">
+          <span v-if="each.progress.code" class="font-mono text-[14px] tracking-[0.1em] text-(--strong) select-text">{{ each.progress.code }}</span>
           <ULink v-if="each.progress.url" :to="each.progress.url" target="_blank" class="text-[12px] text-(--text-2) hover:text-(--text)">Page didn’t open?</ULink>
           <UProgress :model-value="each.progress.progress" size="xs" class="w-24" :aria-label="`Setting up ${each.name}`" />
           <UButton label="Cancel" color="neutral" variant="ghost" @click="stopSetup" />
         </template>
         <UButton
-          v-else-if="looked && !each.source"
+          v-else-if="looked && (!each.source || each.broken)"
           :label="each.action"
           color="neutral"
           variant="soft"
@@ -222,7 +232,7 @@ onMounted(async () => {
           variant="soft"
           @click="followCodex(tippi.models.downloadCodex())"
         />
-        <UDropdownMenu v-if="each.source" :items="sourceActions(each.source)" :content="{ align: 'end' }">
+        <UDropdownMenu v-if="each.source && !each.progress" :items="sourceActions(each.source)" :content="{ align: 'end' }">
           <UButton icon="i-tabler-dots" color="neutral" variant="ghost" square class="size-6.5" :aria-label="`More actions for ${each.name}`" />
         </UDropdownMenu>
       </SettingsRow>

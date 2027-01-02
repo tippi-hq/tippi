@@ -9,7 +9,7 @@ import { ComposioError } from '../connectors/composio.js';
 import { ConnectorError } from '../connectors/connector-error.js';
 import { McpUnreachableError } from '../connectors/mcp-clients.js';
 import { RegistryError } from '../connectors/registry.js';
-import { SourceAuthError } from '../models/discovery.js';
+import { SourceAuthError } from '../models/get-json.js';
 import { MissingSourceError, UnknownModelError } from '../models/model-store.js';
 import { PhoneError } from '../phones/phone-error.js';
 import { UploadError } from '../phones/uploads.js';

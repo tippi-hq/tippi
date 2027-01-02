@@ -30,7 +30,7 @@ const rows = computed(() =>
   agents.value.map((agent) => {
     const primary = agent.models[0];
     const model = primary && options.value.find((option) => option.value === choiceValue(primary));
-    return { agent, role: roleOf(agent)?.name ?? 'Your own role', model: model?.label ?? primary?.modelId ?? 'The project’s model' };
+    return { agent, role: roleOf(agent)?.name ?? 'Your own role', model: model ? `${model.group} · ${model.label}` : (primary?.modelId ?? 'The project’s model') };
   }),
 );
 const newChatChoices = computed(() => [

@@ -17,6 +17,8 @@ vi.mock('../src/cli-agents/cli-agents.js', async (importOriginal) => ({
     const path = join(process.env.HOME ?? '', '.local', 'bin', binary);
     return existsSync(path) ? path : undefined;
   },
+  // It has tests of its own, and would find the developer's.
+  openCodePath: async () => undefined,
 }));
 
 /** The answer to a path sent exactly as written, which `fetch` would tidy up or refuse. */
@@ -29,11 +31,12 @@ function statusOf(port: string, path: string): Promise<number | undefined> {
   });
 }
 
-/** Only Windows signs in from the sandbox: see windows-cli-install.test.ts. */
+/** Of these, only Windows signs in from the sandbox: see windows-cli-install.test.ts. */
 const sandbox = {
-  launchAntigravitySignIn: async () => {
+  launchSignIn: async () => {
     throw new Error('Signed in from the sandbox');
   },
+  forgetOpenCode: async () => undefined,
 };
 
 const PAGE = 'https://vendor.test/authorize?state=abc';

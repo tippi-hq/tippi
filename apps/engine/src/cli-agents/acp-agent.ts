@@ -8,6 +8,7 @@ import type {
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  SessionConfigOption,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
 import { killGroup, OWN_GROUP } from '../sandbox/process-groups.js';
@@ -30,6 +31,8 @@ export interface AcpAgentOptions {
   mcpServers: McpServer[];
   /** The CLI's own session to carry on, when the agent can. */
   resume: string | undefined;
+  /** Picks the session's model from those the CLI offers, if it is told one there. */
+  model: ((offered: readonly string[]) => Promise<string>) | undefined;
   signal: AbortSignal;
   permission(request: RequestPermissionRequest): RequestPermissionResponse;
 }
@@ -170,21 +173,27 @@ export class AcpAgent {
       clientInfo: { name: 'tippi', version: '1' },
     });
     const takesImages = agentCapabilities?.promptCapabilities?.image === true;
-    const id =
+    const { sessionId, configOptions } =
       (await this.#resume(connection, agentCapabilities, options)) ??
       (await this.#create(connection, options));
-    this.#session = { id, takesImages };
+    if (options.model) {
+      // A model it doesn't have is an error, so the agent's backup answers, and not another model.
+      const value = await options.model(modelsIn(configOptions ?? []));
+      const choice = { sessionId, configId: 'model', value };
+      await connection.agent.request('session/set_config_option', choice);
+    }
+    this.#session = { id: sessionId, takesImages };
   }
 
   async #resume(
     { agent }: ClientConnection,
     capabilities: AgentCapabilities | undefined,
     { resume: sessionId, cwd, mcpServers, signal }: AcpAgentOptions,
-  ): Promise<string | undefined> {
+  ): Promise<OpenSession | undefined> {
     if (!sessionId || !capabilities?.sessionCapabilities?.resume) return undefined;
     try {
-      await agent.request('session/resume', { sessionId, cwd, mcpServers });
-      return sessionId;
+      const resumed = await agent.request('session/resume', { sessionId, cwd, mcpServers });
+      return { ...resumed, sessionId };
     } catch {
       // The CLI no longer has it: a new session gets the whole conversation instead.
       signal.throwIfAborted();
@@ -192,9 +201,9 @@ export class AcpAgent {
     }
   }
 
-  async #create({ agent }: ClientConnection, options: AcpAgentOptions): Promise<string> {
+  async #create({ agent }: ClientConnection, options: AcpAgentOptions): Promise<OpenSession> {
     const { cwd, mcpServers } = options;
-    return (await agent.request('session/new', { cwd, mcpServers })).sessionId;
+    return agent.request('session/new', { cwd, mcpServers });
   }
 
   /** `work`, or why the agent couldn't do it. */
@@ -212,6 +221,19 @@ export class AcpAgent {
   #killGroup(): void {
     if (this.#child.pid !== undefined) killGroup(this.#child.pid, 'SIGTERM');
   }
+}
+
+interface OpenSession {
+  sessionId: string;
+  configOptions?: SessionConfigOption[] | null;
+}
+
+function modelsIn(options: readonly SessionConfigOption[]): string[] {
+  const models = options.find(({ id }) => id === 'model');
+  if (models?.type !== 'select') return [];
+  return models.options
+    .flatMap((each) => ('options' in each ? each.options : each))
+    .map(({ value }) => value);
 }
 
 function messageOf(error: unknown): string {

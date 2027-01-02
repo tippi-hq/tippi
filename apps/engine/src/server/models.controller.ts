@@ -9,6 +9,7 @@ import {
   SignInKind,
   type SignInStatus,
   StartSignIn,
+  type SubscriptionSourceKind,
 } from '@tippi/protocol';
 import type { Engine } from '../engine.js';
 import { detectLocalSources } from '../models/discovery.js';
@@ -82,6 +83,13 @@ export class ModelsController {
   @HttpCode(204)
   cancelSignIn(@Param('kind') kind: string): void {
     this.engine.signIns.cancel(parseInput(SignInKind, kind));
+  }
+
+  /** The subscriptions this computer's system can use. A phone can't tell which system that is. */
+  @Get('subscriptions')
+  async subscriptions(): Promise<SubscriptionSourceKind[]> {
+    const { offeredSubscriptions } = await import('../cli-agents/cli-agents.js');
+    return offeredSubscriptions();
   }
 
   /** Local model servers and subscription CLIs found on this machine (MOD-2, MOD-3). */

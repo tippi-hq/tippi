@@ -1,17 +1,13 @@
-import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { promisify } from 'node:util';
 import type { CodexStatus } from '@tippi/protocol';
-import { which } from './cli-agents.js';
+import { isAtLeast, which } from './cli-agents.js';
 import { installCli, installFailed } from './cli-sign-in.js';
 import type { CodexDownload } from './codex-download.js';
 import { followInstall, installerDownload, type OnInstall } from './install-progress.js';
 
-/** The version codex-acp is made for. A test keeps it in step with pnpm-lock.yaml. */
+/** The version codex-acp is made for: older ones may not speak its protocol. A test keeps it in step with pnpm-lock.yaml. */
 const CODEX_VERSION = '0.177.4';
-
-const run = promisify(execFile);
 
 export interface CodexInstallOptions {
   fetchUrl?: typeof fetch;
@@ -137,23 +133,4 @@ function aborted(signal: AbortSignal): Promise<never> {
 /** Where OpenAI's installer puts the command. */
 function userBin(): string {
   return join(homedir(), '.local', 'bin');
-}
-
-/** Whether `codex --version` is at least `minimum`. Older ones may not speak codex-acp's protocol. */
-async function isAtLeast(codex: string, minimum: string): Promise<boolean> {
-  try {
-    const { stdout } = await run(codex, ['--version'], { timeout: 5_000 });
-    const found = /(\d+)\.(\d+)\.(\d+)/.exec(stdout);
-    if (!found) return false;
-    const have = found.slice(1).map(Number);
-    const want = minimum.split('.').map(Number);
-    for (let index = 0; index < 3; index++) {
-      const difference = (have[index] ?? 0) - (want[index] ?? 0);
-      if (difference !== 0) return difference > 0;
-    }
-    return true;
-  } catch {
-    // It didn't run: a broken install is the same as none.
-    return false;
-  }
 }

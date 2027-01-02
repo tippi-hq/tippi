@@ -111,6 +111,7 @@ export async function runAcpPrompt(options: AcpRunOptions): Promise<AcpRunResult
           cwd: options.cwd,
           mcpServers: launch.mcpServers,
           resume: resume?.sessionId,
+          model: launch.model,
           signal,
           permission: (request) => ({ outcome: permissionFor(request, options.ownTools) }),
         },

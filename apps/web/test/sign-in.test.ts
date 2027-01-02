@@ -1,3 +1,4 @@
+import { TippiApiError } from '@tippi/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, ref } from 'vue';
 import {
@@ -6,7 +7,12 @@ import {
   startingModel,
 } from '../app/composables/apiKeyProviders.js';
 import { staysOpen } from '../app/composables/onPhone.js';
-import { canSignInHere, signInView, useSignIn } from '../app/composables/useSignIn.js';
+import {
+  canSignInHere,
+  offeredSubscriptions,
+  signInView,
+  useSignIn,
+} from '../app/composables/useSignIn.js';
 
 beforeEach(() => {
   vi.stubGlobal('onPhone', false);
@@ -36,6 +42,15 @@ describe('signing in on the first run', () => {
     expect(progress(0.424)).toBe(42);
   });
 
+  it('offers what the engine can use, and without OpenCode when the engine is older', async () => {
+    expect(await offeredSubscriptions({ subscriptions: async () => ['codex'] })).toEqual(['codex']);
+    const fails = (status: number) => ({
+      subscriptions: () => Promise.reject(new TippiApiError(status, 'No')),
+    });
+    expect(await offeredSubscriptions(fails(404))).toEqual(['claude-code', 'codex', 'antigravity']);
+    await expect(offeredSubscriptions(fails(500))).rejects.toThrow('No');
+  });
+
   it('offers the sign-in page again, and shows nothing once it ends', () => {
     const url = 'https://vendor.test/authorize';
     expect(signInView('antigravity', { state: 'signing-in', url })).toMatchObject({
@@ -43,6 +58,25 @@ describe('signing in on the first run', () => {
       url,
     });
     expect(signInView('antigravity', { state: 'failed', error: 'x' })).toBeUndefined();
+  });
+});
+
+describe('a sign-in with a code', () => {
+  const url = 'https://vendor.test/device?user_code=TQRX-QBKH&client_id=cli';
+
+  it('shows the code to compare with the browser’s, also on a phone', () => {
+    const view = () => signInView('opencode', { state: 'signing-in', url });
+    expect(view()).toMatchObject({ code: 'TQRX-QBKH', url });
+    expect(view()?.detail).toContain('only if the page shows this same code');
+    vi.stubGlobal('onPhone', true);
+    expect(view()?.code).toBe('TQRX-QBKH');
+  });
+
+  it('asks to compare nothing where there is no code', () => {
+    const plain = 'https://vendor.test/authorize?state=x';
+    const view = signInView('codex', { state: 'signing-in', url: plain });
+    expect(view?.code).toBeUndefined();
+    expect(view?.detail).toBe('Come back here when you’re done.');
   });
 });
 
@@ -241,9 +275,9 @@ describe('API keys for providers tippi knows', () => {
     expect(apiKeySource(fields('openai'))).toMatchObject({ kind: 'openai' });
   });
 
-  it('asks for the key when there is none, as OpenCode lists its models without one', () => {
+  it('asks for the key when there is none, as OpenCode Zen lists its models without one', () => {
     expect(() => apiKeySource({ ...fields('opencode'), apiKey: ' ' })).toThrow(
-      'Paste your OpenCode key',
+      'Paste your OpenCode Zen key',
     );
     const own = { ...fields('openai-compatible'), apiKey: '' };
     expect(apiKeySource(own)).toMatchObject({ apiKey: undefined });

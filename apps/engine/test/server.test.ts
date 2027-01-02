@@ -5,6 +5,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DEFAULT_APP_PREFERENCES, DEFAULT_NOTIFICATION_SETTINGS } from '@tippi/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { offeredSubscriptions } from '../src/cli-agents/cli-agents.js';
 import { CodexInstall } from '../src/cli-agents/codex-install.js';
 import { loadConfig } from '../src/config.js';
 import { transaction } from '../src/db/transaction.js';
@@ -402,6 +403,14 @@ describe('engine API v1', () => {
     expect(unknown.body).toContain('The sign-in didn’t work');
     expect(unknown.body).not.toContain('script>');
     expect((await back('')).body).toContain('The sign-in didn’t work');
+  });
+
+  it('offers a phone only the subscriptions its computer can use', async () => {
+    const others = ['claude-code', 'codex', 'antigravity'];
+    expect(offeredSubscriptions('darwin')).toEqual([...others, 'opencode']);
+    expect(offeredSubscriptions('win32')).toEqual(others);
+    const answer = await inject('GET', '/v1/models/subscriptions');
+    expect(answer.json()).toEqual(offeredSubscriptions());
   });
 
   it('starts installing Codex when it is added, and says so', async () => {

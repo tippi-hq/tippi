@@ -123,7 +123,7 @@ Each journey lists its acceptance criteria.
 
 ### J1. Install and first run
 1. The user downloads the Mac app and opens it. The engine starts in the background, and a menu-bar icon appears.
-2. Onboarding asks for one model source: sign in with a subscription (Claude, ChatGPT or Gemini, through Claude Code, Codex or Antigravity) or with OpenRouter, paste an API key, or pick a detected local model. If the subscription's tool isn't on the computer, tippi installs it first, then opens the sign-in in the browser; the user only sees that tippi is setting up their computer. *(Changed 2026-12-24, TP-339.)*
+2. Onboarding asks for one model source: sign in with a subscription (Claude, ChatGPT or Gemini, through Claude Code, Codex or Antigravity; or OpenCode, except on Windows) or with OpenRouter, paste an API key, or pick a detected local model. If the subscription's tool isn't on the computer, tippi installs it first, then opens the sign-in in the browser; the user only sees that tippi is setting up their computer. *(Changed 2026-12-24, TP-339; OpenCode added 2027-01-02, TP-355.)*
 3. The user picks one or more roles and names them in one screen. The Chief of Staff and the Software Engineer come picked.
 4. Optionally, the user adds a Composio key to connect apps. Skipping is one click.
 5. The agents are hired. The first one greets the user and proposes its first useful step.
@@ -152,7 +152,7 @@ Each journey lists its acceptance criteria.
 ### J4. Heavy work in the sandbox
 1. Mid-chat, the agent needs a shell or a coding agent.
 2. It runs at once, sandboxed to the project's folders, without the user doing anything, and its commands show in the chat, each opening to its output once it ends.
-3. For coding, the agent hands the work to Claude Code, Codex or Antigravity, using the user's own login, and their progress streams into the chat.
+3. For coding, the agent hands the work to Claude Code, Codex, Antigravity or OpenCode, using the user's own login, and their progress streams into the chat.
 4. If the user doesn't like a change, they ask the agent to undo it.
 
 - The conversation never restarts during the transition.
@@ -260,7 +260,7 @@ Each journey lists its acceptance criteria.
 - **WS-4** The project pane shows the chat's artifacts, the project's browser tabs and a file browser. *(Changed 2026-12-20, TP-304: no terminal tab. The agent's commands and their output show in the chat.)*
 - **WS-5** Packages are installed into the project folder (`npm install`, `uv venv`), so they persist with it. *(Changed 2026-12-19, TP-272: no tracked install tool.)*
 - **WS-6** *(Removed 2026-12-19, TP-272: no registered services. A background process runs until the app quits.)*
-- **WS-7** Coding agents (Claude Code, Codex, Antigravity) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.
+- **WS-7** Coding agents (Claude Code, Codex, Antigravity, OpenCode) run inside the sandbox with their own tools, using the user's own login. Their output streams to the chat.
 - **WS-8** Upload and download files. Artifacts are the files an agent makes as a result for the user. *(Changed 2026-12-22, TP-310.)*
   - The user can mark a file the agent missed as an artifact.
   - Each artifact is one entry with a version picker, and each version is its own file.
@@ -289,9 +289,9 @@ Each journey lists its acceptance criteria.
 - **MEM-3** Memory search combines keyword and meaning-based search, and works offline.
 
 ### Models
-- **MOD-1** API keys: Anthropic, OpenAI, Google, OpenRouter, OpenCode, Kimi, DeepSeek and any OpenAI-compatible endpoint. OpenRouter can also be signed in to in the browser.
+- **MOD-1** API keys: Anthropic, OpenAI, Google, OpenRouter, OpenCode Zen, Kimi, DeepSeek and any OpenAI-compatible endpoint. OpenRouter can also be signed in to in the browser.
   - A key is verified before it is saved. When adding one, the user picks the model that new agents start with.
-- **MOD-2** Subscriptions through the vendors' own CLIs (Claude Code, Codex, Antigravity), under each vendor's terms.
+- **MOD-2** Subscriptions through the vendors' own CLIs (Claude Code, Codex, Antigravity, and OpenCode on the Mac and Linux), under each vendor's terms.
 - **MOD-3** Local models: Ollama, LM Studio and llama.cpp are detected automatically.
 - **MOD-4** Usage and estimated cost per agent and per task.
 

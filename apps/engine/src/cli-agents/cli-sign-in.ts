@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { DetectedSource } from '@tippi/protocol';
 import { log } from '../log.js';
 import { OWN_GROUP, stopGroup } from '../sandbox/process-groups.js';
-import type { Sandbox } from '../sandbox/sandbox.js';
+import type { SignInSandbox } from '../sandbox/sandbox.js';
 import { powershell } from '../sandbox/shell-command.js';
 import {
   CLI_NAMES,
@@ -13,39 +13,50 @@ import {
   cliEnv,
   cliModels,
   installFolder,
+  offeredSubscriptions,
+  openCodePath,
   which,
 } from './cli-agents.js';
 import { followInstall, installerDownload, type OnInstall } from './install-progress.js';
 import { openPage } from './open-page.js';
+import { openCodeModels, openCodeSignIns } from './opencode.js';
 
-/** Each CLI's own commands: who the user is signed in as, and signing in through the browser. */
-const COMMANDS: Record<CliAgentKind, { status: string[]; login: string[] }> = {
+/**
+ * Each CLI's own commands: who the user is signed in as, and signing in through the browser.
+ * OpenCode's status is its answer, not its exit code: see `openCodeSignIns`.
+ */
+const COMMANDS: Record<CliAgentKind, { status?: string[]; login: string[] }> = {
   'claude-code': { status: ['auth', 'status'], login: ['auth', 'login'] },
   codex: { status: ['login', 'status'], login: ['login'] },
   antigravity: { status: ['login', '--status'], login: ['login'] },
+  opencode: { login: ['auth', 'login', 'opencode', '--method', 'device', '--standalone'] },
 };
 
 const WINDOWS = process.platform === 'win32';
 
-/** The command each CLI adds, and its vendor's own installer: `.sh`, and `.ps1` for Windows. */
+const SCRIPT = WINDOWS ? 'ps1' : 'sh';
+/** The command each CLI adds, and its vendor's own installer. */
 const INSTALLERS = {
-  'claude-code': { binary: 'claude', url: 'https://claude.ai/install' },
-  codex: { binary: 'codex', url: 'https://chatgpt.com/codex/install' },
-  antigravity: { binary: 'agy', url: 'https://antigravity.google/cli/install' },
+  'claude-code': { binary: 'claude', url: `https://claude.ai/install.${SCRIPT}` },
+  codex: { binary: 'codex', url: `https://chatgpt.com/codex/install.${SCRIPT}` },
+  antigravity: { binary: 'agy', url: `https://antigravity.google/cli/install.${SCRIPT}` },
+  opencode: { binary: 'opencode', url: 'https://opencode.ai/v2/install' },
 } as const;
-/** The CLIs that work at any version. Codex has a lowest one: see CodexInstall. */
-type AnyVersionKind = Exclude<CliAgentKind, 'codex'>;
+/** The CLIs found and installed here. Codex has its own way: see CodexInstall. */
+type InstalledKind = Exclude<CliAgentKind, 'codex'>;
+
+const findCli = (kind: InstalledKind) =>
+  kind === 'opencode' ? openCodePath() : which(INSTALLERS[kind].binary);
 
 const STATUS_TIMEOUT_MS = 10_000;
-
-/** Where Antigravity signs in on Windows: see `signsInSandboxed`. */
-export type SignInSandbox = Pick<Sandbox, 'launchAntigravitySignIn'>;
 
 /**
  * Antigravity on Windows keeps a sign-in in the Credential Manager, which is closed to the accounts
  * its runs use. Signed in from inside the sandbox, it uses a file those runs can read instead.
+ * OpenCode signs in where its runs look: tippi keeps that apart from the user's own OpenCode.
  */
-const signsInSandboxed = (kind: CliAgentKind) => WINDOWS && kind === 'antigravity';
+const signsInSandboxed = (kind: CliAgentKind): kind is 'antigravity' | 'opencode' =>
+  kind === 'opencode' || (WINDOWS && kind === 'antigravity');
 
 /** An install or sign-in that didn't work, in words for the user. */
 export class SignInError extends Error {
@@ -57,10 +68,13 @@ export class SignInError extends Error {
 
 /** The CLI's path, installed first if it isn't on this computer. */
 export async function installedCli(
-  kind: AnyVersionKind,
+  kind: InstalledKind,
   options: { signal: AbortSignal; fetchUrl: typeof fetch; onInstall: OnInstall },
 ): Promise<string> {
-  const find = () => which(INSTALLERS[kind].binary);
+  if (!offeredSubscriptions().includes(kind)) {
+    throw new SignInError('tippi can’t use OpenCode on Windows yet.');
+  }
+  const find = () => findCli(kind);
   const own = await find();
   if (own) return own;
   return followInstall(installerDownload(kind), options.onInstall, () =>
@@ -80,8 +94,7 @@ export async function installCli(
 ): Promise<string> {
   const { signal, env } = options;
   try {
-    const url = `${INSTALLERS[kind].url}.${WINDOWS ? 'ps1' : 'sh'}`;
-    const response = await options.fetchUrl(url, { signal });
+    const response = await options.fetchUrl(INSTALLERS[kind].url, { signal });
     // Read whole before it runs, so a dropped connection never runs half a script.
     const script = await response.text();
     const isScript = WINDOWS ? !script.trimStart().startsWith('<') : script.startsWith('#!');
@@ -136,6 +149,9 @@ export async function isSignedIn(
   try {
     const timeout = AbortSignal.timeout(STATUS_TIMEOUT_MS);
     const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+    if (kind === 'opencode') {
+      return (await openCodeSignIns(path, sandbox, signal)).some(({ expired }) => !expired);
+    }
     return (await runSignIn(kind, path, 'status', sandbox, { signal })) === 0;
   } catch {
     stop?.throwIfAborted();
@@ -184,10 +200,10 @@ async function runSignIn(
   sandbox: SignInSandbox,
   options: RunOptions,
 ): Promise<number | null> {
-  const args = COMMANDS[kind][command];
+  const args = COMMANDS[kind][command] ?? [];
   if (!signsInSandboxed(kind)) return runCli(path, args, options);
   const readable = [await installFolder(path)];
-  const launch = await sandbox.launchAntigravitySignIn([path, ...args], readable);
+  const launch = await sandbox.launchSignIn(kind, [path, ...args], readable);
   return runCli(launch.command, launch.args, { ...options, env: launch.env, cwd: launch.cwd });
 }
 
@@ -197,12 +213,13 @@ export async function detectCliAgents(sandbox: SignInSandbox): Promise<DetectedS
     detectInstalled('claude-code', sandbox),
     detectCodex(),
     detectInstalled('antigravity', sandbox),
+    detectOpenCode(sandbox),
   ]);
   return found.filter((source) => source !== undefined);
 }
 
 async function detectInstalled(
-  kind: AnyVersionKind,
+  kind: 'claude-code' | 'antigravity',
   sandbox: SignInSandbox,
 ): Promise<DetectedSource | undefined> {
   const path = await which(INSTALLERS[kind].binary);
@@ -219,6 +236,19 @@ async function detectCodex(): Promise<DetectedSource | undefined> {
     return undefined;
   }
   return { kind: 'codex', baseUrl: null, models: await cliModels('codex'), ready: true };
+}
+
+/** Without a sign-in it offers only what anyone gets for free, which isn't the subscription. */
+async function detectOpenCode(sandbox: SignInSandbox): Promise<DetectedSource | undefined> {
+  const path = await openCodePath();
+  if (!path) return undefined;
+  const ready = await isSignedIn('opencode', path, sandbox);
+  return {
+    kind: 'opencode',
+    baseUrl: null,
+    models: ready ? await openCodeModels(sandbox) : [],
+    ready,
+  };
 }
 
 interface RunOptions {

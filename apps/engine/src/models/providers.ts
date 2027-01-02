@@ -1,6 +1,7 @@
 import type { ModelSourceKind } from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
 import { DEFAULT_BASE_URLS } from './catalog.js';
+import { isZen, zenModel } from './opencode-zen.js';
 
 export interface SourceConnection {
   kind: ModelSourceKind;
@@ -33,6 +34,7 @@ export async function languageModel(
     case 'openai-compatible':
     case 'lmstudio':
     case 'llamacpp': {
+      if (isZen(source.baseUrl)) return zenModel(source.apiKey, modelId);
       const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible');
       const baseURL = source.kind === 'ollama' ? `${base}/v1` : (base ?? '');
       return createOpenAICompatible({
@@ -44,6 +46,7 @@ export async function languageModel(
     case 'claude-code':
     case 'codex':
     case 'antigravity':
+    case 'opencode':
       throw new Error(`${source.name} is not available as a model yet`);
   }
 }

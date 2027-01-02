@@ -9,7 +9,8 @@ export const ApiKeySourceKind = z.enum([
   'openai-compatible',
 ]);
 export const LocalSourceKind = z.enum(['ollama', 'lmstudio', 'llamacpp']);
-export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity']);
+export const SubscriptionSourceKind = z.enum(['claude-code', 'codex', 'antigravity', 'opencode']);
+export type SubscriptionSourceKind = z.infer<typeof SubscriptionSourceKind>;
 export const ModelSourceKind = z.union([ApiKeySourceKind, LocalSourceKind, SubscriptionSourceKind]);
 export type ModelSourceKind = z.infer<typeof ModelSourceKind>;
 
@@ -26,7 +27,11 @@ export const SOURCE_NAMES: Record<ModelSourceKind, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
+  opencode: 'OpenCode',
 };
+
+/** OpenCode Zen's address: a key for it is saved as an OpenAI-compatible source (MOD-1). */
+export const OPENCODE_ZEN_URL = 'https://opencode.ai/zen/v1';
 
 export const ModelSource = z.object({
   id: Id,
@@ -69,7 +74,14 @@ export type ModelChoice = z.infer<typeof ModelChoice>;
  */
 export const ModelChain = z.array(ModelChoice).max(3);
 
-export const AvailableModel = z.object({ id: z.string(), name: z.string() });
+export const AvailableModel = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Which of the source's services has it, where the source is several: OpenCode's Go or Zen. */
+  service: z.string().optional(),
+  /** Its maker may train on what it is sent. */
+  trainsOnPrompts: z.boolean().optional(),
+});
 export type AvailableModel = z.infer<typeof AvailableModel>;
 
 /** Something on this Mac the user could use without typing anything (MOD-2, MOD-3). */

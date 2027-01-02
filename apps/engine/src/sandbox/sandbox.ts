@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { lstat, mkdir, readdir, readlink, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { uptime } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +10,7 @@ import type { EngineEvents } from '../events.js';
 import { log } from '../log.js';
 import { projectDir } from '../projects/paths.js';
 import { enclosingRepository, globalHookFolders, hookFolders } from './git-config.js';
+import { openCodeHome, prepareOpenCodeHome } from './opencode-home.js';
 import {
   cliProjectFolders,
   GIT_PROTECTED,
@@ -80,6 +81,9 @@ export interface Launch {
    */
   started?(child: ChildProcess, busy?: () => boolean): void;
 }
+
+/** What the CLIs that sign in from inside the sandbox need of it. */
+export type SignInSandbox = Pick<Sandbox, 'launchSignIn' | 'forgetOpenCode'>;
 
 /** Where sign-ins run, which belong to no project. Not an ID a project can have. */
 const SIGN_IN = 'sign-in';
@@ -210,6 +214,10 @@ export class Sandbox {
       sshFiles: await folders.sshFiles(),
     };
     if (process.platform === 'win32') await makePlaceholders(gitFiles, folders.home);
+    const ownHome =
+      profile.kind === 'cli' && profile.cli === 'opencode'
+        ? await prepareOpenCodeHome(folders.tippiHome)
+        : {};
     // bubblewrap can only allow folders that exist.
     await Promise.all(cliProjectFolders(input).map((dir) => mkdir(dir, { recursive: true })));
     const policy = await withRealPaths(sandboxPolicy(input));
@@ -231,21 +239,30 @@ export class Sandbox {
           projectsRoot: [...new Set([folders.projects, await realpath(folders.projects)])],
           network: await this.deps.network(),
         }),
+        ...ownHome,
         ...env,
       },
     };
   }
 
-  /** One of Antigravity's sign-in commands, sandboxed as its runs are, but outside every project. */
-  async launchAntigravitySignIn(
+  /** One of a CLI's sign-in commands, sandboxed as its runs are, but outside every project. */
+  async launchSignIn(
+    cli: 'antigravity' | 'opencode',
     argv: readonly string[],
     readable: readonly string[],
   ): Promise<Launch & { cwd: string }> {
-    // Its sign-in goes in here. From inside, a new user's home folder can't get a new folder.
-    await mkdir(join(this.deps.folders.home, '.gemini'), { recursive: true });
-    const profile: SandboxProfile = { kind: 'cli', cli: 'antigravity' };
-    const launch = await this.launch(SIGN_IN, profile, argv, {}, readable);
+    if (cli === 'antigravity') {
+      // Its sign-in goes in here. From inside, a new user's home folder can't get a new folder.
+      await mkdir(join(this.deps.folders.home, '.gemini'), { recursive: true });
+    }
+    const launch = await this.launch(SIGN_IN, { kind: 'cli', cli }, argv, {}, readable);
     return { ...launch, cwd: this.root(SIGN_IN) };
+  }
+
+  /** Deletes tippi's OpenCode sign-in, and the history of its runs. */
+  async forgetOpenCode(): Promise<void> {
+    const home = openCodeHome(this.deps.folders.tippiHome);
+    await rm(home, { recursive: true, force: true, maxRetries: 5 });
   }
 
   /** Starts a coding CLI's runs in this project's sandbox, with its own sign-in reachable. */

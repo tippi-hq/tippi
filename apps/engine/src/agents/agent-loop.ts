@@ -13,6 +13,7 @@ import {
 } from 'ai';
 import { z } from 'zod';
 import { type MediaTaken, onlyMedia } from '../chat/prompt.js';
+import { SourceAuthError } from '../models/get-json.js';
 import type { ResolvedModel } from '../models/model-store.js';
 import { RetryableError } from '../queue/job.js';
 import type { ReleaseFn } from '../tasks/release-gate.js';
@@ -348,6 +349,7 @@ async function streamTurn(
 type Failure =
   | { kind: 'aborted' }
   | { kind: 'auth' }
+  | { kind: 'unpaid' }
   | { kind: 'transient'; retryAfterMs: number | undefined }
   | { kind: 'refused' }
   | { kind: 'permanent' };
@@ -357,9 +359,11 @@ const REFUSED = [400, 404, 413, 415, 422];
 
 function classify(error: unknown): Failure {
   if (error instanceof Error && error.name === 'AbortError') return { kind: 'aborted' };
+  if (error instanceof SourceAuthError) return { kind: 'auth' };
   const cause = RetryError.isInstance(error) ? error.lastError : error;
   if (APICallError.isInstance(cause)) {
     if (cause.statusCode === 401 || cause.statusCode === 403) return { kind: 'auth' };
+    if (cause.statusCode === 402) return { kind: 'unpaid' };
     if (cause.isRetryable) {
       const retryAfter = Number(cause.responseHeaders?.['retry-after']);
       return {
@@ -370,7 +374,8 @@ function classify(error: unknown): Failure {
     return { kind: REFUSED.includes(cause.statusCode ?? 0) ? 'refused' : 'permanent' };
   }
   // Network failures surface as plain errors: treat them as transient.
-  if (error instanceof TypeError) return { kind: 'transient', retryAfterMs: undefined };
+  const timedOut = error instanceof Error && error.name === 'TimeoutError';
+  if (error instanceof TypeError || timedOut) return { kind: 'transient', retryAfterMs: undefined };
   return { kind: 'permanent' };
 }
 
@@ -384,6 +389,11 @@ function toTaskError(failure: Failure, error: unknown): Error {
         {
           failure: true,
         },
+      );
+    case 'unpaid':
+      return new EscalationError(
+        'Your account at the model provider is out of credit. Add some there, or pick another model.',
+        { failure: true },
       );
     case 'transient':
       return new RetryableError('Model provider unavailable', failure.retryAfterMs, {

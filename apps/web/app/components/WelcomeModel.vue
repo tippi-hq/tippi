@@ -8,7 +8,7 @@ import {
   SubscriptionSourceKind,
 } from '@tippi/protocol';
 import { type ApiKeyProvider, KNOWN_ENDPOINTS, type KnownEndpoint } from '~/composables/apiKeyProviders';
-import { ACCOUNT_NAMES, canSignInHere } from '~/composables/useSignIn';
+import { ACCOUNT_NAMES, canSignInHere, offeredSubscriptions } from '~/composables/useSignIn';
 
 /** First run, step 1 (J1): sign in with an AI account, or add a key or a local model. */
 const emit = defineEmits<{ done: [source: ModelSource] }>();
@@ -16,10 +16,11 @@ const tippi = useTippi();
 const toast = useToast();
 const { view, signIn, cancel } = useSignIn();
 
-type Subscription = (typeof SubscriptionSourceKind.options)[number];
+const ACCOUNTS = ['claude-code', 'codex', 'antigravity'] as const;
+type Account = (typeof ACCOUNTS)[number];
 type Local = (typeof LocalSourceKind.options)[number];
 
-const MARKS: Record<Subscription, { icon: string; tint: string }> = {
+const MARKS: Record<Account, { icon: string; tint: string }> = {
   'claude-code': { icon: 'i-tabler-brand-claude', tint: '#d97757' },
   codex: { icon: 'i-tabler-brand-openai', tint: 'var(--strong)' },
   antigravity: { icon: 'i-tabler-brand-google-gemini', tint: '#5b8def' },
@@ -28,14 +29,15 @@ const OTHERS = ['opencode', 'openrouter', 'kimi', 'deepseek'] as const;
 
 const sources = ref<ModelSource[]>([]);
 const detected = ref<DetectedSource[]>([]);
-const picked = ref<Subscription | Local>();
+const picked = ref<Account | Local>();
 const provider = ref<ApiKeyProvider>('anthropic');
+const offered = ref(SubscriptionSourceKind.options);
 const busy = ref(false);
 
 const added = (kind: string) => sources.value.find((source) => source.kind === kind);
 const found = (kind: string) => detected.value.find((each) => each.kind === kind);
 const accounts = computed(() =>
-  SubscriptionSourceKind.options.map((kind) => ({
+  ACCOUNTS.map((kind) => ({
     kind,
     name: ACCOUNT_NAMES[kind],
     ready: !!added(kind) || !!found(kind)?.ready,
@@ -90,6 +92,13 @@ function proceed() {
   });
 }
 
+/** OpenCode signs in where tippi can run it. Elsewhere, as with these others, the user pastes a key. */
+function useOther(other: (typeof OTHERS)[number]) {
+  if (other === 'openrouter') return openRouter();
+  if (other === 'opencode' && offered.value.includes(other)) return useAccount(other);
+  getKey(other);
+}
+
 /** These have no sign-in for other apps: the user makes a key on their page and pastes it here. */
 function getKey(endpoint: KnownEndpoint) {
   provider.value = endpoint;
@@ -114,7 +123,14 @@ async function stop() {
 
 async function look() {
   try {
-    [sources.value, detected.value] = await Promise.all([tippi.models.sources(), tippi.models.detect()]);
+    [sources.value, detected.value] = await Promise.all([
+      tippi.models.sources(),
+      tippi.models.detect(),
+      // Known before the slow look for each tool ends, as the user may click at once.
+      offeredSubscriptions(tippi.models).then((kinds) => {
+        offered.value = kinds;
+      }),
+    ]);
   } catch (error) {
     toast.add({ title: 'Could not look for your models', description: errorMessage(error), color: 'error' });
   }
@@ -170,13 +186,13 @@ onUnmounted(stop);
         <UButton
           v-for="other in OTHERS"
           :key="other"
-          :label="other === 'openrouter' ? ACCOUNT_NAMES[other] : KNOWN_ENDPOINTS[other].name"
+          :label="other === 'openrouter' || other === 'opencode' ? ACCOUNT_NAMES[other] : KNOWN_ENDPOINTS[other].name"
           color="neutral"
           variant="soft"
           size="md"
           block
           :disabled="busy"
-          @click="other === 'openrouter' ? openRouter() : getKey(other)"
+          @click="useOther(other)"
         />
       </fieldset>
       <WelcomeDivider label="or use an API key" />
@@ -195,6 +211,7 @@ onUnmounted(stop);
           <button type="button" class="text-(--text-2) hover:text-(--text)" @click="stop">Cancel</button>
         </span>
         <span>{{ view.detail }}</span>
+        <span v-if="view.code" class="py-1 font-mono text-[18px] leading-6 tracking-[0.12em] text-(--strong) select-text">{{ view.code }}</span>
         <UProgress :model-value="view.progress" size="xs" aria-label="Setup progress" class="absolute inset-x-0 bottom-0" />
       </div>
       <div v-else class="flex items-start gap-2 rounded-md bg-(--raised) px-2.5 py-2 text-[12px] leading-[18px] text-(--text-2)">

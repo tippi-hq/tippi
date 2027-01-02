@@ -8,6 +8,7 @@ import {
   Artifact,
   type AssignChat,
   Attachment,
+  AuthConfig,
   AvailableModel,
   BrowserState,
   ChromeSetup,
@@ -323,6 +324,13 @@ export class TippiClient {
         z.array(Toolkit),
         'GET',
         `/v1/connectors/composio/toolkits${query({ search })}`,
+      ),
+    /** The user's own auth configs to choose from before connecting; none if there is no choice. */
+    authConfigs: (toolkit: string) =>
+      this.#request(
+        z.array(AuthConfig),
+        'GET',
+        `/v1/connectors/composio/toolkits/${encodeURIComponent(toolkit)}/auth-configs`,
       ),
     /** Start signing in: open the returned `redirectUrl` in the browser. */
     connect: (input: ConnectToolkit) =>

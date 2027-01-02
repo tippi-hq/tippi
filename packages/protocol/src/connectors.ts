@@ -74,8 +74,17 @@ export const Toolkit = z.object({
 });
 export type Toolkit = z.infer<typeof Toolkit>;
 
-/** Connected from a project's page: switched on there, as well as wherever the app had no account. */
-export const ConnectToolkit = z.object({ toolkit: ToolkitSlug, projectId: Id.optional() });
+/** One of the user's own auth configs in Composio: how people sign in to an app. */
+export const AuthConfig = z.object({ id: z.string().min(1).max(100), name: z.string() });
+export type AuthConfig = z.infer<typeof AuthConfig>;
+
+export const ConnectToolkit = z.object({
+  toolkit: ToolkitSlug,
+  /** Connected from a project's page: switched on there, as well as wherever the app had no account. */
+  projectId: Id.optional(),
+  /** Which of the user's own auth configs to sign in with, when they have several for the app. */
+  authConfigId: AuthConfig.shape.id.optional(),
+});
 export type ConnectToolkit = z.infer<typeof ConnectToolkit>;
 
 /** Open `redirectUrl` in the browser to sign in; the connector turns active once that is done. */

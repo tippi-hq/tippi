@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   AddMcpServer,
+  type AuthConfig,
   type ComposioSetup,
   type Connector,
   ConnectRegistry,
@@ -23,6 +24,7 @@ import {
   ReplaceKey,
   SetComposioKey,
   type Toolkit,
+  ToolkitSlug,
   UpdateConnector,
 } from '@tippi/protocol';
 import { z } from 'zod';
@@ -79,10 +81,18 @@ export class ConnectorsController {
     return this.engine.connectors.toolkits(this.engine.tenantId, search || undefined);
   }
 
+  @Get('composio/toolkits/:toolkit/auth-configs')
+  authConfigs(@Param('toolkit') toolkit: string): Promise<AuthConfig[]> {
+    return this.engine.connectors.authConfigChoices(
+      this.engine.tenantId,
+      parseInput(ToolkitSlug, toolkit),
+    );
+  }
+
   @Post('composio/connect')
   connect(@Body() body: unknown): Promise<ConnectStarted> {
-    const { toolkit, projectId } = parseInput(ConnectToolkit, body);
-    return this.engine.connectors.connect(this.engine.tenantId, toolkit, projectId);
+    const { toolkit, ...options } = parseInput(ConnectToolkit, body);
+    return this.engine.connectors.connect(this.engine.tenantId, toolkit, options);
   }
 
   @Get('registry')

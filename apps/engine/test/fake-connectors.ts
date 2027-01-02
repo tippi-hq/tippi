@@ -36,6 +36,16 @@ const gmailTools = [
   },
 ];
 
+/** An auth config in the fake Composio: enabled and the user's own, unless it says otherwise. */
+export const authConfig = (id: string, toolkit: string, more: Record<string, unknown> = {}) => ({
+  id,
+  name: `${toolkit} ${id}`,
+  status: 'ENABLED',
+  is_composio_managed: false,
+  toolkit: { slug: toolkit },
+  ...more,
+});
+
 interface Executed {
   slug: string;
   body: Record<string, unknown>;
@@ -48,6 +58,11 @@ export function fakeComposio() {
     executed: [] as Executed[],
     keys: [] as string[],
     deleted: [] as string[],
+    authConfigs: [] as ReturnType<typeof authConfig>[],
+    /** The toolkits an auth config was made for. */
+    created: [] as string[],
+    /** The auth config of each sign-in. */
+    linked: [] as string[],
   };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -64,14 +79,40 @@ export function fakeComposio() {
     }
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
     const route = `${method} ${path}`;
-    if (route === 'GET /auth_configs') return json({ items: [] });
+    if (route === 'GET /auth_configs') {
+      const toolkit = url.searchParams.get('toolkit_slug');
+      const managed = url.searchParams.get('is_composio_managed');
+      const found = state.authConfigs.filter(
+        (each) =>
+          (!toolkit || each.toolkit.slug === toolkit) &&
+          (!managed || String(each.is_composio_managed) === managed),
+      );
+      // One at a time, so that whoever reads only the first page misses the rest.
+      const at = Number(url.searchParams.get('cursor') ?? 0);
+      const next = at + 1 < found.length ? String(at + 1) : null;
+      return json({ items: found.slice(at, at + 1), next_cursor: next });
+    }
     if (route === 'POST /auth_configs') {
+      state.created.push(body.toolkit.slug);
       return json({ toolkit: { slug: body.toolkit.slug }, auth_config: { id: 'ac_1' } }, 201);
     }
     if (route === 'GET /toolkits/gmail') {
       return json({ slug: 'gmail', name: 'Gmail', meta: { description: 'Email' } });
     }
+    if (route === 'GET /toolkits') {
+      const search = url.searchParams.get('search') ?? '';
+      const popular = [
+        { slug: 'gmail', name: 'Gmail', composio_managed_auth_schemes: ['OAUTH2'] },
+        { slug: 'shopify', name: 'Shopify', composio_managed_auth_schemes: [] },
+        { slug: 'Odd.App', name: 'Odd', composio_managed_auth_schemes: ['OAUTH2'] },
+      ];
+      return json({ items: popular.filter((each) => each.slug.includes(search)) });
+    }
+    // Too little used to be among the popular ones.
+    if (route === 'GET /toolkits/acme') return json({ slug: 'acme', name: 'Acme' });
+    if (route === 'GET /toolkits/Odd.Own') return json({ slug: 'Odd.Own', name: 'Odd' });
     if (route === 'POST /connected_accounts/link') {
+      state.linked.push(body.auth_config_id);
       return json(
         {
           link_token: 'lt',

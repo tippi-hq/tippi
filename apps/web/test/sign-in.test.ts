@@ -61,6 +61,25 @@ describe('signing in on the first run', () => {
   });
 });
 
+describe('a sign-in with a code', () => {
+  const url = 'https://vendor.test/device?user_code=TQRX-QBKH&client_id=cli';
+
+  it('shows the code to compare with the browser’s, also on a phone', () => {
+    const view = () => signInView('opencode', { state: 'signing-in', url });
+    expect(view()).toMatchObject({ code: 'TQRX-QBKH', url });
+    expect(view()?.detail).toContain('only if the page shows this same code');
+    vi.stubGlobal('onPhone', true);
+    expect(view()?.code).toBe('TQRX-QBKH');
+  });
+
+  it('asks to compare nothing where there is no code', () => {
+    const plain = 'https://vendor.test/authorize?state=x';
+    const view = signInView('codex', { state: 'signing-in', url: plain });
+    expect(view?.code).toBeUndefined();
+    expect(view?.detail).toBe('Come back here when you’re done.');
+  });
+});
+
 describe('following a sign-in', () => {
   it('stops the sign-in when tippi can no longer follow it', async () => {
     vi.useFakeTimers();

@@ -30,6 +30,8 @@ export interface SignInView {
   /** From 0 to 100, or null while there is nothing to measure. */
   progress: number | null;
   url?: string;
+  /** The browser shows it too. One that differs belongs to someone else's sign-in. */
+  code?: string;
 }
 
 export function signInView(kind: SignInKind, status: SignInStatus): SignInView | undefined {
@@ -47,14 +49,20 @@ export function signInView(kind: SignInKind, status: SignInStatus): SignInView |
         detail: `Getting ready for ${name}. This happens once and can take a few minutes.`,
         progress: status.progress === null ? null : Math.round(status.progress * 100),
       };
-    case 'signing-in':
+    case 'signing-in': {
+      // Where a sign-in has a code to compare, its address carries it, as RFC 8628 suggests.
+      const code = (status.url && new URL(status.url).searchParams.get('user_code')) || undefined;
       return {
         title: `Sign in to ${name} in ${onPhone ? `the browser on ${thisComputer}` : 'your browser'}`,
-        detail: 'Come back here when you’re done.',
+        detail: code
+          ? 'Approve it only if the page shows this same code.'
+          : 'Come back here when you’re done.',
+        code,
         progress: null,
         // The page returns to an address on the computer, which a phone can't reach.
         url: onPhone ? undefined : (status.url ?? undefined),
       };
+    }
     default:
       return undefined;
   }

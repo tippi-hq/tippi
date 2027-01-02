@@ -211,6 +211,7 @@ onUnmounted(stop);
           <button type="button" class="text-(--text-2) hover:text-(--text)" @click="stop">Cancel</button>
         </span>
         <span>{{ view.detail }}</span>
+        <span v-if="view.code" class="py-1 font-mono text-[18px] leading-6 tracking-[0.12em] text-(--strong) select-text">{{ view.code }}</span>
         <UProgress :model-value="view.progress" size="xs" aria-label="Setup progress" class="absolute inset-x-0 bottom-0" />
       </div>
       <div v-else class="flex items-start gap-2 rounded-md bg-(--raised) px-2.5 py-2 text-[12px] leading-[18px] text-(--text-2)">

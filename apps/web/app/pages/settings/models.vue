@@ -49,7 +49,7 @@ const subscriptions = computed(() =>
     // tippi keeps OpenCode's sign-in itself, so only here can the user put it right.
     const broken = kind === 'opencode' && !!source && looked.value && !tool?.ready;
     let status = `Not found on ${thisComputer}`;
-    if (progress) status = progress.title;
+    if (progress) status = progress.code ? progress.detail : progress.title;
     else if (broken) status = tool ? 'Signed out' : status;
     else if (source) status = (kind === 'codex' && codexLine(codex.value)) || 'Signed in through its own app';
     else if (tool?.ready) status = `Found on ${thisComputer}`;
@@ -199,7 +199,7 @@ onMounted(async () => {
     </SettingsSection>
 
     <SettingsSection title="Subscriptions" description="Use a plan you already pay for, through its own app.">
-      <SettingsRow v-for="each in subscriptions" :key="each.kind" :label="each.name" :description="each.status">
+      <SettingsRow v-for="each in subscriptions" :key="each.kind" :label="each.name" :description="each.status" :wrap="!!each.progress?.code">
         <template #leading>
           <span class="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-(--border) bg-(--panel)">
             <BrandLogo :brand="sourceBrand(each.kind, each.name)" :name="each.name" class="size-4 rounded-sm text-[9px]" />
@@ -210,6 +210,7 @@ onMounted(async () => {
           <span class="ms-1 font-mono text-[11px] font-normal text-(--text-3) select-text">{{ each.command }}</span>
         </template>
         <template v-if="each.progress">
+          <span v-if="each.progress.code" class="font-mono text-[14px] tracking-[0.1em] text-(--strong) select-text">{{ each.progress.code }}</span>
           <ULink v-if="each.progress.url" :to="each.progress.url" target="_blank" class="text-[12px] text-(--text-2) hover:text-(--text)">Page didn’t open?</ULink>
           <UProgress :model-value="each.progress.progress" size="xs" class="w-24" :aria-label="`Setting up ${each.name}`" />
           <UButton label="Cancel" color="neutral" variant="ghost" @click="stopSetup" />

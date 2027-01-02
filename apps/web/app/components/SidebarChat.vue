@@ -10,23 +10,31 @@ defineProps<{
   /** The row's text colour, by state. */
   color: string;
   age: string;
+  renaming: boolean;
 }>();
+const emit = defineEmits<{ rename: []; renamed: [] }>();
+const link = useTemplateRef('link');
 
-const renaming = ref(false);
+async function endRename(byKey: boolean) {
+  emit('renamed');
+  await nextTick();
+  if (byKey) link.value?.$el.focus();
+}
 </script>
 
 <template>
   <!-- While renaming, a right-click in the box gets the text menu, for Paste. -->
-  <ChatMenu :session="session" :disabled="renaming" @rename="renaming = true">
+  <ChatMenu :session="session" :disabled="renaming" @rename="emit('rename')">
     <div
       v-if="renaming"
       class="flex h-7 shrink-0 items-center gap-2 rounded-md bg-(--selected) ps-2 pe-2 text-[12px] text-(--strong)"
     >
       <ChatActivityIcon :activity="activity" :unread="unread" />
-      <ChatNameInput :session="session" @done="renaming = false" />
+      <ChatNameInput :session="session" @done="endRename" />
     </div>
     <NuxtLink
       v-else
+      ref="link"
       :to="`/chat/${session.id}`"
       class="tp-c flex h-7 shrink-0 items-center gap-2 rounded-md ps-2 pe-2 text-[12px] data-[state=open]:bg-(--hover)"
       :class="[color, { 'bg-(--selected)': current, 'font-medium': unread }]"

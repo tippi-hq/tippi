@@ -85,6 +85,21 @@ describe('chat status', () => {
     await read;
     expect(activity.value).toEqual({ s2: 'running' });
   });
+
+  it('keeps what the latest read found when an earlier one answers after it', async () => {
+    const running = { id: 't1', sessionId: 's1', state: 'running' as const, waitingFor: null };
+    const answers: ((tasks: unknown[]) => void)[] = [];
+    const list = ({ state }: { state: string }) =>
+      state === 'running' ? new Promise((resolve) => answers.push(resolve)) : Promise.resolve([]);
+    vi.stubGlobal('useTippi', () => ({ tasks: { list } }));
+    const { activity, refresh } = useChatStatus();
+    const reads = [refresh(), refresh()];
+    answers[1]?.([]);
+    await reads[1];
+    answers[0]?.([running]);
+    await reads[0];
+    expect(activity.value).toEqual({});
+  });
 });
 
 describe('chat tabs', () => {

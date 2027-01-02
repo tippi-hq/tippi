@@ -59,7 +59,13 @@ describe('where a chat can move', () => {
         activity,
         projects: [from, project('Launch')],
       });
-      expect(targets).toMatchObject([{ type: 'label' }]);
+      // Reached by keyboard, so that a screen reader reads it, but picking it does nothing.
+      expect(targets).toMatchObject([{ 'aria-disabled': true }]);
+      expect(targets[0]).not.toHaveProperty('type');
+      expect(targets[0]).not.toHaveProperty('disabled');
+      const select = new Event('select', { cancelable: true });
+      targets[0]?.onSelect?.(select);
+      expect(select.defaultPrevented).toBe(true);
       return targets[0]?.label;
     };
     expect(only(website, 'running')).toContain('Wait for the reply to finish');

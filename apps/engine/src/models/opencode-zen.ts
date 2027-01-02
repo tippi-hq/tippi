@@ -1,6 +1,7 @@
 import { type AvailableModel, OPENCODE_ZEN_URL } from '@tippi/protocol';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
+import { EscalationError } from '../tasks/stage-context.js';
 import { getJson } from './get-json.js';
 import { ownNotes } from './own-notes.js';
 
@@ -16,6 +17,7 @@ const BASE_URLS: Record<Format, string> = {
   'generate-content': 'https://opencode.ai/inference/google/v1beta',
 };
 
+const Price = z.object({ price: z.number() });
 const ZenModels = z.object({ data: z.array(z.unknown()) });
 const ZenModel = z.object({
   id: z.string(),
@@ -23,6 +25,7 @@ const ZenModel = z.object({
   type: z.literal('chat'),
   api: z.record(z.string(), z.unknown()),
   limit: z.object({ output: z.number().optional() }),
+  cost: z.object({ text: z.object({ input: Price, output: Price }) }).optional(),
 });
 
 /** How to call each model last listed, so a reply doesn't wait for the list. */
@@ -30,7 +33,10 @@ let calls = new Map<string, { format: Format; maxOutputTokens: number | undefine
 
 export const isZen = (baseUrl: string | null) => baseUrl?.replace(/\/+$/, '') === OPENCODE_ZEN_URL;
 
-/** Zen's chat models: it also lists ones for images, speech and embeddings. */
+/**
+ * Zen's chat models: it also lists ones for images, speech and embeddings. Its free ones answer only
+ * inside OpenCode, and refuse every call made with a key.
+ */
 export async function zenModels(
   apiKey: string | undefined,
   timeoutMs = 10_000,
@@ -43,9 +49,10 @@ export async function zenModels(
     // One of another type, or one we can't read, mustn't hide the rest.
     const model = ZenModel.safeParse(entry);
     if (!model.success) continue;
-    const { id, name, api, limit } = model.data;
+    const { id, name, api, limit, cost } = model.data;
     const format = FORMATS.find((each) => each in api);
-    if (!format) continue;
+    const free = cost?.text.input.price === 0 && cost.text.output.price === 0;
+    if (!format || free) continue;
     found.set(id, { format, maxOutputTokens: limit.output });
     models.push({ id, name });
   }
@@ -60,7 +67,12 @@ export async function zenModel(
 ): Promise<LanguageModel> {
   if (!calls.has(modelId)) await zenModels(apiKey);
   const call = calls.get(modelId);
-  if (!call) throw new Error(`OpenCode Zen has no chat model ${modelId}`);
+  if (!call) {
+    throw new EscalationError(
+      `An OpenCode Zen key can’t use ${modelId}. Pick another model for this agent.`,
+      { failure: true },
+    );
+  }
   const { defaultSettingsMiddleware, wrapLanguageModel } = await import('ai');
   // Without a limit, Anthropic's provider cuts a model it doesn't know, such as Qwen's, at 4096
   // tokens. And OpenAI's would count on Zen's account keeping each reply, rather than send it again.

@@ -1,4 +1,4 @@
-import { simulateReadableStream } from 'ai';
+import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -101,6 +101,9 @@ function loopOptions(
   };
 }
 
+const refusal = (statusCode: number) =>
+  new APICallError({ message: 'No', url: 'https://zen.test', requestBodyValues: {}, statusCode });
+
 describe('agent loop', () => {
   it('runs tool calls and feeds the results back to the model', async () => {
     const { model } = scriptedModel([toolCallTurn, textTurn('It is 5.')]);
@@ -129,7 +132,8 @@ describe('agent loop', () => {
   it.each([
     ['tries again later', new DOMException('Too slow', 'TimeoutError'), RetryableError],
     ['asks for a new key', new SourceAuthError('Zen'), EscalationError],
-  ])('%s when the model couldn’t be looked up', async (_, error, taskError) => {
+    ['asks for credit', refusal(402), EscalationError],
+  ])('%s when the model can’t be reached', async (_, error, taskError) => {
     const options = loopOptions(new Map(), scriptedModel([]).model, { count: 0 });
     const model = () => Promise.reject(error);
     await expect(runAgentLoop({ ...options, model })).rejects.toMatchObject({

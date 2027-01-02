@@ -39,11 +39,11 @@ export type KnownEndpoint = keyof typeof KNOWN_ENDPOINTS;
 
 /**
  * The model the first agents start with, where the first one listed won't do: OpenRouter lists
- * every maker's models, image and speech ones included, and OpenCode Zen's others cost credits.
+ * every maker's models, image and speech ones included, and OpenCode Zen's first may be one of the dearest.
  */
 const STARTING_MODELS: Record<string, string> = {
   'https://openrouter.ai/api/v1': 'openrouter/auto',
-  [KNOWN_ENDPOINTS.opencode.baseUrl]: 'deepseek-v4.1-flash-free',
+  [KNOWN_ENDPOINTS.opencode.baseUrl]: 'deepseek-v4.1-flash',
 };
 
 /** The model a source's first agents start with, or nothing when it offers none. */

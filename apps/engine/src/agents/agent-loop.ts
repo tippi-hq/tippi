@@ -349,6 +349,7 @@ async function streamTurn(
 type Failure =
   | { kind: 'aborted' }
   | { kind: 'auth' }
+  | { kind: 'unpaid' }
   | { kind: 'transient'; retryAfterMs: number | undefined }
   | { kind: 'refused' }
   | { kind: 'permanent' };
@@ -362,6 +363,7 @@ function classify(error: unknown): Failure {
   const cause = RetryError.isInstance(error) ? error.lastError : error;
   if (APICallError.isInstance(cause)) {
     if (cause.statusCode === 401 || cause.statusCode === 403) return { kind: 'auth' };
+    if (cause.statusCode === 402) return { kind: 'unpaid' };
     if (cause.isRetryable) {
       const retryAfter = Number(cause.responseHeaders?.['retry-after']);
       return {
@@ -387,6 +389,11 @@ function toTaskError(failure: Failure, error: unknown): Error {
         {
           failure: true,
         },
+      );
+    case 'unpaid':
+      return new EscalationError(
+        'Your account at the model provider is out of credit. Add some there, or pick another model.',
+        { failure: true },
       );
     case 'transient':
       return new RetryableError('Model provider unavailable', failure.retryAfterMs, {

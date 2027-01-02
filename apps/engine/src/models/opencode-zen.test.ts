@@ -1,6 +1,7 @@
 import { OPENCODE_ZEN_URL } from '@tippi/protocol';
 import { generateText, type LanguageModel } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { EscalationError } from '../tasks/stage-context.js';
 import { listModels } from './discovery.js';
 import { SourceAuthError } from './get-json.js';
 import { languageModel } from './providers.js';
@@ -13,13 +14,15 @@ const model = (id: string, name: string, type: string, ...formats: string[]) => 
   api: Object.fromEntries(formats.map((each) => [each, { base_url: 'https://elsewhere.test' }])),
   limit: { context: 200_000, output: 64_000 },
 });
+const cost = (price: number) => ({ text: { input: { price }, output: { price } } });
 const LISTED = [
-  model('pickle', 'Pickle', 'chat', 'chat-completions'),
+  { ...model('pickle', 'Pickle', 'chat', 'chat-completions'), cost: cost(0.1) },
   model('gpt', 'GPT', 'chat', 'responses'),
   model('claude', 'Claude', 'chat', 'messages'),
   model('gemini', 'Gemini', 'chat', 'generate-content', 'interactions'),
   model('painter', 'Painter', 'image', 'images', 'generate-content'),
   model('someday', 'Someday', 'chat', 'a-format-of-the-future'),
+  { ...model('gratis', 'Gratis', 'chat', 'chat-completions'), cost: cost(0) },
   { id: 'unfinished', type: 'chat' },
 ];
 
@@ -90,7 +93,7 @@ const zen = (modelId: string, baseUrl: string = OPENCODE_ZEN_URL) =>
 const ask = async (modelId: string, baseUrl?: string) =>
   generateText({ model: await zen(modelId, baseUrl), prompt: 'hi', maxRetries: 0 });
 
-it('offers the chat models it can call, by their names', async () => {
+it('offers the chat models a key can call, by their names', async () => {
   const models = await listModels('openai-compatible', OPENCODE_ZEN_URL, 'sk-zen');
   expect(models).toEqual([
     { id: 'claude', name: 'Claude' },
@@ -127,9 +130,14 @@ it('works for a key saved with a slash at the end of its address', async () => {
   expect((await ask('claude', `${OPENCODE_ZEN_URL}/`)).text).toBe('hi');
 });
 
+it('tells the user that a free model takes no key, rather than wait for it', async () => {
+  await expect(ask('gratis')).rejects.toThrow(EscalationError);
+  expect(asked.every(({ url }) => url.pathname === '/zen/v1/models')).toBe(true);
+});
+
 it('looks again for a model that came after the last list, and says when there is none', async () => {
   await listModels('openai-compatible', OPENCODE_ZEN_URL, 'sk-zen');
-  await expect(ask('newcomer')).rejects.toThrow('no chat model newcomer');
+  await expect(ask('newcomer')).rejects.toThrow('can’t use newcomer');
   listed = [...LISTED, model('newcomer', 'Newcomer', 'chat', 'chat-completions')];
   expect((await ask('newcomer')).text).toBe('hi');
 });

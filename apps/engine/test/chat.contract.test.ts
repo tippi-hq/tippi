@@ -770,7 +770,8 @@ describe.each(DATABASE_KINDS)('chat (%s)', (kind) => {
       ])
       .execute();
     const titles = (await chat.listSessions(TENANT)).map((session) => session.title);
-    // The pinned ones take no other chat's place.
+    // Latest first, pinned or not, as pins take no other chat's place.
+    expect(titles.slice(0, 3)).toEqual(['Newest, unread', 'New, pinned', 'Newer']);
     expect(titles.filter((title) => title === 'Newer')).toHaveLength(LIST_LIMIT - 1);
     expect(titles.filter((title) => title !== 'Newer')).toEqual([
       'Newest, unread',

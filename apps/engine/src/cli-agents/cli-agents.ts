@@ -141,6 +141,8 @@ export async function launchSpec(
           TIPPI_CLAUDE_PATH: claude,
           TIPPI_CLAUDE_MODEL: model,
           MCP_TOOL_TIMEOUT: String(TOOL_WAIT_SECONDS * 1000),
+          // We send nothing until a call is answered, and it gives up on a silent one after 5 minutes.
+          CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(TOOL_WAIT_SECONDS * 1000),
           TIPPI_CLAUDE_OWN_TOOLS: ownTools ? '1' : '',
           CLAUDE_CODE_USE_POWERSHELL_TOOL: process.platform === 'win32' ? '1' : '',
         },

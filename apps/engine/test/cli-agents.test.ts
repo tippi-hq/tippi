@@ -317,7 +317,7 @@ describe('lending tools to a CLI agent', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'hands Claude Code our server in the session, with its tool timeout raised',
+    'hands Claude Code our server in the session, with its tool timeouts raised',
     async () => {
       const bin = await mkdtemp(join(tmpdir(), 'tippi-bin-'));
       await copyFile(new URL('./fixtures/fake-claude.mjs', import.meta.url), join(bin, 'claude'));
@@ -334,6 +334,7 @@ describe('lending tools to a CLI agent', () => {
         );
         expect(launch.mcpServers).toEqual([server]);
         expect(launch.env.MCP_TOOL_TIMEOUT).toBe(String(DAY_SECONDS * 1000));
+        expect(launch.env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT).toBe(String(DAY_SECONDS * 1000));
       } finally {
         process.env.PATH = originalPath;
       }

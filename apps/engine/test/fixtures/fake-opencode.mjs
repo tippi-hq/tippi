@@ -22,6 +22,7 @@ const models = [
   'opencode/a-paid-one',
   'opencode/big-pickle',
   'opencode/crux-free',
+  'opencode/deepseek-v4.1-flash-free',
   'opencode/hy4-flash-free',
   ...(existsSync(signedIn)
     ? ['opencode-go/beam-contributor', 'opencode-go/glm', 'opencode-go/kimi']

@@ -88,9 +88,14 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
       { id: 'opencode-go/kimi', name: 'Kimi K3', ...go },
       { id: 'opencode-go/glm', name: 'GLM', ...go },
       { id: 'opencode-go/beam-contributor', name: 'Beam', service: 'Go', trainsOnPrompts: true },
-      { id: 'opencode/big-pickle', name: 'Big Pickle', ...zen(true) },
+      {
+        id: 'opencode/deepseek-v4.1-flash-free',
+        name: 'deepseek-v4.1-flash-free',
+        ...zen(false),
+      },
       { id: 'opencode/a-paid-one', name: 'a-paid-one', ...zen(false) },
       { id: 'opencode/hy4-flash-free', name: 'hy4-flash-free', ...zen(false) },
+      { id: 'opencode/big-pickle', name: 'Big Pickle', ...zen(true) },
       // Nothing says it doesn't, and it is free.
       { id: 'opencode/crux-free', name: 'crux-free', ...zen(true) },
     ]);
@@ -104,9 +109,10 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
       'glm',
       'kimi',
       'beam-contributor',
-      'big-pickle',
+      'deepseek-v4.1-flash-free',
       'a-paid-one',
       'hy4-flash-free',
+      'big-pickle',
       'crux-free',
     ]);
   });
@@ -148,7 +154,7 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
 
     it('gives a job that names no model the subscription’s first, or a free one', async () => {
       await install();
-      expect(await reply('default')).toBe('opencode/big-pickle in new');
+      expect(await reply('default')).toBe('opencode/deepseek-v4.1-flash-free in new');
       await signedIn();
       expect(await reply('default')).toBe('opencode-go/glm in new');
       // Any of them may be closed to the user's workspace, but hardly one OpenCode recommends.

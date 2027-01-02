@@ -30,15 +30,15 @@ const Accounts = z.array(
 const GO = { prefix: 'opencode-go/', name: 'Go', list: 'https://opencode.ai/zen/go/v1/models' };
 const ZEN = { prefix: 'opencode/', name: 'Zen', list: `${OPENCODE_ZEN_URL}/models` };
 
-/** One of Zen's free models, for who has no Go subscription: the others may use credits. */
-const FREE_MODEL = 'opencode/big-pickle';
+/** For who has no Go subscription: free, and its prompts aren't kept or trained on. */
+const FREE_MODEL = 'opencode/deepseek-v4.1-flash-free';
 
 /**
  * Zen's free models whose prompts aren't trained on, by https://opencode.ai/docs/zen#privacy. Its
  * list doesn't say, so a free one that isn't here counts as one that may.
  */
 const PRIVATE_FREE_MODELS = new Set([
-  'opencode/deepseek-v4.1-flash-free',
+  FREE_MODEL,
   'opencode/hy4-flash-free',
   'opencode/mimo-v2.6-flash-free',
   'opencode/muse-ember-1.1-free',
@@ -47,7 +47,7 @@ const PRIVATE_FREE_MODELS = new Set([
 /** By its name, for what no list says: Go's "contributor" models are free in exchange for it. */
 const mayTrain = (id: string) =>
   id.includes('contributor') ||
-  ((id === FREE_MODEL || id.endsWith('-free')) && !PRIVATE_FREE_MODELS.has(id));
+  ((id === 'opencode/big-pickle' || id.endsWith('-free')) && !PRIVATE_FREE_MODELS.has(id));
 
 /** What a service's public list adds to the IDs the CLI prints. Only Go's has `go`. */
 const Details = z.object({

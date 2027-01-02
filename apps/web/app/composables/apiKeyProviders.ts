@@ -43,7 +43,7 @@ export type KnownEndpoint = keyof typeof KNOWN_ENDPOINTS;
  */
 const STARTING_MODELS: Record<string, string> = {
   'https://openrouter.ai/api/v1': 'openrouter/auto',
-  [KNOWN_ENDPOINTS.opencode.baseUrl]: 'big-pickle',
+  [KNOWN_ENDPOINTS.opencode.baseUrl]: 'deepseek-v4.1-flash-free',
 };
 
 /** The model a source's first agents start with, or nothing when it offers none. */

@@ -21,7 +21,11 @@ const models = [
   'anthropic/claude-of-the-users-own',
   'opencode/a-paid-one',
   'opencode/big-pickle',
-  ...(existsSync(signedIn) ? ['opencode-go/glm', 'opencode-go/kimi'] : []),
+  'opencode/crux-free',
+  'opencode/hy4-flash-free',
+  ...(existsSync(signedIn)
+    ? ['opencode-go/beam-contributor', 'opencode-go/glm', 'opencode-go/kimi']
+    : []),
 ];
 
 if (command === 'acp') {

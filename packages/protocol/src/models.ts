@@ -74,7 +74,14 @@ export type ModelChoice = z.infer<typeof ModelChoice>;
  */
 export const ModelChain = z.array(ModelChoice).max(3);
 
-export const AvailableModel = z.object({ id: z.string(), name: z.string() });
+export const AvailableModel = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Which of the source's services has it, where the source is several: OpenCode's Go or Zen. */
+  service: z.string().optional(),
+  /** Its maker may train on what it is sent. */
+  trainsOnPrompts: z.boolean().optional(),
+});
 export type AvailableModel = z.infer<typeof AvailableModel>;
 
 /** Something on this Mac the user could use without typing anything (MOD-2, MOD-3). */

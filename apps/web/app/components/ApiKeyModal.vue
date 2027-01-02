@@ -94,9 +94,9 @@ async function add() {
           </div>
         </UFormField>
         <UFormField label="Model" hint="New agents start with it">
-          <USelect
+          <ModelSelect
             v-model="modelId"
-            :items="modelItems"
+            :options="modelItems"
             :placeholder="modelPlaceholder"
             :disabled="!modelItems.length"
             size="md"

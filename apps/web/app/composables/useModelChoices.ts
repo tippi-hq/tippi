@@ -1,4 +1,5 @@
 import type { AvailableModel, ModelChoice, ModelSource } from '@tippi/protocol';
+import { type Brand, sourceBrand } from './logos.js';
 
 /** A choice as one select value. Source IDs never contain `|`, so the first one splits it. */
 export const choiceValue = (choice: ModelChoice) => `${choice.sourceId}|${choice.modelId}`;
@@ -9,6 +10,28 @@ export function choiceFrom(value: string): ModelChoice | undefined {
   return { sourceId: value.slice(0, split), modelId: value.slice(split + 1) };
 }
 
+/** A model in a menu. `group` is the account it runs on, which an entry like "None" lacks. */
+export interface ModelOption {
+  label: string;
+  value: string;
+  group?: string;
+  brand?: Brand;
+  description?: string;
+}
+
+export function modelOption(
+  source: Pick<ModelSource, 'id' | 'kind' | 'name'>,
+  model: AvailableModel,
+): ModelOption {
+  return {
+    label: model.name,
+    value: choiceValue({ sourceId: source.id, modelId: model.id }),
+    group: model.service ? `${source.name} ${model.service}` : source.name,
+    brand: sourceBrand(source.kind, source.name),
+    ...(model.trainsOnPrompts ? { description: 'Its maker may train on what you send' } : {}),
+  };
+}
+
 /** The user's model sources and every model they offer, as choices for an agent's models. */
 export function useModelChoices() {
   const tippi = useTippi();
@@ -16,10 +39,7 @@ export function useModelChoices() {
   const modelsBySource = ref<Record<string, AvailableModel[]>>({});
   const options = computed(() =>
     sources.value.flatMap((source) =>
-      (modelsBySource.value[source.id] ?? []).map((model) => ({
-        label: `${source.name} · ${model.name}`,
-        value: choiceValue({ sourceId: source.id, modelId: model.id }),
-      })),
+      (modelsBySource.value[source.id] ?? []).map((model) => modelOption(source, model)),
     ),
   );
   async function refresh() {

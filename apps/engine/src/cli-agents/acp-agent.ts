@@ -32,7 +32,7 @@ export interface AcpAgentOptions {
   /** The CLI's own session to carry on, when the agent can. */
   resume: string | undefined;
   /** Picks the session's model from those the CLI offers, if it is told one there. */
-  model: ((offered: readonly string[]) => string) | undefined;
+  model: ((offered: readonly string[]) => Promise<string>) | undefined;
   signal: AbortSignal;
   permission(request: RequestPermissionRequest): RequestPermissionResponse;
 }
@@ -178,7 +178,7 @@ export class AcpAgent {
       (await this.#create(connection, options));
     if (options.model) {
       // A model it doesn't have is an error, so the agent's backup answers, and not another model.
-      const value = options.model(modelsIn(configOptions ?? []));
+      const value = await options.model(modelsIn(configOptions ?? []));
       const choice = { sessionId, configId: 'model', value };
       await connection.agent.request('session/set_config_option', choice);
     }

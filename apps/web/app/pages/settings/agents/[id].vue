@@ -18,7 +18,7 @@ const TOOLS = [
   { id: 'web', label: 'Web', help: 'Reads web pages.' },
   { id: 'files', label: 'Files', help: 'Reads and writes the chat’s files, and undoes changes.' },
   { id: 'shell', label: 'Shell', help: 'Runs commands sandboxed to the project folder.' },
-  { id: 'coding', label: 'Coding', help: 'Hands bigger coding jobs to Claude Code, Codex or Antigravity.' },
+  { id: 'coding', label: 'Coding', help: 'Hands bigger coding jobs to Claude Code, Codex, Antigravity or OpenCode.' },
 ];
 
 const route = useRoute();
@@ -129,21 +129,17 @@ function setUsesProject(on: boolean) {
   const first = options.value[0] && choiceFrom(options.value[0].value);
   if (first) return setModels([first]);
 }
-function setPrimary(value: string) {
+function setPrimary(value = '') {
   const choice = choiceFrom(value);
   if (choice) return setModels([choice, ...backups.value]);
 }
-const backupItems = computed<DropdownMenuItem[]>(() =>
-  options.value
-    .filter((option) => !agent.value?.models.some((choice) => choiceValue(choice) === option.value))
-    .map((option) => ({
-      label: option.label,
-      onSelect: () => {
-        const choice = choiceFrom(option.value);
-        if (choice && primary.value) return setModels([primary.value, ...backups.value, choice]);
-      },
-    })),
+const backupOptions = computed(() =>
+  options.value.filter((option) => !agent.value?.models.some((choice) => choiceValue(choice) === option.value)),
 );
+function addBackup(value = '') {
+  const choice = choiceFrom(value);
+  if (choice && primary.value) return setModels([primary.value, ...backups.value, choice]);
+}
 function removeBackup(index: number) {
   if (primary.value) return setModels([primary.value, ...backups.value.filter((_, at) => at !== index)]);
 }
@@ -277,12 +273,12 @@ onMounted(load);
         />
       </SettingsRow>
       <SettingsRow v-if="!usesProject" label="Primary model">
-        <USelect
+        <ModelSelect
           :model-value="primary ? choiceValue(primary) : undefined"
-          :items="options"
+          :options="options"
           placeholder="Choose a model"
           aria-label="Primary model"
-          class="w-52"
+          class="w-64 max-md:w-full"
           @update:model-value="setPrimary"
         />
       </SettingsRow>
@@ -294,9 +290,16 @@ onMounted(load);
               Tried in this order when the primary is down or hits its limit. Drag to reorder.
             </span>
           </span>
-          <UDropdownMenu v-if="primary && backups.length < 2" :items="backupItems" :content="{ align: 'end' }">
-            <UButton label="Add backup" icon="i-tabler-plus" color="neutral" variant="soft" size="xs" :disabled="backupItems.length === 0" />
-          </UDropdownMenu>
+          <ModelSelect
+            v-if="primary && backups.length < 2"
+            :model-value="undefined"
+            :options="backupOptions"
+            placeholder="Add backup"
+            aria-label="Add backup"
+            :disabled="backupOptions.length === 0"
+            class="w-37"
+            @update:model-value="addBackup"
+          />
         </div>
         <ol
           v-if="backups.length"

@@ -22,7 +22,7 @@ export interface CliLaunch {
   /** Where the CLI is installed, readable in its sandboxed runs. */
   readable: string[];
   /** For a CLI told its model in the session: which of those it offers there. */
-  model?: (offered: readonly string[]) => string;
+  model?: (offered: readonly string[]) => Promise<string>;
 }
 
 /**
@@ -200,7 +200,11 @@ export async function launchSpec(
         },
         mcpServers: [],
         readable: [await installFolder(opencode)],
-        model: (offered) => model || startingOpenCodeModel(offered),
+        model: async (offered) => {
+          if (model) return model;
+          const { startingOpenCodeModel } = await import('./opencode.js');
+          return startingOpenCodeModel(offered);
+        },
       };
     }
   }
@@ -229,13 +233,6 @@ export async function openCodePath(): Promise<string | undefined> {
 function openCodeSettings(): Promise<string | undefined> {
   return realpath(join(homedir(), '.config', 'opencode')).catch(() => undefined);
 }
-
-/** One of Zen's free models, for who has no Go subscription: the others may use credits. */
-export const FREE_OPENCODE_MODEL = 'opencode/big-pickle';
-
-/** The model for a job that names none: the subscription's first, or else a free one. */
-const startingOpenCodeModel = (offered: readonly string[]) =>
-  offered.find((id) => id.startsWith('opencode-go/')) ?? FREE_OPENCODE_MODEL;
 
 /** Our say over OpenCode's settings: it ranks above the user's and the project's. */
 function openCodeConfig(servers: McpServer[], ownTools: boolean): Record<string, unknown> {

@@ -30,7 +30,15 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
   let installed: string;
   let box: ReturnType<typeof testSandbox>;
 
+  /** Answers for OpenCode's public lists, which name the models. */
+  const lists = (answer: (url: string) => Response) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => answer(url)),
+    );
+
   beforeEach(async () => {
+    lists(() => new Response('', { status: 503 }));
     box = testSandbox({ now: () => 0 });
     home = join(box.dir, 'home');
     installed = join(home, '.opencode', 'bin');
@@ -43,6 +51,7 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
   });
   afterEach(() => {
     Object.assign(process.env, original);
+    vi.unstubAllGlobals();
   });
 
   async function install(folder = installed, edit = (script: string) => script) {
@@ -59,14 +68,46 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
   }
   const calls = async () => (await readFile(join(home, 'calls'), 'utf8')).trim().split('\n');
 
-  it('offers only its own services’ models, Go’s first and then a free one', async () => {
+  it('offers only its own services’ models, by name, and starts on one that is recommended', async () => {
     await install();
     await signedIn();
+    lists((url) =>
+      Response.json({
+        data: url.includes('/go/')
+          ? [
+              { id: 'beam-contributor', name: 'Beam', go: { training: true, featured: true } },
+              { id: 'glm', name: 'GLM', go: { training: false, featured: false } },
+              { id: 'kimi', name: 'Kimi K3', go: { training: false, featured: true } },
+            ]
+          : [{ id: 'big-pickle', name: 'Big Pickle' }, { unreadable: true }],
+      }),
+    );
+    const go = { service: 'Go', trainsOnPrompts: false };
+    const zen = (trainsOnPrompts: boolean) => ({ service: 'Zen', trainsOnPrompts });
     expect(await openCodeModels(box.sandbox)).toEqual([
-      { id: 'opencode-go/glm', name: 'glm · Go' },
-      { id: 'opencode-go/kimi', name: 'kimi · Go' },
-      { id: 'opencode/big-pickle', name: 'big-pickle · Zen' },
-      { id: 'opencode/a-paid-one', name: 'a-paid-one · Zen' },
+      { id: 'opencode-go/kimi', name: 'Kimi K3', ...go },
+      { id: 'opencode-go/glm', name: 'GLM', ...go },
+      { id: 'opencode-go/beam-contributor', name: 'Beam', service: 'Go', trainsOnPrompts: true },
+      { id: 'opencode/big-pickle', name: 'Big Pickle', ...zen(true) },
+      { id: 'opencode/a-paid-one', name: 'a-paid-one', ...zen(false) },
+      { id: 'opencode/hy4-flash-free', name: 'hy4-flash-free', ...zen(false) },
+      // Nothing says it doesn't, and it is free.
+      { id: 'opencode/crux-free', name: 'crux-free', ...zen(true) },
+    ]);
+  });
+
+  it('without the public lists, still never starts on a model that trains on prompts', async () => {
+    await install();
+    await signedIn();
+    const models = await openCodeModels(box.sandbox);
+    expect(models.map(({ name }) => name)).toEqual([
+      'glm',
+      'kimi',
+      'beam-contributor',
+      'big-pickle',
+      'a-paid-one',
+      'hy4-flash-free',
+      'crux-free',
     ]);
   });
 
@@ -110,6 +151,11 @@ describe.skipIf(process.platform === 'win32')('OpenCode', () => {
       expect(await reply('default')).toBe('opencode/big-pickle in new');
       await signedIn();
       expect(await reply('default')).toBe('opencode-go/glm in new');
+      // Any of them may be closed to the user's workspace, but hardly one OpenCode recommends.
+      const go = { training: false, featured: true };
+      const data = ['one-they-lack', 'kimi'].map((id) => ({ id, name: id, go }));
+      lists(() => Response.json({ data }));
+      expect(await reply('default')).toBe('opencode-go/kimi in new');
     });
   });
 

@@ -1,20 +1,16 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { AvailableModel } from '@tippi/protocol';
+import { type AvailableModel, OPENCODE_ZEN_URL } from '@tippi/protocol';
 import { z } from 'zod';
 import { log } from '../log.js';
+import { getJson } from '../models/get-json.js';
 import type { SignInSandbox } from '../sandbox/sandbox.js';
-import {
-  CliMissingError,
-  DEFAULT_MODEL,
-  FREE_OPENCODE_MODEL,
-  installFolder,
-  openCodePath,
-} from './cli-agents.js';
+import { CliMissingError, DEFAULT_MODEL, installFolder, openCodePath } from './cli-agents.js';
 
 const run = promisify(execFile);
 
 const TIMEOUT_MS = 20_000;
+const DETAILS_TIMEOUT_MS = 5_000;
 
 /** What `auth list` says: the accounts of each service OpenCode can use. */
 const Accounts = z.array(
@@ -31,10 +27,35 @@ const Accounts = z.array(
 );
 
 /** OpenCode's two own services. Models it reaches through the user's other accounts aren't offered. */
-const SERVICES = [
-  { prefix: 'opencode-go/', name: 'Go' },
-  { prefix: 'opencode/', name: 'Zen' },
-];
+const GO = { prefix: 'opencode-go/', name: 'Go', list: 'https://opencode.ai/zen/go/v1/models' };
+const ZEN = { prefix: 'opencode/', name: 'Zen', list: `${OPENCODE_ZEN_URL}/models` };
+
+/** One of Zen's free models, for who has no Go subscription: the others may use credits. */
+const FREE_MODEL = 'opencode/big-pickle';
+
+/**
+ * Zen's free models whose prompts aren't trained on, by https://opencode.ai/docs/zen#privacy. Its
+ * list doesn't say, so a free one that isn't here counts as one that may.
+ */
+const PRIVATE_FREE_MODELS = new Set([
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/hy4-flash-free',
+  'opencode/mimo-v2.6-flash-free',
+  'opencode/muse-ember-1.1-free',
+]);
+
+/** By its name, for what no list says: Go's "contributor" models are free in exchange for it. */
+const mayTrain = (id: string) =>
+  id.includes('contributor') ||
+  ((id === FREE_MODEL || id.endsWith('-free')) && !PRIVATE_FREE_MODELS.has(id));
+
+/** What a service's public list adds to the IDs the CLI prints. Only Go's has `go`. */
+const Details = z.object({
+  id: z.string(),
+  name: z.string(),
+  go: z.object({ training: z.boolean(), featured: z.boolean() }).optional(),
+});
+type Details = z.infer<typeof Details>;
 
 /** tippi's sign-ins at OpenCode, by OpenCode's own ID. One that `expired` needs the browser again. */
 export async function openCodeSignIns(
@@ -50,8 +71,9 @@ export async function openCodeSignIns(
 }
 
 /**
- * The models of OpenCode's own services, named after the one that pays: Go is the subscription,
- * and Zen has free models and ones that use credits. Agents start on the first.
+ * The models of OpenCode's own services: Go is the subscription, and Zen has free models and ones
+ * that use credits. Agents start on the first, so it is one OpenCode recommends for Go, and a free
+ * one for Zen. Others that may train on prompts come last.
  */
 export async function openCodeModels(sandbox: SignInSandbox): Promise<AvailableModel[]> {
   const path = await openCodePath();
@@ -65,13 +87,52 @@ export async function openCodeModels(sandbox: SignInSandbox): Promise<AvailableM
     return [DEFAULT_MODEL];
   }
   const ids = answer.split('\n').map((line) => line.trim());
-  const first = (id: string) => (id === FREE_OPENCODE_MODEL ? 0 : 1);
-  return SERVICES.flatMap(({ prefix, name }) =>
-    ids
-      .filter((id) => id.startsWith(prefix))
-      .sort((a, b) => first(a) - first(b))
-      .map((id) => ({ id, name: `${id.slice(prefix.length)} · ${name}` })),
+  const services = await Promise.all(
+    [GO, ZEN].map(async ({ prefix, name: service, list }) => {
+      const own = ids.filter((id) => id.startsWith(prefix));
+      const details = own.length ? await publicDetails(list) : [];
+      const models = own.map((id) => {
+        const known = details.find((each) => prefix + each.id === id);
+        const trainsOnPrompts = known?.go?.training ?? mayTrain(id);
+        return { id, name: known?.name ?? id.slice(prefix.length), service, trainsOnPrompts };
+      });
+      const start = startingModel(own, details);
+      const rank = (model: AvailableModel) =>
+        model.id === start ? 0 : model.trainsOnPrompts ? 2 : 1;
+      return models.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    }),
   );
+  return services.flat();
+}
+
+/** The model for a job that names none, out of those the user has. */
+export async function startingOpenCodeModel(offered: readonly string[]): Promise<string> {
+  const hasGo = offered.some((id) => id.startsWith(GO.prefix));
+  return startingModel(offered, hasGo ? await publicDetails(GO.list) : []);
+}
+
+/** One of Go's that OpenCode recommends, or else any of Go's, or a free one. */
+function startingModel(offered: readonly string[], details: Details[]): string {
+  const recommended = details
+    .filter(({ go }) => go?.featured && !go.training)
+    .map(({ id }) => GO.prefix + id)
+    .find((id) => offered.includes(id));
+  const any = offered.find((id) => id.startsWith(GO.prefix) && !mayTrain(id));
+  return recommended ?? any ?? FREE_MODEL;
+}
+
+async function publicDetails(list: string): Promise<Details[]> {
+  try {
+    const { data } = z
+      .object({ data: z.array(z.unknown()) })
+      .parse(await getJson(list, {}, DETAILS_TIMEOUT_MS));
+    // One we can't read mustn't hide the rest.
+    return data.flatMap((entry) => Details.safeParse(entry).data ?? []);
+  } catch (error) {
+    // The models still work, by their IDs.
+    log.warn('opencode.no_details', { error: error instanceof Error ? error.name : 'unknown' });
+    return [];
+  }
 }
 
 /** Ends tippi's sign-in at OpenCode, and deletes it here with the history of its runs. */

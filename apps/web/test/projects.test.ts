@@ -5,6 +5,7 @@ import { lineChanges } from '../app/composables/lineChanges.js';
 import { projectTab, tabPath, tabProject } from '../app/composables/useChatTabs.js';
 import {
   chatsByProject,
+  chatsShown,
   sortProjects,
   startingProject,
   toggled,
@@ -60,6 +61,16 @@ describe('projects', () => {
     const grouped = chatsByProject([chat('a', 'site'), chat('b', 'general'), chat('c', 'site')]);
     expect(grouped.get('site')?.map((each) => each.id)).toEqual(['a', 'c']);
     expect(grouped.get('general')?.map((each) => each.id)).toEqual(['b']);
+  });
+
+  it('shows a project’s latest chats, and keeps those shown in place while one is renamed', () => {
+    const chats = (...ids: string[]) => ids.map((id) => ({ id }) as Session);
+    const ids = (shown: Session[]) => shown.map((each) => each.id);
+    expect(ids(chatsShown(chats('a', 'b', 'c'), 2))).toEqual(['a', 'b']);
+    // c got a message, which would push b out.
+    expect(ids(chatsShown(chats('c', 'a', 'b'), 2, ['a', 'b']))).toEqual(['a', 'b']);
+    // a was archived elsewhere.
+    expect(ids(chatsShown(chats('c', 'b'), 2, ['a', 'b']))).toEqual(['b']);
   });
 
   it('shows a project as unread while any of its chats is, other than the one open (TP-337)', () => {

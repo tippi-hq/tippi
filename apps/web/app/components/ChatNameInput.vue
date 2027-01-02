@@ -3,7 +3,8 @@ import type { Session } from '@tippi/protocol';
 
 /** Renames a chat where its name shows: Enter or leaving the box saves it, Escape doesn't. */
 const props = defineProps<{ session: Session }>();
-const emit = defineEmits<{ done: [] }>();
+/** `byKey` when a key ended it: focus then belongs on the chat's link, in the box's place. */
+const emit = defineEmits<{ done: [byKey: boolean] }>();
 const { update } = useSessions();
 const { attempt } = useProjectActions();
 /** The name may change elsewhere meanwhile: a box left as it was mustn't undo that. */
@@ -18,14 +19,21 @@ onMounted(() => {
 // The chat left the list, such as archived on a phone: half a name isn't saved.
 onBeforeUnmount(() => finish(false));
 
-function finish(save: boolean) {
+function finish(save: boolean, byKey = false) {
   // The box also loses focus as it goes away.
   if (isDone) return;
   isDone = true;
-  emit('done');
+  emit('done', byKey);
   const next = title.value.trim();
   if (!save || !next || next === before) return;
   attempt('That didn’t work', () => update(props.session.id, { title: next }));
+}
+
+/** While text is composed, as in Japanese, Enter and Escape belong to that. */
+function onKey(event: KeyboardEvent, save: boolean) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  finish(save, true);
 }
 </script>
 
@@ -36,8 +44,8 @@ function finish(save: boolean) {
     aria-label="Chat name"
     maxlength="200"
     class="min-w-0 flex-1 bg-transparent outline-none"
-    @keydown.enter="!$event.isComposing && finish(true)"
-    @keydown.esc.prevent="!$event.isComposing && finish(false)"
+    @keydown.enter="onKey($event, true)"
+    @keydown.esc="onKey($event, false)"
     @blur="finish(true)"
   >
 </template>

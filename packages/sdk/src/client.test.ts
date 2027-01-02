@@ -33,6 +33,23 @@ describe('TippiClient', () => {
     expect(await client.models.detect()).toMatchObject([{ kind: 'ollama', ready: true }]);
   });
 
+  it('reads chats from an engine, or kept by a phone, from before pins (#17)', async () => {
+    const id = '01J00000000000000000000000';
+    const chat = {
+      id,
+      projectId: id,
+      agentId: id,
+      title: 'Plan',
+      createdAt: 1,
+      updatedAt: 1,
+      unread: false,
+      permissionMode: null,
+      archivedAt: null,
+    };
+    const client = new TippiClient({ baseUrl: 'http://x', fetch: respond(200, [chat]) });
+    expect(await client.sessions.list()).toMatchObject([{ id, pinnedAt: null }]);
+  });
+
   it('searches memories with an encoded query', async () => {
     let seen = '';
     const client = new TippiClient({

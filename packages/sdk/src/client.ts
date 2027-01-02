@@ -157,11 +157,11 @@ export class TippiClient {
   };
 
   sessions = {
-    /** The latest 200 chats and any older unread ones, of one agent or project if asked. */
+    /** The latest 200 chats, every pinned one and older unread ones, of one agent or project if asked. */
     list: (filter: { agentId?: string; projectId?: string } = {}) =>
       this.#request(z.array(Session), 'GET', `/v1/sessions${query(filter)}`),
     create: (input: NewSession) => this.#request(Session, 'POST', '/v1/sessions', input),
-    /** Rename the chat, or archive it or bring it back. */
+    /** Rename the chat, archive it or bring it back, or pin or unpin it. */
     update: (id: string, input: UpdateSession) =>
       this.#request(Session, 'PATCH', `/v1/sessions/${id}`, input),
     /** Delete the chat for good, with its files and scheduled jobs. */

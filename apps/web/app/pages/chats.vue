@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatActivity, Session } from '@tippi/protocol';
 
-/** A phone's first screen: every chat, latest first, or those of one project. */
+/** A phone's first screen: every chat, latest first, or those of one project, its pinned ones first. */
 const ALL = 'all';
 const STATUS: Record<ChatActivity, string> = { waiting: 'Waiting on you', running: 'Working' };
 
@@ -21,7 +21,9 @@ const filters = computed(() => [
     .map((project) => ({ label: project.name, value: project.id })),
 ]);
 const chats = computed(() =>
-  listed.value.filter((session) => filter.value === ALL || session.projectId === filter.value),
+  filter.value === ALL
+    ? listed.value
+    : pinnedFirst(listed.value.filter((session) => session.projectId === filter.value)),
 );
 const statusOf = (session: Session) => {
   const unsent = waiting.value.filter((message) => message.sessionId === session.id);
@@ -106,7 +108,10 @@ watch(filters, (all) => {
               {{ find(session.projectId)?.name }}
             </span>
           </span>
-          <span class="self-start pt-1 text-[11.5px] text-(--text-3)">{{ age(session.updatedAt, now) }}</span>
+          <span class="flex items-center gap-1.5 self-start pt-1 text-[11.5px] text-(--text-3)">
+            <PinnedIcon v-if="session.pinnedAt" />
+            {{ age(session.updatedAt, now) }}
+          </span>
         </NuxtLink>
       </li>
       <li v-if="isKnown && !chats.length" class="px-3.5 py-6 text-center text-[12.5px] text-(--text-3)">No chats yet.</li>

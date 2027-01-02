@@ -3,7 +3,7 @@ import { BaseExceptionFilter } from '@nestjs/core';
 import { HireError } from '../agents/agent-store.js';
 import { NotHandedOver } from '../browser/browsers.js';
 import { ApprovalError } from '../chat/approvals.js';
-import { ChatError } from '../chat/chat-task.js';
+import { ChatError } from '../chat/chat-error.js';
 import { CliMissingError } from '../cli-agents/cli-agents.js';
 import { ComposioError } from '../connectors/composio.js';
 import { ConnectorError } from '../connectors/connector-error.js';

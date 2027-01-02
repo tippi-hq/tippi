@@ -499,6 +499,7 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     const general = session.projectId;
     const launch = await projects.create(TENANT, { name: 'Launch' });
     const moving = await newChat(general, agent.id, 'Draft');
+    const pinned = await chat.updateSession(TENANT, moving.id, { pinned: true });
     const job = await addJob(moving);
     // Only its history: they go with the chat, and no new chat is made for them.
     const done = await addJob(moving);
@@ -548,7 +549,10 @@ describe.each(DATABASE_KINDS)('projects (%s)', (kind) => {
     });
     await lifecycle.moveChat(TENANT, moving.id, launch.id);
     expect(await sentTo).toBe(launch.id);
-    expect((await chat.getSession(TENANT, moving.id))?.projectId).toBe(launch.id);
+    expect(await chat.getSession(TENANT, moving.id)).toMatchObject({
+      projectId: launch.id,
+      pinnedAt: pinned?.pinnedAt,
+    });
     expect(
       (await chat.listSessions(TENANT, { projectId: launch.id })).map((each) => each.id),
     ).toEqual([moving.id]);

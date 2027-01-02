@@ -13,8 +13,9 @@ import { type Job, type NewJob, RetryableError } from '../queue/job.js';
 import type { Queue } from '../queue/queue.js';
 import type { TaskRunner } from '../tasks/runner.js';
 import type { StoredTask, TaskStore } from '../tasks/task-store.js';
+import { ChatError } from './chat-error.js';
 import type { ChatStore, PendingAssignment } from './chat-store.js';
-import { ARCHIVED, ChatError, startReply } from './chat-task.js';
+import { ARCHIVED, startReply } from './chat-task.js';
 
 const WORK = 'assign-chat';
 const Payload = z.object({

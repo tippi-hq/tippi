@@ -3,22 +3,27 @@ import { describe, expect, it, vi } from 'vitest';
 import { chatMenu, moveTargets } from '../app/composables/chatMenu.js';
 
 describe('chat menu', () => {
-  const actions = () => ({ rename: vi.fn(), setArchived: vi.fn(), remove: vi.fn() });
+  const actions = () => ({
+    rename: vi.fn(),
+    setPinned: vi.fn(),
+    setArchived: vi.fn(),
+    remove: vi.fn(),
+  });
 
   it('lists the projects to move to, with Delete in a group of its own', () => {
     const targets = [{ label: 'Website' }];
-    const groups = chatMenu({ archivedAt: null }, targets, actions());
+    const groups = chatMenu({ archivedAt: null, pinnedAt: null }, targets, actions());
     expect(groups.map((group) => group.map((item) => item.label))).toEqual([
-      ['Rename', 'Move to', 'Archive'],
+      ['Pin', 'Rename', 'Move to', 'Archive'],
       ['Delete'],
     ]);
-    expect(groups[0]?.[1]?.children).toBe(targets);
+    expect(groups[0]?.[2]?.children).toBe(targets);
   });
 
   it('offers Unarchive in place of Archive for an archived chat', () => {
     const on = actions();
     const find = (archivedAt: number | null, label: string) =>
-      chatMenu({ archivedAt }, [], on)
+      chatMenu({ archivedAt, pinnedAt: null }, [], on)
         .flat()
         .find((item) => item.label === label);
     expect(find(5, 'Archive')).toBeUndefined();
@@ -26,6 +31,21 @@ describe('chat menu', () => {
     expect(on.setArchived).toHaveBeenLastCalledWith(false);
     find(null, 'Archive')?.onSelect?.(new Event('select'));
     expect(on.setArchived).toHaveBeenLastCalledWith(true);
+  });
+
+  it('offers Pin, or Unpin for a pinned chat, and neither for an archived one', () => {
+    const on = actions();
+    const pins = (archivedAt: number | null, pinnedAt: number | null) =>
+      chatMenu({ archivedAt, pinnedAt }, [], on)
+        .flat()
+        .filter((item) => item.label === 'Pin' || item.label === 'Unpin');
+    expect(pins(null, null)).toMatchObject([{ label: 'Pin' }]);
+    pins(null, null)[0]?.onSelect?.(new Event('select'));
+    expect(on.setPinned).toHaveBeenLastCalledWith(true);
+    expect(pins(null, 5)).toMatchObject([{ label: 'Unpin' }]);
+    pins(null, 5)[0]?.onSelect?.(new Event('select'));
+    expect(on.setPinned).toHaveBeenLastCalledWith(false);
+    expect(pins(5, null)).toEqual([]);
   });
 });
 

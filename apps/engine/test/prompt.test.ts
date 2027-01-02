@@ -29,6 +29,7 @@ const SESSION: Session = {
   pendingAgentId: null,
   permissionMode: null,
   archivedAt: null,
+  pinnedAt: null,
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const REPORT = pdfOf(['Total due 1,200.00']);
